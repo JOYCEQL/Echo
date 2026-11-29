@@ -133,7 +133,13 @@ mod handoff {
     type Relaunch = Box<dyn Fn() -> bool + Send>;
 
     /// Sends a launch without links to the loop as a reopen; set once the loop runs.
-    static RELAUNCH: Mutex<Option<Relaunch>> = Mutex::new(None);
+    #[derive(Default)]
+    struct Reopen {
+        callback: Option<Relaunch>,
+        pending: bool,
+    }
+
+    static RELAUNCH: Mutex<Reopen> = Mutex::new(Reopen { callback: None, pending: false });
 
     /// Launches handed to the loop (a reopen, or links for `App::on_open_url`) that no shown
     /// window has served yet; once the loop has ended (`exited`), a launch starts the app again
@@ -178,7 +184,13 @@ mod handoff {
 
     /// The loop runs: a launch without links calls `relaunch` from now on (`WakeEvent::Reopen`).
     pub(crate) fn on_relaunch(relaunch: impl Fn() -> bool + Send + 'static) {
-        *RELAUNCH.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(relaunch));
+        let sent = {
+            let mut state = RELAUNCH.lock().unwrap_or_else(|e| e.into_inner());
+            let sent = !std::mem::take(&mut state.pending) || relaunch();
+            state.callback = Some(Box::new(relaunch));
+            sent
+        };
+        if !sent { exited(); }
     }
 
     /// A later launch's arguments: its links to `App::on_open_url`, or, without links, a reopen.
@@ -200,7 +212,17 @@ mod handoff {
             PENDING.store(true, Ordering::Release);
         }
         if links.is_empty() {
-            let sent = RELAUNCH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|relaunch| relaunch());
+            // A shortcut can connect before the primary process starts its event loop.
+            // Queue that reopen for registration instead of relaunching the process.
+            let sent = {
+                let mut state = RELAUNCH.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(relaunch) = &state.callback {
+                    relaunch()
+                } else {
+                    state.pending = true;
+                    true
+                }
+            };
             if !sent {
                 exited();
             }
@@ -229,7 +251,7 @@ mod windows {
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
+        PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
     };
     use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentProcessId, WaitForSingleObject};
@@ -288,7 +310,7 @@ mod windows {
             loop {
                 match create(&name) {
                     Ok(pipe) => return claimed(name, pipe),
-                    Err(ERROR_ACCESS_DENIED) => {}
+                    Err(ERROR_ACCESS_DENIED | ERROR_PIPE_BUSY) => {}
                     // Not a pipe name this process may use: run unclaimed rather than not at all.
                     Err(_) => return true,
                 }
@@ -331,7 +353,7 @@ mod windows {
         while Instant::now() < until {
             match create(name) {
                 Ok(pipe) => return Some(pipe),
-                Err(ERROR_ACCESS_DENIED) => {}
+                Err(ERROR_ACCESS_DENIED | ERROR_PIPE_BUSY) => {}
                 Err(_) => return None,
             }
             // Gone, yet its name is still held: not for long, or not by it.
@@ -392,7 +414,7 @@ mod windows {
                 name.as_ptr(),
                 PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                PIPE_UNLIMITED_INSTANCES,
+                1, // This listener reuses one server handle.
                 16,
                 64 * 1024,
                 0,
