@@ -3788,9 +3788,19 @@ fn look_popover_add_remove_modes_and_keyboard_dismiss() {
 #[test]
 fn windows_welcome_frame_with_saved_grain_can_draw_before_the_gpu() {
     let library = tempfile::tempdir().unwrap();
-    let mut state = State::from_root(library.path().to_owned());
-    state.sidebar_material.grain = 65;
-    let mut rt = Runtime::new(state, crate::ui::view, (1280., 943.), Env::new(false, 1.));
+    let root = library.path().to_owned();
+    let size = (1280., 943.);
+    let spec = rune::AppSpec::new("Echo", size, State::new, crate::ui::view);
+    let mut rt = rune::App::new(spec)
+        .init(move || {
+            let mut state = State::from_root(root);
+            state.sidebar_material.grain = 65;
+            state
+        })
+        .chrome(crate::platform::chrome())
+        .window_options(crate::platform::window_options())
+        .titlebar(rune::Titlebar::new(crate::ui::CHROME_HEIGHT))
+        .headless_runtime(size, Env::new(false, 1.));
     rt.set_font_smoothing(crate::platform::FONT_SMOOTHING);
     rt.frame(0.);
     assert!(!rt.instances.is_empty());
