@@ -3784,6 +3784,27 @@ fn look_popover_add_remove_modes_and_keyboard_dismiss() {
     assert!(rt.state.settings.is_none());
 }
 
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_welcome_frame_with_saved_grain_can_draw_before_the_gpu() {
+    let library = tempfile::tempdir().unwrap();
+    let mut state = State::from_root(library.path().to_owned());
+    state.sidebar_material.grain = 65;
+    let mut rt = Runtime::new(state, crate::ui::view, (1280., 943.), Env::new(false, 1.));
+    rt.set_font_smoothing(crate::platform::FONT_SMOOTHING);
+    rt.frame(0.);
+    assert!(!rt.instances.is_empty());
+    let needs_gpu = rune::render::cpu_boot::Scene::new(
+        &rt.instances, &rt.text.atlas, &rt.images, (1280, 943), rt.clear_color(),
+    )
+    .srgb_blend(rt.srgb_blend())
+    .native_surfaces(!rt.surfaces.is_empty())
+    .compositor(true)
+    .font_smoothing(rt.font_smoothing())
+    .needs_gpu();
+    assert_eq!(needs_gpu, None, "the welcome page must be drawable before GPU initialization");
+}
+
 #[test]
 fn legacy_glass_setting_respects_the_saved_transparency() {
     let old = r#"{"transparency":75,"grain":3,"glass":true}"#;
