@@ -1,6 +1,6 @@
 [package]
 name = "echo"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 license = "AGPL-3.0-only"
 description = "Echo — an offline desktop app for organizing documents and canvases in spaces"
@@ -45,3 +45,9 @@ opt-level = 1
 [profile.release]
 codegen-units = 16
 strip = true
+
+[patch.crates-io]
+wgpu-hal = { path = "vendor/rune/vendor/wgpu-hal" }
+winit = { path = "vendor/rune/vendor/winit" }
+parley_engine = { path = "vendor/rune/vendor/parley_engine" }
+accesskit_windows = { path = "vendor/rune/vendor/accesskit_windows" }

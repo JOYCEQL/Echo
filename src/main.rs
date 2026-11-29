@@ -359,6 +359,18 @@ fn main() {
         });
     #[cfg(target_os = "windows")]
     { app = app.titlebar(rune::Titlebar::new(ui::CHROME_HEIGHT)); }
+    #[cfg(target_os = "windows")]
+    {
+        let handle = app.handle();
+        rune::on_gpu(move |event| {
+            if event == rune::GpuEvent::Drew {
+                handle.update(|s, tx| {
+                    s.gpu_presented = true;
+                    if s.sidebar_material.grain > 0 { tx.instant(); }
+                });
+            }
+        });
+    }
     let appearance_handle = app.handle();
     app = app.on_ready(move |_| {
         appearance_handle.update(|s, tx| {

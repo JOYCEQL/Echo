@@ -60,3 +60,9 @@ unwrap_used = "warn"
 undocumented_unsafe_blocks = "warn" # shared: deny; errors left
 let_underscore_must_use = "warn" # shared: deny; errors left
 disallowed_methods = "warn" # shared: deny; errors left
+
+[patch.crates-io]
+wgpu-hal = { path = "vendor/wgpu-hal" }
+winit = { path = "vendor/winit" }
+parley_engine = { path = "vendor/parley_engine" }
+accesskit_windows = { path = "vendor/accesskit_windows" }

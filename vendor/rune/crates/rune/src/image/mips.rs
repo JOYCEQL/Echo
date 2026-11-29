@@ -86,7 +86,7 @@ impl<'a> MipSteps<'a> {
         }
     }
 
-    pub(super) fn finish(self) -> Decoded { Decoded { source_size: [self.mips[0].width, self.mips[0].height], mips: self.mips } }
+    pub(super) fn finish(self) -> Decoded { Decoded { source_size: [self.mips[0].width, self.mips[0].height], mips: self.mips, motion: None } }
 }
 
 /// Rows `rows` of `w`×`h` RGBA8 `src` resized by area, appended to `out`, summing `linear`

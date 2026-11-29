@@ -979,7 +979,7 @@ pub fn on_ime(s: &mut State, ev: &Ime, tx: &mut Tx) -> bool {
         !s.editor.active.core.sel.is_collapsed(),
     );
     match ev {
-        Ime::Preedit(text, cursor) => {
+        Ime::Preedit(text, cursor, _) => {
             if text.is_empty() {
                 if s.editor.active.core.preedit.take().is_none() {
                     tx.live_only();
@@ -1042,6 +1042,9 @@ pub fn on_ime(s: &mut State, ev: &Ime, tx: &mut Tx) -> bool {
             }
             true
         }
+        // This block surface exposes a caret rectangle only. Reconversion ranges
+        // belong to native fields which supplied surrounding text to the IME.
+        Ime::Select(_) => false,
         Ime::Disabled => {
             if s.editor.active.core.preedit.take().is_some() {
                 tx.instant();

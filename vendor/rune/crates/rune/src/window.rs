@@ -14,7 +14,7 @@ use winit::keyboard::ModifiersState;
 use winit::window::{Theme, Window, WindowId, WindowLevel};
 use winit::raw_window_handle::HasWindowHandle;
 
-use crate::app::{Shared, WindowRequest};
+use crate::app::{Activation, Shared, WindowRequest};
 use crate::compose::{Compositor, Frame};
 use crate::frame::clock::FrameClock;
 use crate::edit::Ime;
@@ -31,19 +31,37 @@ mod launch_drawables;
 use launch_drawables::LaunchDrawables;
 mod chrome;
 use chrome::{frame_chrome, place_chrome, sync_chrome, titlebar_double_click};
+mod configure;
+pub(crate) use configure::configure;
 mod create;
+#[cfg(target_os = "windows")]
+mod cpu_frame;
+#[cfg(target_os = "windows")]
+mod video_layer;
 mod native;
 use native::Native;
+mod wake;
+use wake::{WakeFacts, WakeWork};
 mod win;
-use win::{FirstFrame, Win};
+use win::{SurfaceRetries, SurfaceStep, SURFACE_TRIES, Win};
+mod first_frame;
+use first_frame::FirstFrame;
 mod draw;
 mod redraw;
-use redraw::{Redraw, RedrawEffect, RedrawEvent};
 #[cfg(target_os = "windows")]
-use redraw::{Steady, SteadyEvent};
+mod covered_draw;
+#[cfg(target_os = "windows")]
+use covered_draw::{CoveredDraw, CoveredDrawEvent};
+#[cfg(target_os = "windows")]
+mod look;
+#[cfg(target_os = "windows")]
+mod slot;
+#[cfg(target_os = "windows")]
+mod damage;
+use redraw::{Redraw, RedrawEffect, RedrawEvent};
 mod presented;
 pub(crate) use presented::Presented;
-use presented::composing;
+use presented::{composed, composing};
 mod platform_sync;
 use platform_sync::sync_platform;
 mod shell_requests;
@@ -58,7 +76,17 @@ pub(crate) mod frame;
 mod handle;
 pub use handle::WindowHandle;
 use handle::native_window_number;
+mod life;
+pub(crate) use life::Life;
+mod sight;
+pub(crate) use sight::{Cover, Sight};
 mod lifecycle;
+mod minimize;
+pub(crate) use minimize::{Minimize, MinimizeEvent};
+mod rest;
+use rest::{Rest, RestEvent};
+mod reveal;
+use reveal::{Found, Reveal, RevealEffect};
 #[cfg(target_os = "macos")]
 mod mac;
 mod pacing;
@@ -70,7 +98,11 @@ pub(crate) use pacing::{
 pub(crate) use pacing::{HIDDEN_REFRESH, TIMER_FRAME_STALL};
 #[cfg(test)]
 use pacing::wall_wake_deadline;
+mod backoff;
+pub(crate) use backoff::{Backoff, BackoffEvent, BackoffEffect};
 mod stepping;
+pub mod spec;
+pub(crate) mod titlebar;
 #[cfg(all(unix, not(target_os = "macos"), not(target_os = "ios"), not(target_os = "android")))]
 mod float_on_open;
 #[cfg(not(target_arch = "wasm32"))]
@@ -84,6 +116,13 @@ mod covered;
 mod occluded_surface;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wake_tests;
+#[cfg(test)]
+mod backoff_tests;
+#[cfg(test)]
+#[path = "window/frame_move_tests.rs"]
+mod frame_move_tests;
 
 pub(crate) enum WakeEvent {
     DisplayTick(usize),
@@ -91,6 +130,9 @@ pub(crate) enum WakeEvent {
     Position(usize, (i32, i32)), Level(usize, bool),
     Place(usize, crate::windows::PlaceRequest),
     Frame(usize, crate::window::frame::FrameRequest),
+    /// Windows: the window's swap chain can take the frame it waits for (`slot`).
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    FrameSlot(usize),
     /// The app was reopened (macOS: its Dock icon clicked; Windows: launched again while it
     /// runs, see `single_instance`); for `Windows`, not one host.
     #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
@@ -106,6 +148,9 @@ pub(crate) enum WakeEvent {
     /// A native menu's modal loop holds the event loop: run its idle turn (`Windows::turn`).
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     Turn,
+    /// Windows: the GPU a CPU-drawn window was waiting for is made, or failed (`cpu_frame`).
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    GpuReady(usize),
 }
 
 /// What `Windows` needs of a host, whatever its state type: an app window or an overlay.
@@ -125,6 +170,10 @@ pub(crate) trait AnyHost {
     fn terminate(&mut self) {}
     /// The app starts to quit: runs `App::on_quit`, unless the window already closed.
     fn quit_hook(&mut self) {}
+    /// The app quits: off the screen now, before any hook runs.
+    fn vanish(&mut self) {}
+    /// The close about to come ends the app (`Host::close`).
+    fn closing_ends_app(&mut self) {}
     /// Ends a tracking pop-up menu and answers waiting ones `None`, before the host drops or
     /// the loop exits.
     fn cancel_menus(&mut self) {}
@@ -201,22 +250,28 @@ impl Windows {
 
     fn cleanup(&mut self, event_loop: &ActiveEventLoop) {
         if !event_loop.exiting() { self.open_requested(event_loop); }
+        // The last window closing ends a fast-exiting app: its host isn't dropped first, which
+        // tore down its window, swap chain and device (~37 ms) before the process ended anyway.
+        #[cfg(not(target_arch = "wasm32"))]
+        let ending = crate::quit::fast_exit_hook().is_some() && !self.hosts.iter().flatten().any(|h| !h.finished() && h.keeps_loop());
+        #[cfg(target_arch = "wasm32")]
+        let ending = false;
         for host in &mut self.hosts {
             if let Some(h) = host.as_mut().filter(|h| h.finished()) {
                 h.cancel_menus();
-                *host = None;
+                if !ending { *host = None; }
             }
         }
         // Another window's quit: a menu still tracking would hold the loop open.
         if event_loop.exiting() {
             for host in self.hosts.iter_mut().flatten() { host.cancel_menus(); }
         }
-        if !self.hosts.iter().flatten().any(|h| h.keeps_loop()) {
+        if !self.hosts.iter().flatten().any(|h| h.keeps_loop() && !h.finished()) {
             // The app ends with its last main window: windows still open close as their close
             // button would, once the quit's hooks ran. A quit already asked to exit and skips
             // their close hooks.
             if !event_loop.exiting() {
-                self.quit(event_loop, false);
+                self.quit(event_loop, false, true);
                 for host in self.hosts.iter_mut().flatten() { host.terminate(); }
             }
             event_loop.exit();
@@ -242,6 +297,9 @@ pub(crate) fn start<S: 'static>(mut spec: WindowSpec<S>, handle: Option<WindowHa
         inherited.frames = None;
     }
     let args = spec.app.resolve_args(inherited);
+    #[cfg(not(any(feature = "tooling", debug_assertions)))]
+    if args.headless() { crate::tooling::die(crate::tooling::WITHOUT_TOOLING); }
+    #[cfg(any(feature = "tooling", debug_assertions))]
     if args.headless() {
         if let Some((w, h)) = spec.options.physical_size {
             let scale = args.scale.unwrap_or(2.0);
@@ -271,6 +329,7 @@ impl ApplicationHandler<WakeEvent> for Windows {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         let _handling = crate::quit::handling();
         let Some(factory) = self.factory.take() else { return };
+        crate::marks::mark("loop.resumed");
         let primary = event_loop.primary_monitor();
         let displays: Vec<_> = event_loop.available_monitors().map(|m| Display {
             id: Some(crate::DisplayId::from_monitor(m.clone(), is_wayland(event_loop))),
@@ -292,7 +351,7 @@ impl ApplicationHandler<WakeEvent> for Windows {
             let proxy = self.proxy.clone();
             crate::platform::reopen::install(move || proxy.send_event(WakeEvent::Reopen).is_ok());
         }
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         {
             let proxy = self.proxy.clone();
             crate::open_url::instance::on_relaunch(move || proxy.send_event(WakeEvent::Reopen).is_ok());
@@ -309,14 +368,15 @@ impl ApplicationHandler<WakeEvent> for Windows {
         let slot = match &event {
             WakeEvent::DisplayTick(i) | WakeEvent::App(i) | WakeEvent::Live(i) | WakeEvent::Window(i, _) | WakeEvent::Focus(i)
                 | WakeEvent::Position(i, _) | WakeEvent::Level(i, _) | WakeEvent::Place(i, _) | WakeEvent::Frame(i, _)
-                | WakeEvent::A11y(i) => *i,
+                | WakeEvent::A11y(i) | WakeEvent::FrameSlot(i) | WakeEvent::GpuReady(i) => *i,
             WakeEvent::Reopen => {
                 self.reopen(event_loop);
                 self.cleanup(event_loop);
                 return;
             }
+            // A session query (`ending: false`) can still be cancelled: the windows stay up.
             WakeEvent::Quit(ending) => {
-                self.quit(event_loop, *ending);
+                self.quit(event_loop, *ending, *ending);
                 self.cleanup(event_loop);
                 return;
             }
@@ -329,6 +389,14 @@ impl ApplicationHandler<WakeEvent> for Windows {
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let _handling = crate::quit::handling();
+        // The last window's close ends a fast-exiting app: the window can go at once.
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(event, WindowEvent::CloseRequested) && crate::quit::fast_exit_hook().is_some()
+            && !self.hosts.iter().flatten().any(|h| !h.owns(id) && !h.finished() && h.keeps_loop())
+            && let Some(host) = self.hosts.iter_mut().flatten().find(|h| h.owns(id) && h.keeps_loop())
+        {
+            host.closing_ends_app();
+        }
         if let Some(host) = self.hosts.iter_mut().flatten().find(|h| h.owns(id)) {
             let _input = crate::input::time::arrived(&event);
             host.window_event(event_loop, id, event);
@@ -337,6 +405,17 @@ impl ApplicationHandler<WakeEvent> for Windows {
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let _handling = crate::quit::handling();
+        // Windows, Linux: a later launch handed to this loop (`single_instance`) is served once
+        // the app goes on with a window shown. One that came as the app ended (its last window
+        // already closing, the quit not started) isn't: the process starts the app again for it.
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        if crate::open_url::instance::launches_waiting() && !event_loop.exiting() {
+            let windows: Vec<_> = self.hosts.iter().map(|h| h.as_ref().map(|h| h.reopen_candidate()).unwrap_or_default()).collect();
+            if crate::platform::reopen::has_visible(&windows) {
+                crate::open_url::instance::served();
+            }
+        }
+        crate::marks::loop_waits();
         crate::cursor::os::make_pending(event_loop);
         let mut animating = false;
         for host in self.hosts.iter_mut().flatten() {
@@ -354,19 +433,27 @@ impl ApplicationHandler<WakeEvent> for Windows {
     }
     fn exiting(&mut self, event_loop: &ActiveEventLoop) {
         let _handling = crate::quit::handling();
+        crate::marks::mark("loop.exiting");
         // Every quit ends here, so the windows still open run `App::on_quit` first, unless the
         // quit's hooks already ran (a Windows logoff, the last window closing).
-        self.quit(event_loop, false);
+        self.quit(event_loop, false, true);
         // Rune didn't ask to exit, so the OS is ending the app: macOS Quit, Cmd-Q, the Dock's
         // Quit, logout. Windows close as their close button would, before the clipboard stops.
         if !event_loop.exiting() {
             for host in self.hosts.iter_mut().flatten() { host.terminate(); }
         }
         for host in self.hosts.iter_mut().flatten() { host.cancel_menus(); }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(last) = crate::quit::fast_exit_hook() { crate::quit::end_fast(last); }
         // Surfaces go while winit's display connection is still open (layer surfaces live on it).
         self.hosts.clear();
+        crate::marks::mark("windows.dropped");
         crate::clipboard::shutdown();
-        crate::quit::send(crate::quit::Event::Exited);
+        if crate::quit::send(crate::quit::Event::Exited).contains(&crate::quit::Effect::Relaunch) {
+            crate::relaunch::spawn();
+        }
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        crate::open_url::instance::exited();
     }
 }
 
@@ -386,13 +473,18 @@ struct Host<S: 'static> {
     on_window: Option<crate::app::OnWindow>,
     on_ready: Option<crate::app::OnWindow>,
     frame_reports: crate::frame::encoded::FrameReports<S>,
-    finished: bool,
+    /// Shown, hidden or closed for good; `win` holds the window while it has one.
+    life: Life,
     /// False for windows `App::window` added: they live as long as the loop, never keep it.
     keeps_loop: bool,
     spec: AppSpec<S>,
     args: Args,
     keep_running: bool,
+    /// Its close ends the app (`Windows::window_event`): the last window of a fast-exiting app.
+    ends_app: bool,
     on_close: Option<fn(&mut S, &mut Tx)>,
+    /// `App::on_rest`.
+    on_rest: Option<fn(&mut S, &mut Tx) -> bool>,
     on_quit: Option<fn(&mut S, &mut Tx)>,
     /// `App::turn_scope`, and whether a turn is in it now.
     turn_scope: Option<crate::app::TurnScope<S>>,
@@ -400,8 +492,6 @@ struct Host<S: 'static> {
     on_reopen: Option<fn(&mut S, bool, &mut Tx) -> bool>,
     /// Its place among the windows receiving links (`App::on_open_url`).
     _open_urls: Option<crate::open_url::incoming::Listening>,
-    /// When it last hid, in `reopen::stamp` order.
-    hidden_at: Option<u64>,
     release_gpu: bool,
     open_at_start: bool,
     /// `App::float_on_open`: each window maps at a fixed size, then takes its own limits.
@@ -409,8 +499,8 @@ struct Host<S: 'static> {
     float_on_open: bool,
     /// `App::open_inactive`: the first open leaves focus where it is.
     open_inactive: bool,
-    /// `App::maximized`.
-    open_maximized: bool,
+    /// `App::maximized`, `App::full_screen`.
+    open_as: crate::windows::OpenAs,
     shared: Arc<Shared<S>>,
     shortcuts: crate::shortcuts::Guard,
     menus: crate::native_menu::Guard<S>,
@@ -431,6 +521,8 @@ struct Host<S: 'static> {
     started: bool,
     clock: FrameClock,
     idle: bool,
+    /// Whether the renderer holds what it gives back at rest (`rest`).
+    rest: Rest,
     mods: ModifiersState,
     control_click: bool,
     files: FileDrop,
@@ -440,15 +532,8 @@ struct Host<S: 'static> {
     comp: Option<Box<dyn Compositor<S>>>,
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     wayland: bool,
-    /// The window's frame moving to where a handler asked (`Tx::resize_window`), top-down
-    /// screen points on the host's frame clock. macOS only; elsewhere frames change at once.
-    frame_anim: Option<crate::window::frame::FrameAnim>,
-    /// The window origin `frame_anim` last set, to notice a drag mid-flight.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    frame_origin: Option<[f32; 2]>,
-    /// The content size a resize request jumps to, so its Resized event lays out like a step
-    /// of a resize animation rather than a user's resize.
-    frame_jump: Option<(f32, f32)>,
+    /// The frame moving or jumping to where a handler asked (`stepping::FrameMove`).
+    frame_move: Option<stepping::FrameMove>,
     /// Present times of every window this host opens while tracing.
     #[cfg(target_os = "macos")]
     present_log: Option<Arc<crate::frame::present_time::metal::Log>>,
@@ -475,12 +560,13 @@ impl<S: 'static> Host<S> {
             let _ = proxy.send_event(WakeEvent::App(slot));
         });
         let (open, keep_running, on_close, release_gpu) = (app.open, app.keep_running, app.on_close, app.release_gpu);
+        let on_rest = app.on_rest;
         let (on_reopen, on_quit, turn_scope) = (app.on_reopen, app.on_quit, app.turn_scope);
         #[cfg(target_os = "macos")]
         let present_log = args.trace.as_ref().map(|_| Arc::default());
         let mut app = app;
         let comp = app.compositor.take();
-        let (on_focus, on_ime) = (app.on_focus, app.on_ime);
+        let (on_focus, on_ime, on_visibility) = (app.on_focus, app.on_ime, app.on_visibility);
         let titlebar = app.titlebar.filter(|_| !options.borderless);
         let chrome = app.chrome;
         let (srgb_blend, font_smoothing) = (app.srgb_blend, app.font_smoothing);
@@ -488,15 +574,15 @@ impl<S: 'static> Host<S> {
         let tab_visits_controls = app.tab_visits_controls;
         let fit_height = app.fit_content_height;
         let float_on_open = app.float_on_open;
-        let (open_inactive, open_maximized) = (app.open_inactive, app.maximized);
+        let (open_inactive, open_as) = (app.open_inactive, app.open_as);
         let app_stats = app.dev_stats;
-        let playground = app.playground.take();
+        let (playground, attach_playground) = (app.playground.take(), app.attach_playground);
         let (mut spec, state, shared) = app.into_parts(args.scene.as_deref());
         let mut size = args.size.unwrap_or(spec.size);
         // The window reports the system appearance and scale when it opens.
         let env = Env::new(args.theme.as_deref() != Some("light"), 1.0);
         let mut rt = runtime_for(&spec, state, size, env, setup_waker(&shared));
-        crate::playground::attach(&mut rt, playground, &spec, args.playground.clone(), args.variant.clone(), true);
+        if let Some(attach) = attach_playground { attach(&mut rt, playground, &spec, args.playground.clone(), args.variant.clone(), true); }
         if fit_height {
             spec.min_size = options.fit_min_size(spec.min_size);
             // Opens at the content's height; the first frame corrects any difference its
@@ -509,10 +595,12 @@ impl<S: 'static> Host<S> {
             args.size = None;
         }
         rt.on_focus = on_focus;
+        rt.on_visibility = on_visibility;
         rt.app_ime.hook = on_ime;
         rt.set_modifier_keys(modifier_keys);
         rt.set_srgb_blend(srgb_blend); rt.set_font_smoothing(font_smoothing);
         rt.set_system_reduced_motion(crate::platform::preferences::reduced_motion());
+        rt.set_system_contrast(crate::platform::preferences::contrast());
         rt.set_full_keyboard_access(crate::platform::preferences::full_keyboard_access());
         rt.set_tab_visits_controls(tab_visits_controls);
         crate::platform::accent::watch();
@@ -549,23 +637,24 @@ impl<S: 'static> Host<S> {
             on_window,
             on_ready,
             frame_reports,
-            finished: false,
+            life: Life::Unopened,
             keeps_loop: true,
             spec,
             args,
             keep_running,
+            ends_app: false,
             on_close,
+            on_rest,
             on_quit,
             turn_scope,
             turn: any_host::Turn::Between,
             on_reopen,
             _open_urls: None,
-            hidden_at: None,
             release_gpu,
             open_at_start: open,
             float_on_open,
             open_inactive,
-            open_maximized,
+            open_as,
             shared,
             shortcuts,
             menus,
@@ -579,6 +668,7 @@ impl<S: 'static> Host<S> {
             started: false,
             clock: FrameClock::new(Instant::now()),
             idle: true,
+            rest: Rest::default(),
             mods: ModifiersState::empty(),
             control_click: false,
             files: FileDrop::default(),
@@ -587,9 +677,7 @@ impl<S: 'static> Host<S> {
             ime_allowed: false,
             comp,
             wayland,
-            frame_anim: None,
-            frame_origin: None,
-            frame_jump: None,
+            frame_move: None,
             trace: None,
             trace_start: None,
             trace_frames: 0,
@@ -617,14 +705,10 @@ fn setup_waker<S: 'static>(shared: &Arc<crate::app::Shared<S>>) -> Waker {
 /// ended, as Core Animation's time-based motion has by the time a covered window shows again.
 pub(crate) fn covered_step<S: 'static>(rt: &mut Runtime<S>) { rt.hidden_wake(); }
 
-/// Whether a drain of other threads' requests asks the window for a frame. A hidden launcher
-/// renders a change into its cached frame (paced); a shown launcher redraws for a change or
-/// as it shows; any other shown window redraws, unless only updates that changed nothing
-/// (`quiet`) woke it.
-fn drain_frame(launcher: bool, visible: bool, was_shown: bool, changed: bool, quiet: bool) -> bool {
-    if launcher && !visible { return changed; }
-    !quiet && if launcher { changed || was_shown && visible } else { visible }
-}
+/// Frames a window's swap chain may hold that the compositor hasn't shown. Windows: one, so a
+/// frame shows at the first composition after it's done, and the window waits for room itself
+/// (`slot`) rather than in `acquire`. Elsewhere two.
+pub(crate) const FRAME_LATENCY: u32 = if cfg!(target_os = "windows") { 1 } else { 2 };
 
 /// A vsynced sRGB (or non-sRGB when `srgb_blend` is set) configuration for the surface, and the
 /// first alpha mode it supports that composites translucent pixels.
@@ -648,35 +732,12 @@ pub(crate) fn surface_config(surface: &wgpu::Surface, adapter: &wgpu::Adapter, (
     // backdrops, rune-fx blend modes). On Metal it costs `framebufferOnly`, but without it they
     // quietly fall back.
     config.usage |= caps.usages & wgpu::TextureUsages::COPY_SRC;
+    // A frame that redrew part of itself is copied in whole from the one the renderer keeps
+    // (`render::damaged`).
+    config.usage |= caps.usages & wgpu::TextureUsages::COPY_DST;
     config.present_mode = wgpu::PresentMode::AutoVsync;
-    config.desired_maximum_frame_latency = 2;
+    config.desired_maximum_frame_latency = FRAME_LATENCY;
     Some((config, crate::render::translucency::mode(surface, adapter)))
-}
-
-/// Configures `surface`, returning wgpu's error instead of panicking in its default handler,
-/// so a surface the driver refuses (an overlay's XWayland window on NVIDIA, hex#979) costs
-/// only its owner. The message names the configuration for logs.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn configure(surface: &wgpu::Surface, device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> Result<(), String> {
-    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-    surface.configure(device, config);
-    let error = pollster::block_on(internal.pop()).or(pollster::block_on(validation.pop()));
-    match error {
-        None => Ok(()),
-        Some(error) => {
-            let text = error.to_string();
-            let cause = text.lines().map(str::trim).filter(|line| !line.is_empty() && *line != "Caused by:").collect::<Vec<_>>().join(": ");
-            Err(format!("{cause} ({}x{}, {:?}, {:?}, {:?})", config.width, config.height, config.format, config.alpha_mode, config.present_mode))
-        }
-    }
-}
-
-/// The browser reports surface errors asynchronously; there is nothing to catch here.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn configure(surface: &wgpu::Surface, device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> Result<(), String> {
-    surface.configure(device, config);
-    Ok(())
 }
 
 /// Follows a blend switch (`Tx::set_srgb_blend`) on a configured surface: reconfigures it for
@@ -690,7 +751,7 @@ pub(crate) fn reblend<S: 'static>(surface: &wgpu::Surface, gpu: &Gpu, config: &m
     let Some((next, _)) = surface_config(surface, &gpu.adapter, (config.width, config.height), srgb) else { return false };
     if (config.format, &config.view_formats) != (next.format, &next.view_formats) {
         (config.format, config.view_formats) = (next.format, next.view_formats);
-        if let Err(error) = configure(surface, &gpu.device, config) {
+        if let Err(error) = configure(surface, gpu, config) {
             eprintln!("rune: could not reconfigure a surface for a blend switch: {error}");
             return false;
         }
@@ -708,6 +769,8 @@ pub(crate) fn reblend<S: 'static>(surface: &wgpu::Surface, gpu: &Gpu, config: &m
 pub(crate) fn rebuild_renderer<S: 'static>(device: &wgpu::Device, renderer: &mut Renderer, target: wgpu::TextureFormat, rt: &mut Runtime<S>) {
     renderer.set_format(device, target);
     renderer.set_srgb_blend(rt.srgb_blend());
+    // Before the first frame, so its glyph masks go to the GPU fill when the renderer has one.
+    renderer.attach_text(&mut rt.text.atlas);
 }
 
 pub(crate) fn is_wayland(event_loop: &ActiveEventLoop) -> bool {
@@ -781,8 +844,9 @@ fn gesture_phase(phase: TouchPhase) -> crate::GesturePhase {
 }
 
 /// Hands a winit touch (a finger, or a pen where the system reports it as one) to the runtime
-/// in window points, timed on a clock that starts with the first touch.
-pub(crate) fn touch<S: 'static>(rt: &mut crate::Runtime<S>, touch: &winit::event::Touch, scale: f32) {
+/// in the view's points, timed on a clock that starts with the first touch.
+pub(crate) fn touch<S: 'static>(rt: &mut crate::Runtime<S>, touch: &winit::event::Touch) {
+    let scale = rt.input_scale();
     static START: std::sync::OnceLock<crate::time::Instant> = std::sync::OnceLock::new();
     let phase = match touch.phase {
         TouchPhase::Started => crate::TouchPhase::Started,
@@ -806,7 +870,7 @@ impl<S: 'static> Host<S> {
 
     /// Publishes what `AppHandle::is_visible` reports.
     fn publish(&self) {
-        let visible = !self.finished && self.win.as_ref().is_some_and(|w| w.visible);
+        let visible = self.life.shown() && self.win.is_some();
         self.shared.visible.store(visible, Ordering::Release);
     }
 }

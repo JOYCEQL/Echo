@@ -204,7 +204,7 @@ fn heading_ime_preedit_never_reaches_disk_before_commit() {
         rt.update(|s, tx| {
             assert!(crate::doc_editor::on_ime(
                 s,
-                &rune::Ime::Preedit("zhongwen".into(), Some((8, 8))),
+                &rune::Ime::Preedit("zhongwen".into(), Some((8, 8)), Vec::new()),
                 tx
             ));
         });
@@ -451,7 +451,7 @@ fn table_ime_undo_and_literal_slash_do_not_invoke_block_commands() {
     for canvas in [false, true] {
         let (_fixture, mut rt, _, id) = table_host(canvas);
         tap(&mut rt, &format!("doc-cell-box-{id}-0-0"));
-        rt.ime(rune::Ime::Preedit("zhongwen".into(), Some((8, 8))));
+        rt.ime(rune::Ime::Preedit("zhongwen".into(), Some((8, 8)), Vec::new()));
         rt.frame(0.02);
         assert_eq!(table(&rt, id).rows[0][0], "");
         rt.ime(rune::Ime::Commit("中文".into()));
@@ -1040,7 +1040,7 @@ fn right_pane_ime_replacement_cancel_save_commit_and_undo() {
             rt.update(|s, tx| { assert!(crate::doc_editor::on_ime(s, &event, tx)); });
             rt.frame(0.02);
         };
-        ime(&mut rt, rune::Ime::Preedit("ni".into(), Some((2, 2))));
+        ime(&mut rt, rune::Ime::Preedit("ni".into(), Some((2, 2)), Vec::new()));
         assert_eq!(rt.state.editor.active.core.block(row).unwrap().text.text, "甲🙂乙");
         assert_eq!(rt.state.editor.active.text_layout(row).unwrap().display_text, "甲ni乙");
         command(&mut rt, 's', false);
@@ -1049,7 +1049,7 @@ fn right_pane_ime_replacement_cancel_save_commit_and_undo() {
         ime(&mut rt, rune::Ime::Disabled);
         assert!(rt.state.editor.active.core.preedit.is_none());
         assert_eq!(rt.state.editor.active.core.sel, sel);
-        ime(&mut rt, rune::Ime::Preedit("ni".into(), None));
+        ime(&mut rt, rune::Ime::Preedit("ni".into(), None, Vec::new()));
         ime(&mut rt, rune::Ime::Commit("你".into()));
         assert_eq!(rt.state.editor.active.core.block(row).unwrap().text.text, "甲你乙");
         command(&mut rt, 'z', false);
@@ -1092,7 +1092,7 @@ fn right_pane_multiline_ime_replacement_remains_reversible() {
         let last = rt.state.editor.active.core.doc.blocks[1].id;
         let selection = DocSel { anchor: DocPos::new(last, 3), head: DocPos::new(first, 3) };
         rt.update(|s, _| s.editor.active.core.sel = selection);
-        rt.update(|s, tx| { crate::doc_editor::on_ime(s, &rune::Ime::Preedit("xin".into(), None), tx); });
+        rt.update(|s, tx| { crate::doc_editor::on_ime(s, &rune::Ime::Preedit("xin".into(), None, Vec::new()), tx); });
         rt.frame(0.02);
         assert_eq!(rt.state.editor.active.text_layout(first).unwrap().display_text, "甲xin");
         assert_eq!(rt.state.editor.active.text_layout(last).unwrap().display_text, "丁");
@@ -1273,7 +1273,7 @@ fn repeating_ime_events_only_rebuild_when_composition_changes() {
     });
     for _ in 0..5 { rt.frame(0.01); }
     let compose = |rt: &mut Runtime<State>, cursor| {
-        rt.ime(rune::Ime::Preedit("ni".into(), Some((cursor, cursor))));
+        rt.ime(rune::Ime::Preedit("ni".into(), Some((cursor, cursor)), Vec::new()));
         rt.frame(0.01);
     };
     compose(&mut rt, 2);

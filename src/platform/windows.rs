@@ -63,7 +63,7 @@ pub fn chrome() -> rune::Chrome {
     rune::Chrome { drag_regions: true, ..rune::Chrome::DEFAULT }
 }
 pub fn window_options() -> rune::WindowOptions {
-    rune::WindowOptions { transparent: true, ..Default::default() }
+    rune::WindowOptions { transparent: false, ..Default::default() }
 }
 pub fn backdrop(s: &crate::model::State, element: rune::El) -> rune::El {
     let stops = s.sidebar_material.surface_stops(s.system_dark.get());

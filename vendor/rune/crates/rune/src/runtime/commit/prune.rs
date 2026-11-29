@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// Reveal states kept for texts that left the tree, newest first: a keyed child that comes back
+/// under its old path still shows its words (r349). One that never comes back would otherwise
+/// keep its entry, and its path, for the window's life, so only this many stay and the oldest
+/// leave.
+pub(super) const REVEALS_KEPT: usize = 64;
+
 impl<S: 'static> Runtime<S> {
     pub(super) fn prune_exited(&mut self) {
         // Fills last commit's spare buffer and keeps this one as the next spare: a few thousand
@@ -37,6 +43,22 @@ impl<S: 'static> Runtime<S> {
             self.nodes.push(n);
         }
         self.spare_nodes = old;
+        // A text's reveal state and the id its path maps to outlive the node, so a keyed child
+        // that comes back under its old path keeps its words (r349). Nodes that leave the commit
+        // never reach the loop above, so nothing else would ever drop those entries: keep the
+        // newest `REVEALS_KEPT` that left and drop the rest, the oldest first. Their paths leave
+        // with the next commit's `prune_path_ids`, which keeps a path only while it holds state.
+        let mut kept = std::mem::take(&mut self.reveals_kept);
+        kept.retain(|id| self.reveals.contains_key(id) && !self.node_index.contains_key(id));
+        let mut gone: Vec<NodeId> = self.reveals.keys().copied()
+            .filter(|id| !self.node_index.contains_key(id) && !kept.contains(id))
+            .collect();
+        gone.sort_unstable_by(|a, b| b.cmp(a));
+        gone.append(&mut kept);
+        if gone.len() > REVEALS_KEPT {
+            for id in gone.split_off(REVEALS_KEPT) { self.reveals.remove(&id); }
+        }
+        self.reveals_kept = gone;
         self.memo.on_prune(&remap);
         remap.clear();
         self.apply_scratch.remap = remap;
@@ -44,12 +66,13 @@ impl<S: 'static> Runtime<S> {
         self.refresh_modal_index();
         self.flying.retain(|(id, _)| self.node_index.contains_key(id));
         self.has_raise = self.nodes.iter().any(|n| n.vis_flags.raise());
-        if !self.layer_paint_order.is_empty() || !self.flying.is_empty() || self.has_raise { self.update_layer_paint_order(); }
+        self.has_paint_order = self.nodes.iter().any(|n| n.vis.paint_order != 0);
+        if !self.layer_paint_order.is_empty() || !self.flying.is_empty() || self.has_raise || self.has_paint_order { self.update_layer_paint_order(); }
         // A removed element's live sources (a `Pixels` stream) stop waking this window.
         if !self.live_subscriptions.is_empty() {
-            let dirty = self.live_dirty;
+            let keep = self.live.dirty();
             self.subscribe_live();
-            self.live_dirty &= dirty;
+            self.live.pruned(keep);
         }
     }
 }

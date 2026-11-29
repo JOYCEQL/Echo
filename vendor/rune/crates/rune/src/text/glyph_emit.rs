@@ -1,5 +1,6 @@
 //! Glyph emission: walking a laid-out paragraph's glyphs into atlas quads.
 use super::*;
+use super::atlas_fill::Residency;
 
 /// Positions a device pixel that the glyphs of a gliding box draw at down the screen
 /// ([`TextSystem::set_glide`]): a glyph has at most this many masks for each x phase.
@@ -101,18 +102,30 @@ impl TextSystem {
     /// `origin` (device px). Only that grapheme's glyphs are visited. `_scale` is unused (the
     /// run holds its scale); it stays for source compatibility.
     pub fn glyphs_in(&mut self, run: &RunLayout, at: usize, _scale: f32, origin: [f32; 2], out: &mut Vec<GlyphQuad>) {
+        self.glyphs_in_scaled(run, at, origin, 1.0, out);
+    }
+
+    /// [`Self::glyphs_in`] with the run magnified `k` times about `origin`: pen positions scale
+    /// and each glyph rasterizes at `k` times its size, as [`Self::glyphs_in_band`] does for a
+    /// paragraph, so a cell under a zoom draws as crisply as the words beside it.
+    pub(crate) fn glyphs_in_scaled(&mut self, run: &RunLayout, at: usize, origin: [f32; 2], k: f32, out: &mut Vec<GlyphQuad>) {
         let Some(i) = run.grapheme(at) else { return };
         let glyphs = run.graphemes[i].2 as usize..run.graphemes[i + 1].2 as usize;
         for g in &run.glyphs[glyphs] {
             let face = &run.faces[g.face as usize];
-            let baseline = (origin[1] + face.face.baseline).round();
-            self.push_glyph(&face.face, &face.coords, g.id, [origin[0] + g.x, baseline + g.y], 1.0, at as u32, out);
+            let baseline = (origin[1] + face.face.baseline * k).round();
+            let pen = if k == 1.0 { [origin[0] + g.x, baseline + g.y] } else { [origin[0] + g.x * k, baseline + g.y * k] };
+            self.push_glyph(&face.face, &face.coords, g.id, pen, k, at as u32, out);
         }
     }
 
     /// Rasterizes (once) and appends one glyph at device position `at`, `k` times its size.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn push_glyph(&mut self, face: &Face, coords: &[i16], glyph: u32, at: [f32; 2], k: f32, byte: u32, out: &mut Vec<GlyphQuad>) -> Placed {
+        #[cfg(target_arch = "wasm32")]
+        if super::platform_face::is(&face.font) {
+            return self.push_platform_glyph(face, glyph, at, k, byte, out);
+        }
         if self.emit == outline::Emit::Outline && let Some(placed) = self.push_outline(face, coords, glyph, at, k, byte, out) {
             return placed;
         }
@@ -120,9 +133,10 @@ impl TextSystem {
         let glide = self.glide;
         let (font, font_size, ink, skew) = (&face.font, face.size * k, face.ink, face.skew);
         let direct_write = self.direct_write();
-        let radius = if direct_write { 0.0 } else { self.apple.radius(ink, font_size) };
+        let windfoil = self.smoothing.look().is_some();
+        let radius = if direct_write { 0.0 } else { self.apple.radius(ink, font_size) * if windfoil { outline::TEXT_WEIGHT } else { 1.0 } };
         let gamma = self.windows.bucket(ink);
-        let ([fx, fy], [subpx, subpy]) = place(at, font_size, self.glide, direct_write);
+        let ([fx, fy], [subpx, subpy]) = place(at, font_size, self.glide, direct_write || windfoil);
         let key = GlyphKey {
             font: font.data.id(),
             index: font.index,
@@ -132,27 +146,50 @@ impl TextSystem {
             subpx,
             subpy,
             dilation: if direct_write { gamma as u32 } else { (radius as f32).to_bits() },
-            apple: if direct_write { DIRECT_WRITE_KEY } else { self.apple.key() },
+            apple: if direct_write { DIRECT_WRITE_KEY | (self.smoothing == FontSmoothing::ClearType) as u8 } else { self.smoothing.outline_key().unwrap_or_else(|| self.apple.key()) },
             skew,
+            bold: face.bold,
         };
+        let miss = crate::marks::counting() && !self.atlas.map.contains_key(&key);
+        if miss { crate::marks::add("text.glyphs", 1); }
+        let _raster = crate::marks::Timed::start("text.raster_ns", miss);
         let entry = match self.atlas.map.get(&key) {
-            Some(&e) => {
-                if let Some(a) = e {
+            Some(e) => {
+                let mask = e.mask();
+                if let Some(a) = mask {
                     self.atlas.touch(a.page, a.w * a.h);
                 }
-                e
+                mask
             }
             None => {
                 // Colour glyphs sit on whole pixels and ignore emboldening and obliques.
-                let color_key = GlyphKey { subpx: 0, subpy: 0, dilation: 0, apple: 0, skew: 0, ..key };
+                let color_key = GlyphKey { subpx: 0, subpy: 0, dilation: 0, apple: 0, skew: 0, bold: false, ..key };
                 if let Some(c) = self.color_glyphs.get_mut(&color_key) {
                     c.used = true;
                     out.push(c.quad(gx, gy, glide, ink, byte));
                     return Placed::Other;
                 }
+                let landed = |placed: Rasterized, out: &mut Vec<GlyphQuad>| match placed {
+                    Rasterized::Placed(a) => {
+                        out.push(atlas_quad(a, fx, fy, ink, byte));
+                        Placed::Atlas(a, [subpx, subpy])
+                    }
+                    Rasterized::Empty => Placed::Empty([subpx, subpy]),
+                    Rasterized::Unplaced => { crate::marks::text_missed(); Placed::Other }
+                };
+                // A mask an earlier launch saved: no colour check, outline or fill.
+                if windfoil && let Some(placed) = self.cached_mask(&key, face) {
+                    return landed(placed, out);
+                }
                 let Some(font_ref) = FontRef::from_index(font.data.as_ref(), font.index as usize) else {
                     return Placed::Other;
                 };
+                // A colour glyph an earlier launch saved: no paint.
+                let color_font = [*b"COLR", *b"CBDT", *b"sbix"].iter().any(|t| font_ref.table(swash::tag_from_bytes(t)).is_some());
+                if color_font && let Some((pixels, at)) = self.cached_color(&color_key, face) {
+                    out.push(self.add_color_glyph(color_key, face, pixels, at).quad(gx, gy, glide, ink, byte));
+                    return Placed::Other;
+                }
                 let mut scaler = self
                     .scale_cx
                     .builder(font_ref)
@@ -160,37 +197,61 @@ impl TextSystem {
                     .hint(false)
                     .normalized_coords(coords.iter().copied())
                     .build();
-                if let Some((pixels, at)) = rasterize_color(&mut scaler, glyph as u16) {
-                    self.color_bytes = self.color_bytes.saturating_add((at.width as usize) * (at.height as usize) * 4);
-                    self.color_pixels.push(pixels);
-                    let index = self.color_pixels.len() as u32;
-                    let c = ColorGlyph { index, used: true, left: at.left, top: at.top, w: at.width, h: at.height };
-                    self.color_glyphs.insert(color_key, c);
-                    out.push(c.quad(gx, gy, glide, ink, byte));
+                // COLR v1 first (Windows 11's emoji, COLR v1 Noto Color Emoji), then swash's COLR v0 and bitmaps.
+                let v1 = if scaler.has_color_outlines() { super::colr::rasterize(font.data.as_ref(), font.index, glyph, font_size, coords) } else { None };
+                if let Some((pixels, at)) = v1.or_else(|| rasterize_color(&mut scaler, glyph as u16)) {
+                    out.push(self.add_color_glyph(color_key, face, pixels, at).quad(gx, gy, glide, ink, byte));
                     return Placed::Other;
+                }
+                // Windfoil masks place their own entries (GPU-filled ones are queued, not uploaded).
+                if windfoil {
+                    self.note_mask_font(face);
+                    if let Some(placed) = self.windfoil_mask(key, face, coords, font_size, [subpx, subpy]) {
+                        return landed(placed, out);
+                    }
                 }
                 let (phase_x, shift_y) = (subpx as f32 / coretext_match::PHASES, subpy as f32 / GLIDE_PHASES as f32);
                 #[cfg(target_os = "windows")]
-                let placed = direct_write.then(|| self.windows.rasterize(&mut self.atlas, &windows::Job {
+                let placed = (direct_write && !face.bold).then(|| self.windows.rasterize(&mut self.atlas, &windows::Job {
                     font: font_ref, blob: &font.data, key: (key.font, key.index, key.coords), coords, glyph: glyph as u16, ppem: font_size,
-                    phase_x, shift_y, skew, lum: gamma,
+                    phase_x, shift_y, skew, lum: gamma, lcd: self.smoothing == FontSmoothing::ClearType,
                 })).flatten();
                 #[cfg(not(target_os = "windows"))]
                 let placed = None;
-                let placed = placed.unwrap_or_else(|| self.apple.rasterize(&mut self.scale_cx, &mut self.atlas, macos::smoothing::Job {
-                    font: font_ref, key: (key.font, key.index, key.coords), coords, glyph: glyph as u16, ppem: font_size,
-                    phase_x, shift_y, radius, skew,
-                }));
+                let placed = match placed {
+                    Some(p) => p,
+                    // Off Windfoil, synthetic bold draws from Skia's stroked outline, through its text gamma.
+                    None if face.bold => {
+                        let lum = direct_write.then_some(gamma);
+                        match synthetic_bold::mask(&mut self.scale_cx, font_ref, coords, glyph as u16, font_size, phase_x, shift_y, skew) {
+                            Some((mut data, at)) if at.width > 0 && at.height > 0 && data.iter().any(|&c| c != 0) => {
+                                if let Some(lum) = lum {
+                                    let table = windows::skia_gamma::table(lum);
+                                    data.iter_mut().for_each(|c| *c = table[*c as usize]);
+                                }
+                                match self.atlas.put(at.width, at.height, &data, at.left, at.top) {
+                                    Some(g) => Rasterized::Placed(g),
+                                    None => Rasterized::Unplaced,
+                                }
+                            }
+                            _ => Rasterized::Empty,
+                        }
+                    }
+                    None => self.apple.rasterize(&mut self.scale_cx, &mut self.atlas, macos::smoothing::Job {
+                        font: font_ref, key: (key.font, key.index, key.coords), coords, glyph: glyph as u16, ppem: font_size,
+                        phase_x, shift_y, radius, skew,
+                    }),
+                };
                 match placed {
                     Rasterized::Placed(g) => {
-                        self.atlas.map.insert(key, Some(g));
+                        self.atlas.map.insert(key, Residency::Uploaded(g));
                         Some(g)
                     }
                     Rasterized::Empty => {
-                        self.atlas.map.insert(key, None);
+                        self.atlas.map.insert(key, Residency::Blank);
                         None
                     }
-                    Rasterized::Unplaced => return Placed::Other,
+                    Rasterized::Unplaced => { crate::marks::text_missed(); return Placed::Other }
                 }
             }
         };
@@ -203,70 +264,66 @@ impl TextSystem {
         }
     }
 
-    /// [`Self::push_glyph`] from the glyph's outline, on the pen its atlas mask would sit at, so
-    /// a glyph keeps its place and shape when it comes to rest. None for a glyph outlines can't
-    /// draw (colour, or no room in the store this frame), which takes the atlas.
-    #[allow(clippy::too_many_arguments)]
-    fn push_outline(&mut self, face: &Face, coords: &[i16], glyph: u32, at: [f32; 2], k: f32, byte: u32, out: &mut Vec<GlyphQuad>) -> Option<Placed> {
-        let (font, font_size, ink, skew) = (&face.font, face.size * k, face.ink, face.skew);
-        let face_key = (font.data.id(), font.index);
-        let font_ref = FontRef::from_index(font.data.as_ref(), font.index as usize)?;
-        let color = *self.color_faces.entry(face_key).or_insert_with(|| {
-            [*b"COLR", *b"CBDT", *b"sbix", *b"SVG "].iter().any(|tag| font_ref.table(u32::from_be_bytes(*tag)).is_some())
-        });
-        if color {
-            return None;
+    /// Keeps colour glyph `key`'s image, painted now or saved by an earlier launch, and notes its
+    /// font so the cross-launch cache can name it by its bytes.
+    fn add_color_glyph(&mut self, key: GlyphKey, face: &Face, pixels: crate::pixels::Pixels, at: swash::zeno::Placement) -> ColorGlyph {
+        self.note_mask_font(face);
+        self.color_bytes = self.color_bytes.saturating_add((at.width as usize) * (at.height as usize) * 4);
+        self.color_pixels.push(pixels);
+        self.color_placed += 1;
+        let index = self.color_pixels.len() as u32;
+        let c = ColorGlyph { index, used: true, left: at.left, top: at.top, w: at.width, h: at.height };
+        self.color_glyphs.insert(key, c);
+        c
+    }
+
+    /// A glyph of the browser's face (`platform_face`): the unit it carries drawn on the page's
+    /// canvas once per size and quarter-pixel phase, into the atlas (text) or as a colour image
+    /// (emoji). Asked for again each frame, as the glyph cache's phases are CoreGraphics'.
+    #[cfg(target_arch = "wasm32")]
+    fn push_platform_glyph(&mut self, face: &Face, glyph: u32, at: [f32; 2], k: f32, byte: u32, out: &mut Vec<GlyphQuad>) -> Placed {
+        let size = face.size * k;
+        let quarters = (at[0] * 4.0).round();
+        let fx = (quarters / 4.0).floor();
+        let phase = (quarters - fx * 4.0) as u8;
+        let fy = at[1].round();
+        let key = GlyphKey { font: face.font.data.id(), index: face.font.index, glyph, size: size.to_bits(), coords: 0,
+            subpx: phase, subpy: 0, dilation: 0, apple: 0, skew: 0, bold: false };
+        if let Some(c) = self.color_glyphs.get_mut(&key) {
+            c.used = true;
+            out.push(c.quad(fx, fy, self.glide, face.ink, byte));
+            return Placed::Other;
         }
-        let key = outline::Key { font: face_key.0, index: face_key.1, glyph, coords: face.coords_key, skew };
-        let scale_cx = &mut self.scale_cx;
-        let g = match self.atlas.outlines.glyph(key, || outline::extract(scale_cx, font_ref, coords, glyph as u16, skew)) {
-            outline::Found::Outline(g) => g,
-            outline::Found::Empty => return Some(Placed::Other),
-            outline::Found::Full => return None,
+        if let Some(entry) = self.atlas.map.get(&key) {
+            if let Some(a) = entry.mask() {
+                self.atlas.touch(a.page, a.w * a.h);
+                out.push(atlas_quad(a, fx, fy, face.ink, byte));
+            }
+            return Placed::Other;
+        }
+        let Some(image) = super::platform_face::image(glyph, size, f32::from(phase) / 4.0) else {
+            self.atlas.map.insert(key, Residency::Blank);
+            return Placed::Other;
         };
-        let direct_write = self.direct_write();
-        let ([fx, fy], [subpx, subpy]) = place(at, font_size, self.glide, direct_write);
-        let radius = if direct_write { 0.0 } else { self.apple.radius(ink, font_size) };
-        let hint = if direct_write || skew != 0 { None } else {
-            self.apple.hint(&mut self.scale_cx, font_ref, (face_key.0, face_key.1, face.coords_key), coords, font_size as f64, radius)
-        };
-        let o = Outline {
-            pen: [fx + subpx as f32 / coretext_match::PHASES, fy + subpy as f32 / GLIDE_PHASES as f32],
-            scale: font_size / g.upem,
-            zoom: 1.0,
-            record: g.record,
-            hint: hint.map_or(0, |t| self.atlas.outlines.hint(t.values)),
-            radius: radius as f32,
-        };
-        out.push(GlyphQuad { rect: o.rect(g.bbox), uv: [0.0; 2], ink, byte, color: 0, outline: Some(o) });
-        Some(Placed::Other)
-    }
-
-    /// Whether moving text draws from its outlines: with `FontSmoothing::Windfoil`, unless the
-    /// renderer has said it can't.
-    pub(crate) fn draws_outlines(&self) -> bool {
-        self.smoothing == FontSmoothing::Windfoil && self.atlas.outlines.support() != outline::Support::Unavailable
-    }
-
-    /// Steps text `node`'s raster path for this frame (`moving`: its scale moves) and draws the
-    /// glyphs placed next its way; what the step asks the painter to do.
-    pub(crate) fn begin_text(&mut self, node: u64, moving: bool) -> crate::machine::Effects<outline::PathEffect> {
-        let frame = if moving && self.draws_outlines() { outline::Frame::Moving } else { outline::Frame::Resting };
-        let (path, effects) = self.paths.step(node, frame);
-        self.emit = if self.draws_outlines() { path.emit() } else { outline::Emit::Atlas };
-        effects
-    }
-
-    /// Draws the glyphs placed from here on `emit`'s way, until the next text.
-    pub(crate) fn set_emit(&mut self, emit: outline::Emit) {
-        self.emit = emit;
-    }
-
-    pub(crate) fn emit(&self) -> outline::Emit { self.emit }
-
-    /// How glyphs that move outside a text's own path draw (a text flight's).
-    pub(crate) fn moving_emit(&self) -> outline::Emit {
-        if self.draws_outlines() { outline::Emit::Outline } else { outline::Emit::Atlas }
+        if image.color {
+            self.color_bytes = self.color_bytes.saturating_add(image.data.len());
+            let pixels = crate::pixels::Pixels::new();
+            pixels.set(image.w, image.h, image.data);
+            self.color_pixels.push(pixels);
+            self.color_placed += 1;
+            let c = ColorGlyph { index: self.color_pixels.len() as u32, used: true, left: image.left, top: image.top, w: image.w, h: image.h };
+            self.color_glyphs.insert(key, c);
+            out.push(c.quad(fx, fy, self.glide, face.ink, byte));
+            return Placed::Other;
+        }
+        match self.atlas.put(image.w, image.h, &image.data, image.left, image.top) {
+            Some(a) => {
+                self.atlas.map.insert(key, Residency::Uploaded(a));
+                out.push(atlas_quad(a, fx, fy, face.ink, byte));
+            }
+            None => crate::marks::text_missed(),
+        }
+        Placed::Other
     }
 
     /// Moves the glyphs placed from here on by `glide` device px (`[x, y]`, each within half a
@@ -281,6 +338,9 @@ impl TextSystem {
 
 /// The glyph key tag of a DirectWrite mask (CoreGraphics' pipelines use the low bits).
 pub(super) const DIRECT_WRITE_KEY: u8 = 0x80;
+/// The glyph key tag of a Windfoil mask (`windfoil.rs`), with the mode's number in its low bits
+/// (`FontSmoothing::outline_key`).
+pub(super) const WINDFOIL_KEY: u8 = 0x40;
 
 /// Where a glyph with its resting pen at `at` draws at `ppem` device px, gliding by `glide`: its
 /// quad's whole-pixel pen and its x phase (sixtieths, [`coretext_match::PHASES`]) and y phase
@@ -308,13 +368,16 @@ pub(super) enum Placed {
 
 /// The quad of atlas mask `a` for a pen at whole-pixel x `fx` and baseline `gy`.
 pub(super) fn atlas_quad(a: AtlasGlyph, fx: f32, gy: f32, ink: u16, byte: u32) -> GlyphQuad {
+    // A subpixel mask is three texels a pixel.
+    let w = if a.lcd { a.w / 3 } else { a.w };
     GlyphQuad {
-        rect: [fx + a.left as f32, gy.round() - a.top as f32, a.w as f32, a.h as f32],
+        rect: [fx + a.left as f32, gy.round() - a.top as f32, w as f32, a.h as f32],
         uv: [a.x as f32, (a.page as u32 * ATLAS_SIZE + a.y) as f32],
         ink,
         byte,
         color: 0,
         outline: None,
+        lcd: a.lcd,
     }
 }
 
@@ -326,6 +389,8 @@ pub(super) struct Face {
     pub(super) ink: u16,
     /// A face without italics leans by a fixed angle instead of fontique's 14°.
     pub(super) skew: u8,
+    /// Drawn in synthetic bold ([`synthetic_bold`]).
+    pub(super) bold: bool,
     pub(super) baseline: f32,
 }
 
@@ -339,8 +404,9 @@ impl Face {
             font: run.font().clone(),
             size: run.font_size(),
             coords_key: coords.iter().fold(0u64, |h, &c| h.wrapping_mul(31).wrapping_add(c as u16 as u64)),
-            ink: glyph_run.style().brush.0,
+            ink: glyph_run.style().brush.0 & !synthetic_bold::SYNTHETIC_BOLD,
             skew: if run.synthesis().skew().is_some() { SYNTHETIC_OBLIQUE } else { 0 },
+            bold: glyph_run.style().brush.0 & synthetic_bold::SYNTHETIC_BOLD != 0,
             baseline: glyph_run.baseline(),
         }
     }

@@ -24,7 +24,10 @@ pub(crate) struct Mip {
 }
 pub(crate) struct Decoded {
     source_size: [u32; 2],
+    /// The image, or an animation's first frame.
     pub mips: Vec<Mip>,
+    /// An animation's other frames and timing.
+    pub motion: Option<Box<animated::Motion>>,
 }
 struct State {
     id: ImageId,
@@ -134,18 +137,42 @@ impl Input {
         })
     }
 }
-struct Job { image: Image, input: Input }
-/// Decoder threads per cache, at most one per core.
+#[cfg(not(target_arch = "wasm32"))]
+struct Job { image: Image, input: Input, waker: crate::Waker }
+/// Decoder threads for the process, at most one per core.
 #[cfg(not(target_arch = "wasm32"))]
 const DECODERS: usize = 4;
 
+/// The process's decoder threads, shared by every cache and started by the first image to
+/// decode: an app that makes a cache per feature, or shows no image, pays no thread for it.
+#[cfg(not(target_arch = "wasm32"))]
+fn decoders() -> &'static mpsc::Sender<Job> {
+    static JOBS: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+    JOBS.get_or_init(|| {
+        let (jobs, receive) = mpsc::channel::<Job>();
+        // A session opening on several screenshots decodes them side by side, not one by one.
+        let receive = Arc::new(Mutex::new(receive));
+        for _ in 0..DECODERS.min(std::thread::available_parallelism().map_or(1, |n| n.get())) {
+            let receive = receive.clone();
+            std::thread::Builder::new().name("rune-images".into()).spawn(move || {
+                loop {
+                    let Ok(job) = receive.lock().unwrap_or_else(|e| e.into_inner()).recv() else { return };
+                    job.image.finish(job.input.decode_caught());
+                    (job.waker)();
+                }
+            }).expect("image worker");
+        }
+        jobs
+    })
+}
+
 /// Construct once during app setup. The cache deduplicates by content, not a path or pointer;
-/// dropping all handles releases decoded pixels. Dropping the cache stops its worker after
-/// queued requests complete. The waker should be the one supplied by `AppSpec::setup`.
+/// dropping all handles releases decoded pixels. Its images decode on the process's decoder
+/// threads, which every cache shares. The waker should be the one supplied by `AppSpec::setup`.
 pub struct ImageCache {
     entries: Mutex<HashMap<ImageId, Weak<State>>>,
     #[cfg(not(target_arch = "wasm32"))]
-    jobs: mpsc::Sender<Job>,
+    waker: crate::Waker,
     #[cfg(target_arch = "wasm32")]
     wake: crate::Waker,
 }
@@ -156,27 +183,17 @@ impl ImageCache {
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub fn new(waker: crate::Waker) -> Self {
-        let (jobs, receive) = mpsc::channel::<Job>();
-        // A session opening on several screenshots decodes them side by side, not one by one.
-        let receive = Arc::new(Mutex::new(receive));
-        for _ in 0..DECODERS.min(std::thread::available_parallelism().map_or(1, |n| n.get())) {
-            let (receive, waker) = (receive.clone(), waker.clone());
-            std::thread::Builder::new().name("rune-images".into()).spawn(move || {
-                loop {
-                    let Ok(job) = receive.lock().unwrap_or_else(|e| e.into_inner()).recv() else { return };
-                    job.image.finish(job.input.decode_caught());
-                    waker();
-                }
-            }).expect("image worker");
-        }
-        Self { entries: Mutex::new(HashMap::new()), jobs }
+        Self { entries: Mutex::new(HashMap::new()), waker }
     }
 
-    /// PNG, JPEG, modern ICNS containing a PNG representation, or SVG (plain or gzipped SVGZ,
-    /// recognised by its content). An SVG rasterizes at twice its own size; use
+    /// PNG (APNG animates), JPEG, GIF and WebP (both animate), BMP, ICO, AVIF (with the `avif`
+    /// feature; its first frame), modern ICNS containing a PNG representation, or SVG (plain or
+    /// gzipped SVGZ, recognised by its content). An SVG rasterizes at twice its own size; use
     /// [`ImageCache::svg`] to rasterize it at the size it draws at. Legacy ICNS codecs return an
-    /// explicit error; callers can provide platform-decoded RGBA instead. On web the browser
-    /// decodes everything but PNG, SVG and ICNS, so WebP, AVIF and GIF's first frame load too.
+    /// explicit error; callers can provide platform-decoded RGBA instead. An animation decodes
+    /// every frame on the worker, and plays only while an element draws it in a shown window.
+    /// On web the browser decodes everything but PNG, SVG and ICNS, so GIF and WebP show their
+    /// first frame there.
     pub fn load(&self, bytes: impl Into<Arc<[u8]>>) -> Image {
         let bytes = bytes.into();
         let mut hash = blake3::Hasher::new();
@@ -295,7 +312,7 @@ impl ImageCache {
         let image = Image::new(Arc::new(State { id, pixels: crate::Pixels::from_url(url, srcset), decoded: OnceLock::new() }));
         entries.insert(id, Arc::downgrade(&image.0));
         #[cfg(not(target_arch = "wasm32"))]
-        if self.jobs.send(Job { image: image.clone(), input }).is_err() {
+        if decoders().send(Job { image: image.clone(), input, waker: self.waker.clone() }).is_err() {
             let _ = image.0.decoded.set(Err(ImageError("image worker stopped".into())));
         }
         #[cfg(target_arch = "wasm32")]
@@ -636,7 +653,12 @@ fn decode(bytes: &[u8]) -> Result<Decoded, ImageError> {
 }
 
 fn decode_raster(bytes: &[u8], preview_width: Option<u32>) -> Result<Decoded, ImageError> {
+    if avif::is_avif(bytes) {
+        let (w, h, rgba) = avif::rgba(bytes)?;
+        return mip_chain(w, h, &rgba);
+    }
     let bytes = if bytes.starts_with(b"icns") { icns_png(bytes)? } else { bytes };
+    if let Some(animation) = animated::decode(bytes) { return animation; }
     use image::ImageDecoder;
     let error = |e: image::ImageError| ImageError(e.to_string());
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
@@ -660,6 +682,15 @@ fn decode_raster(bytes: &[u8], preview_width: Option<u32>) -> Result<Decoded, Im
     } else {
         mip_chain(image.width(), image.height(), image.as_raw())
     }
+}
+
+/// A PNG decoded to 8-bit RGBA by the PNG decoder alone. `image::load_from_memory_with_format`
+/// dispatches on the format at run time, which links every codec the crate is built with (JPEG,
+/// WebP, GIF, BMP, ICO) into an app that only ever reads PNGs from the clipboard or a cursor.
+/// The same decoder and limits as that call's PNG arm.
+pub(crate) fn png_rgba8(bytes: &[u8]) -> image::ImageResult<image::RgbaImage> {
+    let decoder = image::codecs::png::PngDecoder::with_limits(std::io::Cursor::new(bytes), image::Limits::default())?;
+    Ok(image::DynamicImage::from_decoder(decoder)?.into_rgba8())
 }
 
 fn icns_png(bytes: &[u8]) -> Result<&[u8], ImageError> {
@@ -686,8 +717,11 @@ fn icns_png(bytes: &[u8]) -> Result<&[u8], ImageError> {
     best.ok_or_else(invalid)
 }
 
+pub(crate) mod animated;
+mod avif;
 mod from_url;
 mod mips;
+pub(crate) mod pixels;
 use mips::mip_chain;
 #[cfg(test)]
 use mips::byte;
@@ -735,9 +769,10 @@ mod tests {
         let cache = ImageCache::new(Arc::new(move || { let _ = tx.send(()); }));
         let large = cache.rgba(3000, 3000, vec![128; 3000 * 3000 * 4]);
         let small = cache.rgba(1, 1, vec![20, 40, 60, 255]);
-        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        // Order is the point, not speed: a load spike must not fail this.
+        rx.recv_timeout(std::time::Duration::from_secs(120)).unwrap();
         assert!(small.is_ready() && !large.is_ready());
-        rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+        rx.recv_timeout(std::time::Duration::from_secs(120)).unwrap();
         assert!(large.is_ready());
     }
 

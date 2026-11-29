@@ -103,7 +103,8 @@ fn rect_of(rt: &Runtime<Form>, key: &str) -> [f32; 4] {
 /// Window point `(x, y)` at `frac` (`0.0..1.0`) across the glyph cluster at `byte` in `key`.
 fn point_in_cluster(rt: &Runtime<Form>, key: &str, byte: usize, frac: f32) -> (f32, f32) {
     let n = rt.nodes.iter().find(|n| n.key.as_deref() == Some(key)).unwrap();
-    let l = n.text_layout.as_ref().unwrap();
+    let piece = n.text_layout.as_ref().unwrap().view().piece_at(byte);
+    let (l, byte) = (piece.layout, piece.shaped(byte));
     let s = rt.env.scale;
     let cl = parley::Cluster::from_byte_index(l, byte).unwrap();
     let x0 = cl.visual_offset().unwrap();
@@ -113,7 +114,7 @@ fn point_in_cluster(rt: &Runtime<Form>, key: &str, byte: usize, frac: f32) -> (f
     let r = rect_of(rt, key);
     (
         r[0] + n.inset[0] + (x0 + adv * frac) / s,
-        r[1] + n.inset[1] + ((bb.y0 + bb.y1) * 0.5) as f32 / s,
+        r[1] + n.inset[1] + (piece.y + ((bb.y0 + bb.y1) * 0.5) as f32) / s,
     )
 }
 
@@ -139,7 +140,7 @@ fn double_and_triple_click_select_word_and_line_in_single_line_input() {
     rt.pointer_up(x, y);
     rt.frame(1.0 / 60.0);
     assert!(rt.state.single.focused);
-    assert!(!rt.keyboard_focus, "pointer focus does not turn on keyboard focus ring");
+    assert!(!rt.focus.keyboard(), "pointer focus does not turn on keyboard focus ring");
     assert_eq!(rt.state.single.anchor, rt.state.single.focus);
     assert!(rt.state.single.focus > 0 && rt.state.single.focus < 4);
 
@@ -241,6 +242,29 @@ fn click_drag_double_drag_and_triple_drag_extend_by_unit_in_both_directions() {
 }
 
 #[test]
+fn double_click_drag_extends_by_word_across_paragraphs() {
+    let mut rt = runtime();
+    let text = &rt.state.multi.text;
+    let line = text.find("line").unwrap();
+    let second = text.find("second").unwrap();
+    let end = text.find("end").unwrap();
+    let start = point_at_byte(&rt, "multi", second + 2);
+    let forward = point_at_byte(&rt, "multi", end + 1);
+    let back = point_at_byte(&rt, "multi", line + 1);
+
+    click(&mut rt, start);
+    rt.pointer_down(start.0, start.1);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_move(forward.0, forward.1);
+    rt.frame(1.0 / 60.0);
+    assert_eq!((rt.state.multi.anchor, rt.state.multi.focus), (second, end + 3));
+    rt.pointer_move(back.0, back.1);
+    rt.pointer_up(back.0, back.1);
+    rt.frame(1.0 / 60.0);
+    assert_eq!((rt.state.multi.anchor, rt.state.multi.focus), (second + 6, line));
+}
+
+#[test]
 fn shift_click_extends_from_anchor_and_does_not_start_multiclick() {
     let mut rt = runtime();
     let p_make = point_at_byte(&rt, "single", 2);
@@ -327,15 +351,14 @@ fn timing_slop_and_target_changes_reset_multiclick_count_and_preedit_ignores_it(
     click(&mut rt, pt);
     assert_eq!(rt.state.single.anchor, rt.state.single.focus, "pressing another input resets the click count");
 
-    // 4. Active IME composition ignores multi-click and keeps preedit intact.
+    // 4. A press mid-composition writes the composition into the text, as a browser's field
+    // does, and puts the caret where it landed.
     rt.frame(1.0);
-    rt.ime(Ime::Preedit("かん".into(), Some((0, 6))));
+    rt.ime(Ime::Preedit("かん".into(), Some((0, 6)), Vec::new()));
     rt.frame(1.0 / 60.0);
-    let before = (rt.state.single.anchor, rt.state.single.focus);
     click(&mut rt, pt);
-    click(&mut rt, pt);
-    assert!(rt.state.single.preedit().is_some());
-    assert_eq!((rt.state.single.anchor, rt.state.single.focus), before);
+    assert!(rt.state.single.preedit().is_none());
+    assert!(rt.state.single.text.contains("かん"));
 }
 
 #[test]
@@ -352,7 +375,7 @@ fn right_half_of_char_and_pill_trailing_padding_select_the_hit_word_and_pill() {
 
     // In "pills" ("@maya hello" where 0..5 is a pill), find the trailing inline box of "@maya".
     let n = rt.nodes.iter().find(|n| n.key.as_deref() == Some("pills")).unwrap();
-    let l = n.text_layout.as_ref().unwrap();
+    let l = n.text_layout.as_ref().and_then(crate::text::TextLayout::single).unwrap();
     let s = rt.env.scale;
     let line = l.get(0).unwrap();
     let trail = line
@@ -512,4 +535,16 @@ fn presses_land_on_targets_inside_a_scrolled_viewport() {
     rt.pointer_up(100.0, 25.0);
     rt.frame(1.0 / 120.0);
     assert_eq!(rt.state, [4]);
+}
+
+#[test]
+fn a_field_that_stops_following_its_press_keeps_the_press_until_release() {
+    let mut c = InputClick::default();
+    c.capture = Capture::Held { dragging: Some("field".into()) };
+    c.steps.push_back(("field".into(), Step::Drag));
+    c.on_focus_change(Some("other"));
+    assert!(c.captured() && c.dragging_path().is_none(), "focus left: the drag stops, the press stays the field's");
+    assert!(matches!(c.steps.front(), Some((_, Step::Cancelled))), "its queued drag step does nothing");
+    assert!(c.end_press());
+    assert!(!c.captured() && !c.end_press(), "the release ends it once");
 }

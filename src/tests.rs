@@ -311,14 +311,14 @@ fn structured_code_highlighting_tracks_language_unicode_and_composition() {
     assert_eq!(coloured, plain);
     rt.update(|s, tx| {
         s.editor.active.core.set_head(DocPos::new(id, off), false);
-        crate::doc_editor::on_ime(s, &rune::Ime::Preedit("中文".into(), Some((6, 6))), tx);
+        crate::doc_editor::on_ime(s, &rune::Ime::Preedit("中文".into(), Some((6, 6)), Vec::new()), tx);
     });
     rt.frame(0.02);
     let composing = rt.state.editor.active.text_layout(id).unwrap();
     assert!(composing.display_text.contains("你好中文 🌱"));
     assert!(composing.spans.iter().filter(|sp| sp.color.is_some()).count() > 3);
     rt.update(|s, tx| {
-        crate::doc_editor::on_ime(s, &rune::Ime::Preedit(String::new(), None), tx);
+        crate::doc_editor::on_ime(s, &rune::Ime::Preedit(String::new(), None, Vec::new()), tx);
         if let K::Code { lang, .. } = &mut s.editor.active.core.block_mut(id).unwrap().kind {
             *lang = "Plain Text".into();
         }
@@ -748,7 +748,7 @@ fn document_caret_blinks_without_rebuilding_and_stays_visible_during_ime() {
     }
     assert!(shown && hidden, "an idle insertion caret must blink");
     assert_eq!(rt.stats.commits, commits, "blink must not rebuild the document view");
-    rt.update(|s, tx| { crate::doc_editor::on_ime(s, &rune::Ime::Preedit("nihao".into(), Some((5, 5))), tx); });
+    rt.update(|s, tx| { crate::doc_editor::on_ime(s, &rune::Ime::Preedit("nihao".into(), Some((5, 5)), Vec::new()), tx); });
     for _ in 0..90 {
         rt.frame(1. / 60.);
         assert_eq!(rt.state.editor.active.caret_opacity.get(), 1., "composition caret stays visible");
@@ -1066,7 +1066,7 @@ fn canvas_blank_click_places_only_a_caret_until_text_is_committed() {
             let id = rt.state.editor.active.core.sel.head.block;
             assert!(rt.state.editor.active.text_layout(id).unwrap().display_text.is_empty());
         }
-        rt.update(|s,tx| { assert!(crate::doc_editor::on_ime(s,&rune::Ime::Preedit("ni".into(),Some((2,2))),tx)); });
+        rt.update(|s,tx| { assert!(crate::doc_editor::on_ime(s,&rune::Ime::Preedit("ni".into(),Some((2,2)), Vec::new()),tx)); });
         assert!(rt.state.draft.is_some());
         rt.update(|s,tx| { assert!(crate::doc_editor::on_ime(s,&rune::Ime::Commit("你".into()),tx)); });
         rt.frame(0.05);
@@ -1439,7 +1439,7 @@ fn ime_composition_is_saved_only_after_commit() {
     let mut s = State::from_root(f.0.clone());
     s.new_note();
     let mut rt = runtime(s, (1420., 1046.));
-    rt.ime(rune::Ime::Preedit("zhongwen".into(), Some((8, 8))));
+    rt.ime(rune::Ime::Preedit("zhongwen".into(), Some((8, 8)), Vec::new()));
     rt.frame(0.01);
     assert_eq!(rt.state.note().unwrap().title, "未命名笔记");
     rt.ime(rune::Ime::Commit("中文输入法".into()));
@@ -2913,7 +2913,7 @@ fn document_mode_scheme_b_seamless_enter_cross_selection_slash_and_ime() {
     rt.update(|s, tx| {
         assert!(crate::doc_editor::on_ime(
             s,
-            &rune::Ime::Preedit("wendang".into(), Some((7, 7))),
+            &rune::Ime::Preedit("wendang".into(), Some((7, 7)), Vec::new()),
             tx
         ));
     });
@@ -3790,7 +3790,7 @@ fn legacy_glass_setting_respects_the_saved_transparency() {
     let material: crate::material::Settings = serde_json::from_str(old).unwrap();
     assert!((material.opacity() - 0.37).abs() < 0.001);
     assert!(serde_json::to_value(&material).unwrap().get("glass").is_none());
-    assert!(crate::platform::window_options().transparent);
+    assert_eq!(crate::platform::window_options().transparent, cfg!(target_os = "macos"));
     assert_eq!(crate::i18n::Language::Chinese.text("透明度"), "透明度");
 }
 
@@ -5191,7 +5191,7 @@ fn unified_canvas_zoom_clicks_ime_selection_and_card_switch_stay_scoped() {
         rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(0.1);
         assert_eq!(rt.state.editor.canvas_owner(),Some(second.as_str()));
         assert_eq!(rt.state.editor.active.core.sel,DocSel::caret(DocPos::new(todo,6)),"zoom {zoom}");
-        rt.update(|s,tx|{assert!(crate::doc_editor::on_ime(s,&rune::Ime::Preedit("nihao".into(),Some((5,5))),tx));});
+        rt.update(|s,tx|{assert!(crate::doc_editor::on_ime(s,&rune::Ime::Preedit("nihao".into(),Some((5,5)), Vec::new()),tx));});
         rt.update(|s,tx|{assert!(crate::doc_editor::on_ime(s,&rune::Ime::Commit("你好".into()),tx));});
         assert_eq!(embedded_text(&rt.state,&second),"中文你好测试内容");
         command(&mut rt,'a',false);

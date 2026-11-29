@@ -35,12 +35,12 @@ impl<S: 'static> Runtime<S> {
         let s = self.env.scale;
         let toggle = std::iter::successors(Some(i), |&j| self.nodes[j].parent).find_map(|j| self.nodes[j].handlers.on_spellcheck.clone());
         let keep = std::iter::successors(Some(i), |&j| self.nodes[j].parent).find_map(|j| self.nodes[j].handlers.on_spellcheck_languages.clone());
-        if self.focused.as_deref() != Some(path.as_str()) {
+        if self.focus.path() != Some(path.as_str()) {
             self.set_focus(Some(path.clone()), false);
         }
         let e = access(states!(self));
         e.set_single_line(single);
-        if let (Some((x, y)), Some(l)) = (local, layout.as_deref())
+        if let (Some((x, y)), Some(l)) = (local, layout.as_ref().map(TextLayout::view))
             && e.preedit().is_none()
         {
             let caret = hit(e, l, x + scroll, y, s, single).caret;
@@ -56,7 +56,7 @@ impl<S: 'static> Runtime<S> {
         }
         let (a, b) = e.range();
         let word = spell
-            .then(|| crate::spell::misspelled(&e.text))
+            .then(|| crate::spell::misspelled(&e.text, None))
             .filter(|found| found.contains(&(a, b)))
             .map(|_| (a, b, e.text[a..b].to_owned()));
         let suggestions = word.as_ref().map(|w| crate::spell::suggest(&w.2)).unwrap_or_default();
@@ -102,7 +102,7 @@ impl<S: 'static> Runtime<S> {
                 languages = Some((current, keep));
             }
         }
-        one.instant = true;
+        one.commit = one.commit.instant();
         log_event!(self, "field menu {path}");
         self.popups.push_back(Request {
             menu,
@@ -115,7 +115,7 @@ impl<S: 'static> Runtime<S> {
 
     /// Does what `picked` in field menu `menu` asks, on its field.
     pub(super) fn field_menu_pick(&mut self, menu: FieldMenu, picked: &str, one: &mut Tx) {
-        if self.focused.as_deref() != Some(menu.path.as_str()) && self.live(&menu.path).is_some() {
+        if self.focus.path() != Some(menu.path.as_str()) && self.live(&menu.path).is_some() {
             self.set_focus(Some(menu.path.clone()), false);
         }
         let command = |c| KeyEvent { key: Key::Command(c), mods: Mods { cmd: true, ctrl: !cfg!(target_os = "macos"), ..Mods::default() } };
@@ -127,7 +127,7 @@ impl<S: 'static> Runtime<S> {
                     _ => 'a',
                 });
                 let layout = self.focused_layout();
-                self.with_focused(|e| e.key(&ev, layout.as_deref()), one);
+                self.with_focused(|e| e.key_in(&ev, layout.as_ref().map(TextLayout::view)), one);
             }
             "paste" => one.request_paste(),
             "learn-spelling" => {

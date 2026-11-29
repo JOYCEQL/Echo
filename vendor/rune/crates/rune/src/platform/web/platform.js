@@ -96,14 +96,48 @@ async function blobRgba(blob, maxSide) {
     }
 }
 
+export function objectUrl(bytes, type) {
+    return URL.createObjectURL(new Blob([bytes], { type }));
+}
+
+export function revokeUrl(url) {
+    URL.revokeObjectURL(url);
+}
+
+// Sets `canvas`'s CSS cursor, or clears it when `css` is empty. Safari reads `image-set()` in a
+// cursor only with its `-webkit-` prefix.
+export function setCursor(canvas, css) {
+    if (!css) return void canvas.style.removeProperty('cursor');
+    canvas.style.cursor = css;
+    if (!canvas.style.cursor) canvas.style.cursor = `-webkit-${css}`;
+}
+
+export function browserPlatform() {
+    const nav = globalThis.navigator;
+    return nav ? (nav.userAgentData?.platform || nav.platform || '') : undefined;
+}
+
+export function touchPoints() {
+    return globalThis.navigator?.maxTouchPoints || 0;
+}
+
 export function nextTask() {
     return globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+// Resolves in the page's next idle time, or after `timeout` ms at the latest.
+export function nextIdle(timeout) {
+    return new Promise((resolve) => globalThis.requestIdleCallback ? requestIdleCallback(() => resolve(), { timeout }) : setTimeout(resolve, timeout));
 }
 
 export async function fetchBytes(url) {
     const response = await fetch(new URL(url, document.baseURI));
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return new Uint8Array(await response.arrayBuffer());
+}
+
+export function resolveUrl(url, base) {
+    return new URL(url, base).href;
 }
 
 export function viewport(canvas, callback, embedded) {
@@ -129,6 +163,25 @@ export function viewport(canvas, callback, embedded) {
     };
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
     const reduced = () => callback(JSON.stringify({ kind: 'motion', reduced: motion.matches }));
+    // A primary pointer that can't hover (a touch screen): `Cx::hover_none`.
+    const hoverNone = matchMedia('(hover: none)');
+    const coarse = matchMedia('(pointer: coarse)');
+    const pointer = () => callback(JSON.stringify({ kind: 'primary_pointer', hover: !hoverNone.matches, coarse: coarse.matches }));
+    // A contrast theme (Windows' Contrast themes): `forced-colors`, and its system colours read
+    // off a probe, as sRGB bytes, for `Cx::system_contrast`.
+    const forced = matchMedia('(forced-colors: active)');
+    const contrast = () => {
+        if (!forced.matches) { callback(JSON.stringify({ kind: 'contrast', colors: null })); return; }
+        const swatch = document.createElement('span');
+        swatch.style.cssText = 'position:fixed;visibility:hidden;forced-color-adjust:none';
+        document.body.append(swatch);
+        const colors = ['Canvas', 'CanvasText', 'Highlight', 'HighlightText', 'GrayText', 'ButtonFace', 'ButtonText', 'LinkText'].map((name) => {
+            swatch.style.color = name;
+            return (getComputedStyle(swatch).color.match(/\d+(\.\d+)?/g) ?? ['0', '0', '0']).slice(0, 3).map(Number);
+        });
+        swatch.remove();
+        callback(JSON.stringify({ kind: 'contrast', colors }));
+    };
     const focus = () => callback(JSON.stringify({ kind: 'focus', focused: document.hasFocus() }));
     const visibility = () => callback(JSON.stringify({ kind: 'visibility', visible: !document.hidden }));
     let dprMedia = null;
@@ -146,21 +199,34 @@ export function viewport(canvas, callback, embedded) {
     window.visualViewport?.addEventListener('scroll', update);
     window.addEventListener('resize', update);
     motion.addEventListener('change', reduced);
+    hoverNone.addEventListener('change', pointer);
+    coarse.addEventListener('change', pointer);
+    forced.addEventListener('change', contrast);
     window.addEventListener('focus', focus);
     window.addEventListener('blur', focus);
     document.addEventListener('visibilitychange', visibility);
     // Mount is called while Rust is installing the shell; enter it only after installation.
-    queueMicrotask(() => { update(); reduced(); focus(); visibility(); });
+    queueMicrotask(() => { update(); reduced(); pointer(); contrast(); focus(); visibility(); });
     return () => {
         dprMedia?.removeEventListener('change', onDpr);
         window.visualViewport?.removeEventListener('resize', update);
         window.visualViewport?.removeEventListener('scroll', update);
         window.removeEventListener('resize', update);
         motion.removeEventListener('change', reduced);
+        hoverNone.removeEventListener('change', pointer);
+        coarse.removeEventListener('change', pointer);
+        forced.removeEventListener('change', contrast);
         window.removeEventListener('focus', focus);
         window.removeEventListener('blur', focus);
         document.removeEventListener('visibilitychange', visibility);
         probe.remove();
         largest.remove();
     };
+}
+
+// One face of an app font as the page's own, so the semantic mirror's text sets in it.
+export function addFontFace(family, bytes, weight, style) {
+    const face = new FontFace(family, bytes.slice(), { weight, style });
+    document.fonts.add(face);
+    face.load().catch(() => {});
 }

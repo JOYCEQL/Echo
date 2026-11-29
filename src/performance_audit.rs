@@ -289,7 +289,7 @@ fn profile_continuous_document_input() {
             type_text(&mut rt, "a");
             typing.push(now.elapsed().as_secs_f64() * 1000.);
             for pinyin in ["z", "zh", "zho", "zhon", "zhong"] {
-                let event = rune::Ime::Preedit(pinyin.into(), Some((pinyin.len(), pinyin.len())));
+                let event = rune::Ime::Preedit(pinyin.into(), Some((pinyin.len(), pinyin.len())), Vec::new());
                 let now = Instant::now();
                 rt.update(|s, tx| { assert!(crate::doc_editor::on_ime(s, &event, tx)); });
                 rt.frame(1./60.);

@@ -142,6 +142,8 @@ pub struct State {
     settings_return_focus: Option<SettingsReturnFocus>,
     pub list_offset: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
     pub native_ready: bool,
+    #[cfg(target_os = "windows")]
+    pub gpu_presented: bool,
     pub sidebar_material: crate::material::Settings,
     pub look: crate::look::Editor,
     pub system_dark: std::cell::Cell<bool>,
@@ -337,6 +339,8 @@ impl State {
             settings_return_focus: None,
             list_offset: Default::default(),
             native_ready: false,
+            #[cfg(target_os = "windows")]
+            gpu_presented: false,
             sidebar_material,
             look: crate::look::Editor::default(),
             system_dark: std::cell::Cell::new(false),

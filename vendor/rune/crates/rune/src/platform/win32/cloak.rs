@@ -109,6 +109,7 @@ impl Cloak {
             CloakEffect::Uncloak { activate: then } => {
                 self.state.set(next);
                 set(window, false);
+                crate::marks::mark("window.uncloaked");
                 if then { activate(window); }
             }
         }
@@ -135,4 +136,5 @@ fn activate(window: &winit::window::Window) {
         if windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(windows_sys::Win32::System::Threading::GetCurrentProcessId()) == 0 { return; }
         windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
     }
+    crate::marks::mark("window.activated");
 }

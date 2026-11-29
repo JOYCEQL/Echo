@@ -306,7 +306,12 @@ pub fn button(key: &str, icon: &'static Icon, size: f32) -> El {
 
 /// Shader grain sits behind controls and stays fixed in device-pixel space.
 pub fn material_grain(_s: &State, key: &str, w: f32, h: f32) -> El {
-    if _s.sidebar_material.grain == 0 {
+    // A saved grain effect needs the GPU. Let Windows present the editable CPU frame first.
+    #[cfg(target_os = "windows")]
+    let grain_ready = _s.gpu_presented;
+    #[cfg(not(target_os = "windows"))]
+    let grain_ready = true;
+    if _s.sidebar_material.grain == 0 || !grain_ready {
         return el().key(key).absolute(0., 0.).size(0., 0.).inert();
     }
     el().key(key)
