@@ -309,7 +309,7 @@ pub fn toggle(s: &mut State, tx: &mut rune::Tx) {
         }
         Err(error) => s.message = Some(error),
     }
-    tx.instant();
+    tx.animated();
 }
 
 pub fn helper(args: &[std::ffi::OsString]) -> Result<(), String> {

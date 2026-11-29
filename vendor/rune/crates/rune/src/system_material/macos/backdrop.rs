@@ -5,6 +5,16 @@ use super::super::BackdropFinish;
 use super::{rect, AnyClass, AnyObject, Retained, CGPoint, msg_send};
 use crate::WindowBackdrop;
 
+#[repr(C)]
+struct CGColor {
+    _private: [u8; 0],
+}
+// SAFETY: CoreGraphics' CGColorRef encodes as `^{CGColor=}` in Objective-C method signatures.
+unsafe impl objc2_video::RefEncode for CGColor {
+    const ENCODING_REF: objc2_video::Encoding =
+        objc2_video::Encoding::Pointer(&objc2_video::Encoding::Struct("CGColor", &[]));
+}
+
 fn view(class: &std::ffi::CStr) -> Retained<AnyObject> {
     // SAFETY: called only by the window's main-thread material transaction.
     unsafe {
@@ -33,7 +43,7 @@ fn layer(view: &AnyObject) -> &AnyObject {
 fn background(layer: &AnyObject, color: &AnyObject) {
     // SAFETY: CALayer retains the CGColor returned by this live NSColor.
     unsafe {
-        let cg: *const AnyObject = msg_send![color, CGColor];
+        let cg: *const CGColor = msg_send![color, CGColor];
         let _: () = msg_send![layer, setBackgroundColor: cg];
     }
 }
@@ -119,13 +129,13 @@ impl Backdrop {
             let array = Retained::from_raw(array).expect("gradient colors");
             for rgb in &colors {
                 let value = color(*rgb, 1.);
-                let cg: *const AnyObject = msg_send![&*value, CGColor];
-                let _: () = msg_send![&*array, addObject: cg];
+                let cg: *const CGColor = msg_send![&*value, CGColor];
+                let _: () = msg_send![&*array, addObject: cg as *const AnyObject];
             }
             let _: () = msg_send![&*self.gradient, setColors: &*array];
             let _: () = msg_send![&*self.gradient, setHidden: colors.len() == 1];
             if colors.len() == 1 { background(layer(&self.coating), &color(colors[0], 1.)); }
-            else { let _: () = msg_send![layer(&self.coating), setBackgroundColor: std::ptr::null::<AnyObject>()]; }
+            else { let _: () = msg_send![layer(&self.coating), setBackgroundColor: std::ptr::null::<CGColor>()]; }
             let _: () = msg_send![layer(&self.coating), setOpacity: alpha];
             self.last = Some((style, reduced, contrast));
         }

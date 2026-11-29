@@ -80,6 +80,8 @@ pub static LAYOUT_GRID: Icon = Icon { name: "echo-panels-top-left", view: 24., b
 #[allow(dead_code)]
 pub static CHEVRON_RIGHT: Icon = Icon { name: "echo-chevron-right", view: 24., body: include_str!("../assets/lucide/chevron-right.svg") };
 #[allow(dead_code)]
+pub static CHEVRONS_LEFT: Icon = Icon { name: "echo-chevrons-left", view: 24., body: include_str!("../assets/lucide/chevrons-left.svg") };
+#[allow(dead_code)]
 pub static FILE_TEXT: Icon = Icon { name: "echo-file-text", view: 24., body: include_str!("../assets/lucide/file-text.svg") };
 #[allow(dead_code)]
 pub static OUTLINE: Icon = Icon { name: "echo-panel-right", view: 24., body: include_str!("../assets/lucide/panel-right.svg") };

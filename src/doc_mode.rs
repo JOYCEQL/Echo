@@ -1,13 +1,13 @@
 use crate::{
-    doc_core::PageWidth,
+    doc_core::{DocBlock, DocBlockKind, DocDocument, PageWidth},
     icons::*,
     model::{Note, State},
-    ui::{c, label},
+    ui::{accent, c, label, theme_ink, theme_muted, theme_subtle},
 };
-use rune::{Cursor, Cx, El, FileDialogOptions, PopupItem, PopupMenu, ScrollSpec, col, el, row};
+use rune::{Cursor, Cx, El, FileDialogOptions, PopupItem, PopupMenu, ScrollSpec, Spring, SpringPair, Transition, col, el, row};
 
 pub const HEADER: f32 = 0.;
-pub const OUTLINE_WIDTH: f32 = 188.;
+pub const OUTLINE_WIDTH: f32 = 200.;
 
 pub fn view(s: &State, _cx: &mut Cx<State>, w: f32, h: f32) -> El {
     let nav_width = crate::panes::visible_navigation_width(s, w);
@@ -57,36 +57,88 @@ fn editor_pane(s: &State, width: f32, height: f32) -> El {
         Some(rows) => !rows.is_empty(),
         None => doc.has_headings(),
     };
+    const TOP: f32 = 47.;
+    const LEFT: f32 = 14.;
+    const OUTLINE_GAP: f32 = 8.;
+    const TOGGLE_GUTTER: f32 = 46.;
     // Leave 520 pt for writing and the editor's two 72 pt margins when pinning.
     let pinned_width = if open && has_headings && width >= 520. + 144. + 144. {
-        (width - 520. - 144.).min(OUTLINE_WIDTH)
+        (width - 520. - 144.).min(OUTLINE_WIDTH + LEFT + OUTLINE_GAP)
     } else {
         0.
     };
     let editor_width = width - pinned_width;
-    let editor = crate::doc_editor::render_editor(s, note, editor_width, width, height - HEADER);
+    // Reserve space on the left of the writing column's 72 pt handle gutter whenever
+    // the collapsed outline toggle sits there, so H1–H3 drag handles never overlap it.
+    let min_left_gutter = if has_headings && pinned_width == 0. { TOGGLE_GUTTER } else { 0. };
+    let spring = Spring::new(0.26, 0.);
+    let editor = crate::doc_editor::render_editor(
+        s,
+        note,
+        editor_width,
+        width,
+        pinned_width,
+        min_left_gutter,
+        height - HEADER,
+    );
     let mut pane = col()
         .key("canvas-pane")
         .size(width, height)
         .fill(c(page_bg))
         .clip_rounded(10.)
+        .motion(spring)
         .child(editor);
     if has_headings {
-        const TOP: f32 = 54.;
-        const RIGHT: f32 = 12.;
+        let floating = pinned_width == 0.;
+        let rail_width = if floating {
+            OUTLINE_WIDTH
+        } else {
+            (pinned_width - LEFT - OUTLINE_GAP).max(120.)
+        };
         if let Some(headings) = &headings {
-            let floating = pinned_width == 0.;
-            let rail_width = if floating { OUTLINE_WIDTH } else { pinned_width };
-            pane = pane.child(outline_rail(s, headings, rail_width, height - TOP - 16., floating)
-                .absolute(width - rail_width - RIGHT, TOP));
+            // Slide from and back to the left edge on the exact same spring as the sidebar.
+            let slide = Transition::offset(-(rail_width * 0.48).min(96.), 0.)
+                .combined(Transition::opacity())
+                .springs(SpringPair::new(spring, spring));
+            pane = pane.child(
+                outline_rail(s, headings, rail_width, height - TOP - 16., floating)
+                    .absolute(LEFT, TOP)
+                    .transition(slide),
+            );
         }
-        pane = pane.child(header_icon_btn(s, "doc-outline-toggle",
-            if open { &CHEVRON_RIGHT } else { &LIST },
-            s.tr(if open { "隐藏目录大纲" } else { "显示目录大纲" }))
-            .expanded(open).keeps_text_selection().absolute(width - RIGHT - 24. - 6., TOP + 8.)
-            .on_press_tx(|s: &mut State, tx| { s.toggle_document_outline(); tx.instant(); }));
+        pane = pane.child(
+            outline_toggle_btn(s, open, spring)
+                .absolute(LEFT, TOP)
+                .on_press_tx(|s: &mut State, tx| {
+                    s.toggle_document_outline();
+                    tx.animated();
+                }),
+        );
     }
     pane
+}
+
+fn outline_toggle_btn(s: &State, open: bool, spring: Spring) -> El {
+    let dark = s.theme().is_dark();
+    let help = s.tr(if open { "隐藏目录大纲" } else { "显示目录大纲" });
+    let icon_ref = if open { &CHEVRONS_LEFT } else { &ALIGN_LEFT };
+    el().key("doc-outline-toggle")
+        .size(24., 24.)
+        .radius(6.)
+        .center()
+        .fill(rune::Color::TRANSPARENT)
+        .hover(if dark { c(0xffffff).alpha(0.06) } else { c(0x000000).alpha(0.045) })
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .focusable(true)
+        .label(help)
+        .help(help)
+        .expanded(open)
+        .keeps_text_selection()
+        .press_scale(0.95)
+        .motion(spring)
+        .focus_ring(2., 2., c(accent(s)))
+        .child(ico(icon_ref, if open { 16. } else { 15. }).color(c(if open { theme_muted(s.theme()) } else { theme_subtle(s.theme()) })))
 }
 
 fn header_icon_btn(
@@ -205,71 +257,125 @@ pub(crate) fn document_options(s: &State, note: &Note) -> El {
     actions
 }
 
-fn outline_rail(s: &State, headings: &[(u64, u8, String)], width: f32, max_height: f32, floating: bool) -> El {
-    let mut list = col().w_full().gap(2.);
+fn active_heading_id(doc: &DocDocument, target_block: u64) -> Option<u64> {
+    fn walk(list: &[DocBlock], target: u64, last: &mut Option<u64>) -> bool {
+        for b in list {
+            if matches!(b.kind, DocBlockKind::Heading { .. }) {
+                *last = Some(b.id);
+            }
+            if b.id == target {
+                return true;
+            }
+            if walk(&b.children, target, last) {
+                return true;
+            }
+        }
+        false
+    }
+    let mut last = None;
+    if walk(&doc.blocks, target_block, &mut last) {
+        last
+    } else {
+        None
+    }
+}
 
+fn outline_rail(s: &State, headings: &[(u64, u8, String)], width: f32, max_height: f32, floating: bool) -> El {
+    let dark = s.theme().is_dark();
+    let ink = theme_ink(s.theme());
+    let min_level = headings.iter().map(|(_, lvl, _)| *lvl).min().unwrap_or(1);
+    let active_id = active_heading_id(
+        &s.editor.active.core.doc,
+        s.editor.active.core.sel.head.block,
+    );
+
+    let mut items = col().w_full().gap(1.);
     for (idx, (block_id, level, text)) in headings.iter().enumerate() {
-        let indent = ((level.saturating_sub(1)).min(3) as f32) * 10.;
+        let depth = level.saturating_sub(min_level).min(2);
+        let indent = match depth {
+            0 => 0.,
+            1 => 12.,
+            _ => 22.,
+        };
+        let is_active = active_id == Some(*block_id);
         let bid = *block_id;
-        list = list.child(
-            row()
-                .key(format!("outline-item-{idx}"))
-                .w_full()
-                .min_h(26.)
-                .pl(10. + indent)
-                .pr(8.)
-                .py(3.)
-                .radius(6.)
-                .center_y()
-                .border_sides(
-                    [0., 0., 0., 1.5],
-                    c(crate::ui::editor_colors(s.theme()).border),
-                )
-                .hover(c(crate::ui::editor_colors(s.theme()).inset))
-                .cursor(Cursor::Pointer)
-                .role("button")
-                .label(text)
-                .focusable(true)
-                .on_press_tx(move |s: &mut State, tx| crate::doc_editor::follow_outline(s, bid, tx))
-                .child(
-                    label(
-                        text.clone(),
-                        12.5,
-                        if *level == 1 { 540. } else { 440. },
-                        if *level == 1 {
-                            s.theme().choose(0x646a73, 0xb3b6bf)
-                        } else {
-                            s.theme().choose(0x8f959e, 0x9297a3)
-                        },
-                    )
+        let text_size = match depth {
+            0 => 12.5,
+            1 => 12.,
+            _ => 11.5,
+        };
+        let text_weight = if is_active {
+            560.
+        } else if depth == 0 {
+            480.
+        } else {
+            420.
+        };
+        let text_color = if is_active {
+            ink
+        } else if depth == 0 {
+            s.theme().choose(0x525760, 0xb8bac0)
+        } else if depth == 1 {
+            s.theme().choose(0x7c828d, 0x90939b)
+        } else {
+            s.theme().choose(0x989ea8, 0x7b7e86)
+        };
+        let row_hover = if dark {
+            c(0xffffff).alpha(0.04)
+        } else {
+            c(0x000000).alpha(0.028)
+        };
+        let item = row()
+            .key(format!("outline-item-{idx}"))
+            .w_full()
+            .min_h(27.)
+            .pl(5. + indent)
+            .pr(8.)
+            .py(3.5)
+            .radius(6.)
+            .center_y()
+            .fill(rune::Color::TRANSPARENT)
+            .hover(row_hover)
+            .cursor(Cursor::Pointer)
+            .role("button")
+            .label(text)
+            .focusable(true)
+            .focus_ring(2., 2., c(accent(s)))
+            .on_press_tx(move |s: &mut State, tx| crate::doc_editor::follow_outline(s, bid, tx))
+            .child(
+                label(text.clone(), text_size, text_weight, text_color)
                     .truncate()
                     .min_w(0.)
                     .grow(1.),
-                ),
-        );
+            );
+        items = items.child(item);
     }
 
-    let height = (52. + headings.len() as f32 * 28.).min(max_height);
+    let height = (40. + headings.len() as f32 * 28.).min(max_height);
     let mut rail = col()
         .key("doc-outline-pane")
         .size(width, height)
-        .px(14.)
-        .pt(40.)
-        .pb(8.)
+        .pt(32.)
         .child(
             el().w_full()
-                .h_full()
+                .grow(1.)
+                .min_h(0.)
+                .pr(6.)
+                .pb(8.)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(list),
+                .child(items),
         );
-    rail = rail.child(label(s.tr("大纲"), 12., 550., crate::ui::theme_muted(s.theme()))
-        .absolute(14., 8.).h(24.).center_y().inert());
+
+    // Pinned outline stays completely borderless, lineless, and transparent to merge with the document page;
+    // floating outline only adds a clean paper backing so it stays legible over body text.
     if floating {
-        rail = rail.radius(8.).fill(c(crate::ui::page_surface(s)))
-            .border(1., c(crate::ui::editor_colors(s.theme()).border))
-            .shadow(3., 12., rune::Color::BLACK.alpha(0.12));
+        rail = rail
+            .radius(10.)
+            .clip_rounded(10.)
+            .fill(c(crate::ui::page_surface(s)).alpha(0.96))
+            .shadow(2., 14., rune::Color::BLACK.alpha(if dark { 0.28 } else { 0.08 }));
     }
     rail
 }

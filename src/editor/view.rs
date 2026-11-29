@@ -226,6 +226,7 @@ pub struct DocSession {
     pub slash: Option<DocSlash>,
     pub popover: Option<DocPopover>,
     pub copied_block: Option<(u64, Instant)>,
+    pub outline_flash: Option<(u64, f64)>,
     pub editing_cell: Option<(u64, usize, usize, String)>,
     // Native blur callbacks finish after the active cell changes. Keep their editors alive.
     pub cell_inputs: HashMap<String, TextEdit>,
@@ -259,6 +260,7 @@ impl Default for DocSession {
             slash: None,
             popover: None,
             copied_block: None,
+            outline_flash: None,
             editing_cell: None,
             cell_inputs: HashMap::new(),
             cell_undo_started: false,
@@ -343,6 +345,7 @@ impl DocSession {
         self.drag = None;
         self.slash = None;
         self.popover = None;
+        self.outline_flash = None;
         self.editing_cell = None;
         self.cell_undo_started = false;
         self.table_selection = None;
@@ -944,7 +947,9 @@ pub fn follow_outline(s: &mut State, heading: u64, tx: &mut Tx) {
     session.focused = true;
     session.typing = false;
     session.core.go_to_heading(heading);
+    session.outline_flash = Some((heading, s.clock + 2.0));
     session.reset_caret_blink(s.clock);
+    tx.wake_after(std::time::Duration::from_secs(2));
     reveal_document_row(&session.core, heading, tx);
     reveal_text_caret(s, tx);
     sync_to_state(s);
@@ -1636,8 +1641,17 @@ fn handle_doc_stage_drag_inner(s: &mut State, d: &mut rune::Drag, tx: &mut Tx) {
     }
 }
 
-pub fn render_editor(s: &State, note: &Note, width: f32, viewport_width: f32, height: f32) -> El {
-    let available = (width - 144.).max(96.);
+pub fn render_editor(
+    s: &State,
+    note: &Note,
+    width: f32,
+    viewport_width: f32,
+    leading_inset: f32,
+    min_left_gutter: f32,
+    height: f32,
+) -> El {
+    let left_min = 72. + min_left_gutter;
+    let available = (width - left_min - 72.).max(96.);
     let doc_col_w = s
         .editor
         .active
@@ -1646,7 +1660,8 @@ pub fn render_editor(s: &State, note: &Note, width: f32, viewport_width: f32, he
         .page_width
         .max_px()
         .map_or(available, |max| available.min(max));
-    let margin = ((width - doc_col_w) * 0.5).round();
+    let left_pad = ((width - doc_col_w) * 0.5).round().max(left_min);
+    let right_pad = (width - doc_col_w - left_pad).max(72.);
 
     let mut header = col()
         .w(doc_col_w)
@@ -1703,11 +1718,14 @@ pub fn render_editor(s: &State, note: &Note, width: f32, viewport_width: f32, he
     let keys = rows.clone();
     let builders = rows.clone();
     let visible = rows.clone();
+    let flash_block = s.editor.active.outline_flash.map(|(id, _)| id);
     let page_col = track_rect(
         col()
             .key("doc-page-column")
             .w(width)
-            .px(margin)
+            .ml(leading_inset)
+            .pl(left_pad)
+            .pr(right_pad)
             .cursor(Cursor::Text)
             .on_drag(handle_doc_stage_drag)
             .growth(GrowthSpec {
@@ -1745,7 +1763,7 @@ pub fn render_editor(s: &State, note: &Note, width: f32, viewport_width: f32, he
                     )
                 },
             )
-            .virtual_rows_version((&note.id, version))
+            .virtual_rows_version((&note.id, version, flash_block))
             .on_visible_rows(move |s: &mut State, range| {
                 let mut ids = std::collections::HashSet::new();
                 if range.contains(&0) {
@@ -1785,7 +1803,7 @@ pub fn render_editor(s: &State, note: &Note, width: f32, viewport_width: f32, he
             tx.live_only();
         })
         .on_scroll_offset(move |pos| scroll_pos.set(pos))
-        .on_pointer_move_local(|s: &mut State, p, tx| {
+        .on_pointer_move_local(move |s: &mut State, p, tx| {
             let was_typing = s.editor.active.typing;
             let prev_hover = s.editor.active.hover_block;
             let locked = s.editor.active.drag.is_some()
@@ -1799,7 +1817,7 @@ pub fn render_editor(s: &State, note: &Note, width: f32, viewport_width: f32, he
             }
             let page_r = s.editor.active.page_rect.or(s.editor.active.viewport_rect);
             let next_hover = if let Some([px, _, pw, _]) = page_r {
-                if p.window_x >= px - 64. && p.window_x <= px + pw + 24. {
+                if p.window_x >= px + left_pad - 76. && p.window_x <= px + pw + 24. {
                     s.editor
                         .active
                         .block_rects
@@ -2514,7 +2532,32 @@ fn render_block_node(
         wrapper = wrapper.fill(c(crate::ui::accent(s)).alpha(0.08)).radius(6.);
     }
 
-    wrapper = wrapper.child(render_block_body(s, b, list, depth, avail_w));
+    let outline_flashed = s
+        .editor
+        .active
+        .outline_flash
+        .is_some_and(|(id, until)| id == bid && s.clock < until);
+    let body = render_block_body(s, b, list, depth, avail_w);
+    let body = if matches!(b.kind, DocBlockKind::Heading { .. }) {
+        let flash_fill = if outline_flashed {
+            if s.theme().is_dark() {
+                c(0x6b5620).alpha(0.55)
+            } else {
+                c(0xfff0b5).alpha(0.75)
+            }
+        } else {
+            rune::Color::TRANSPARENT
+        };
+        el().key(format!("doc-heading-flash-{bid}"))
+            .w_full()
+            .radius(6.)
+            .fill(flash_fill)
+            .motion(Spring::new(0.28, 0.))
+            .child(body)
+    } else {
+        body
+    };
+    wrapper = wrapper.child(body);
     if let Some(DocDrag::ReorderBlock {
         target_block: Some(tb),
         after,

@@ -255,6 +255,15 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     if expired_doc_copy {
         s.editor.active.copied_block = None;
     }
+    let mut expired_outline_flash = false;
+    if let Some((_, until)) = s.editor.active.outline_flash {
+        if t >= until {
+            s.editor.active.outline_flash = None;
+            expired_outline_flash = true;
+        } else {
+            tx.wake_after(std::time::Duration::from_secs_f64((until - t).max(0.001)));
+        }
+    }
     update_changed
         || formulas_ready
         || canvas_changed
@@ -263,6 +272,7 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         || discard_draft
         || rename_blurred
         || expired_doc_copy
+        || expired_outline_flash
         || arrange_done
 }
 #[cfg(target_os = "macos")]

@@ -5,6 +5,7 @@ use rune::{El, ImageCache, Pixels, el};
 pub struct PageIcons {
     document: Pixels,
     canvas: Pixels,
+    app: Pixels,
 }
 
 impl PageIcons {
@@ -15,6 +16,9 @@ impl PageIcons {
         self.canvas = cache
             .load(include_bytes!("../assets/pages/canvas.png").as_slice())
             .pixels().clone();
+        self.app = cache
+            .load(include_bytes!("../packaging/Echo-runtime.png").as_slice())
+            .pixels().clone();
     }
 
     pub fn render(&self, format: crate::doc_core::NoteFormat, size: f32) -> El {
@@ -23,5 +27,9 @@ impl PageIcons {
             crate::doc_core::NoteFormat::Canvas => &self.canvas,
         };
         el().size(size, size).min_w(size).min_h(size).pixels(pixels).inert()
+    }
+
+    pub fn app_icon(&self, size: f32) -> El {
+        el().size(size, size).min_w(size).min_h(size).pixels(&self.app).inert()
     }
 }

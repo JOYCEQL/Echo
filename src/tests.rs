@@ -673,7 +673,7 @@ fn document_outline_visibility_follows_each_document_and_survives_restart() {
 }
 
 #[test]
-fn structured_outline_pins_on_the_right_and_floats_in_narrow_windows() {
+fn structured_outline_pins_on_the_left_and_floats_in_narrow_windows() {
     use crate::doc_core::{DocBlockKind as K, DocDocument};
     let mut doc = DocDocument::empty();
     let heading = doc.new_block(K::Heading { level: 2 }, "目录项");
@@ -690,12 +690,12 @@ fn structured_outline_pins_on_the_right_and_floats_in_narrow_windows() {
         let outline = rect(&rt, "doc-outline-pane");
         let text = rect(&rt, &format!("doc-text-{id}"));
         let pane = rect(&rt, "canvas-pane");
-        assert!((pane[0] + pane[2] - outline[0] - outline[2] - 12.).abs() < 1.);
+        assert!((outline[0] - pane[0] - 14.).abs() < 1.);
         let viewport = rect(&rt, &rt.state.scroll_key());
         assert_eq!(viewport[0] + viewport[2], pane[0] + pane[2], "scrollbar stays at the outer edge");
         let column = rect(&rt, "doc-page-column");
         if pinned {
-            assert!(text[0] + text[2] <= outline[0]);
+            assert!(outline[0] + outline[2] <= text[0]);
         } else {
             assert_eq!(column[2], viewport[2], "floating outline preserves the writing column");
         }
@@ -2505,7 +2505,7 @@ fn document_mode_supports_multi_level_tree_full_page_editor_outline_and_slash() 
     let after = rt.state.editor.active.text_layout(body_id).unwrap().rect;
     assert!(after[2] < before[2], "Outline reserves its own column");
     let outline = rect(&rt, "doc-outline-pane");
-    assert!(after[0] + after[2] <= outline[0], "Pinned outline sits right of text");
+    assert!(outline[0] + outline[2] <= after[0], "Pinned outline sits left of text");
 
     // Create a child document and a grandchild document in the multi-level tree
     tap(&mut rt, "doc-more");
