@@ -1,6 +1,6 @@
 //! Library dialogs use Rune Kit's modal focus, dismissal and background inertness.
 use std::cell::RefCell;
-use crate::{model::{State, WorkspaceMode}, icons::*, ui::{c, font, label, theme_ink, theme_muted, editor_colors}};
+use crate::{doc_core::NoteFormat, model::{State, WorkspaceMode}, icons::*, ui::{c, font, label, theme_ink, theme_muted, editor_colors}};
 use rune::{El, Key, ScrollSpec, TextEdit, Tx, col, el, row, text_input};
 
 #[derive(Default)]
@@ -90,27 +90,12 @@ fn create_page(s: &mut State, mode: WorkspaceMode, tx: &mut Tx) {
     if mode == WorkspaceMode::Canvas { s.focus_page_rename(&id, tx); } else { tx.blur(); }
     tx.animated();
 }
-fn page_type_option(s: &State, mode: WorkspaceMode) -> El {
-    let document = mode == WorkspaceMode::Document;
+fn page_type_option(s: &State, format: NoteFormat) -> El {
+    let mode = WorkspaceMode::from_format(format);
+    let document = format == NoteFormat::Document;
     let theme = s.theme();
     let ink = theme_ink(theme);
     let muted = theme_muted(theme);
-    let tint = if document { theme.choose(0x627667, 0xa8bdad) } else { theme.choose(0x966e48, 0xc9ab89) };
-    let paper = || el().radius(3.).fill(c(editor_colors(theme).raised))
-        .border(1., c(tint).alpha(0.42)).shadow(1., 2., c(tint).alpha(0.08));
-    let line = |w, h| el().size(w, h).radius(1.).fill(c(tint).alpha(0.65));
-    let drawing = if document {
-        paper().size(48., 54.).child(line(22., 3.).absolute(7., 9.))
-            .child(line(32., 1.5).absolute(7., 20.)).child(line(28., 1.5).absolute(7., 26.))
-            .child(line(32., 1.5).absolute(7., 32.)).child(line(19., 1.5).absolute(7., 38.))
-    } else {
-        el().size(70., 50.)
-            .child(paper().absolute(0., 1.).size(39., 25.)
-                .child(line(18., 2.).absolute(6., 6.)).child(line(24., 1.5).absolute(6., 13.)))
-            .child(paper().absolute(35., 19.).size(33., 28.)
-                .child(el().absolute(6., 5.).size(20., 16.).radius(2.).fill(c(tint).alpha(0.22))))
-            .child(paper().absolute(7., 32.).size(19., 12.))
-    };
     col().key(format!("new-page-{}", mode.key())).w(0.).grow(1.).min_w(0.)
         .padding(8.).radius(13.).gap(9.).fill(c(editor_colors(theme).raised))
         .border(1., c(ink).alpha(0.13)).hover(c(ink).alpha(0.045)).press(c(ink).alpha(0.07))
@@ -118,7 +103,7 @@ fn page_type_option(s: &State, mode: WorkspaceMode) -> El {
         .press_scale(0.985).focus_ring(2., 2., c(crate::ui::accent(s)))
         .child(el().w_full().h(75.).center().radius(8.)
             .fill(c(if document { theme.choose(0xeef2ed, 0x343d35) } else { theme.choose(0xf6f0e8, 0x403831) }))
-            .child(drawing).a11y_hidden().inert())
+            .child(s.page_icons.render(format, 60.)).a11y_hidden().inert())
         .child(col().w_full().px(5.).pb(6.).gap(3.)
             .child(row().w_full().center_y().gap(4.)
                 .child(label(s.tr(mode.name()), 14., 600., ink).grow(1.).min_w(0.).wrap())
@@ -246,8 +231,8 @@ pub fn layers(s: &State, w: f32, h: f32) -> Vec<El> {
         let body = col().w_full().gap(18.)
             .child(location)
             .child(row().w_full().gap(10.)
-                .child(page_type_option(s, WorkspaceMode::Document))
-                .child(page_type_option(s, WorkspaceMode::Canvas)));
+                .child(page_type_option(s, NoteFormat::Document))
+                .child(page_type_option(s, NoteFormat::Canvas)));
         layers.extend(crate::overlays::dialog(s, [w,h], "new-page",
             s.tr(if target.parent.is_some() { "新建子页面" } else { "新建页面" }), body, close_new_page));
         // Keep Rune's listbox, focus and dismissal; match the field edges in this dialog.
@@ -362,7 +347,7 @@ fn search_panel(s: &State, w: f32, h: f32, layers: &mut Vec<El>) {
             .hover(c(ink).alpha(0.045)).role("button").focusable(true).label(&note.title)
             .cursor(rune::Cursor::Pointer)
             .child(el().size(30., 34.).center()
-                .child(s.notebook_icon_style.page_icon(note.format, 19., muted)))
+                .child(s.notebook_icon_style.page_icon(&s.page_icons, note.format, 19., muted)))
             .child(col().grow(1.).min_w(0.).gap(2.)
                 .child(label(&note.title, 14., 500., ink).truncate())
                 .child(label(path.join(" / "), 11.5, 400., muted).truncate()))

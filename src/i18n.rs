@@ -53,7 +53,6 @@ impl Language {
         "苔绿" => ("苔绿", "Sage"),
         "晨雾" => ("晨雾", "Morning Mist"),
         "单色线稿" => ("单色线稿", "Monochrome outline"),
-        "纯色极简" => ("纯色极简", "Solid minimal"),
         "装帧手账" => ("装帧手账", "Bound journals"),
         "瓷白" => ("瓷白", "Porcelain"),
         "暖白" => ("暖白", "Gallery White"),

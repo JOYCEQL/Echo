@@ -4150,9 +4150,6 @@ fn notebook_icon_style_switches_in_both_modes_and_persists_without_changing_note
     rt.update(|_,tx|tx.scroll_into_view("notebook-style-select")); rt.frame(1.); tap(&mut rt,"notebook-style-select"); rt.resolve_popup(Some("color")).unwrap(); rt.frame(0.02);
     assert_eq!(rt.state.notebook_icon_style,Style::Color);
     tap(&mut rt,"notebook-style-select");
-    rt.resolve_popup(Some("solid")).unwrap(); rt.frame(0.02);
-    assert_eq!(rt.state.notebook_icon_style,Style::Solid);
-    tap(&mut rt,"notebook-style-select");
     rt.resolve_popup(Some("ink")).unwrap(); rt.frame(0.02);
     assert_eq!(rt.state.notebook_icon_style,Style::Ink);
     tap(&mut rt,"notebook-style-select");
@@ -4182,9 +4179,10 @@ fn notebook_icon_style_switches_in_both_modes_and_persists_without_changing_note
     drop(rt);
     let state = State::from_root(f.0.clone());
     assert_eq!(state.notebook_icon_style, Style::Pals);
-    state.store.set_preference("notebook_icon_style", "paper").unwrap();
-    drop(state);
-    assert_eq!(State::from_root(f.0.clone()).notebook_icon_style, Style::Pals);
+    for retired in ["paper", "solid"] {
+        state.store.set_preference("notebook_icon_style", retired).unwrap();
+        assert_eq!(State::from_root(f.0.clone()).notebook_icon_style, Style::Pals);
+    }
 }
 
 #[test]

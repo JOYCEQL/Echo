@@ -82,7 +82,7 @@ fn appearance(s: &State,width:f32)->El {
         .on_press_tx(|s:&mut State,tx|{
             use crate::notebook_icons::Style;
             let mut menu = rune::PopupMenu::new();
-            for style in [Style::Solid, Style::Pals, Style::Color, Style::Ink, Style::Journal, Style::Monochrome] {
+            for style in [Style::Pals, Style::Color, Style::Ink, Style::Journal, Style::Monochrome] {
                 menu = menu.item(rune::PopupItem::new(style.key(), s.tr(style.name()))
                     .checked(s.notebook_icon_style == style));
             }

@@ -1697,7 +1697,7 @@ pub fn render_editor(
                     })
                     .child(
                         s.notebook_icon_style.page_icon(
-                            child.format, 12.5, s.theme().choose(0x646a73, 0xb3b6bf),
+                            &s.page_icons, child.format, 12.5, s.theme().choose(0x646a73, 0xb3b6bf),
                         ),
                     )
                     .child(

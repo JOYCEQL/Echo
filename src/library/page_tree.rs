@@ -351,7 +351,7 @@ fn render_page_row(s: &State, note: &Note, meta: &PageRow, width: f32) -> El {
             .focusable(true)
             .role("button")
             .label(&note.title)
-            .child(crate::navigation::page_marker_for(s, note.format, active).key(format!("page-marker-{id}")))
+            .child(crate::navigation::page_marker(s, note.format).key(format!("page-marker-{id}")))
             .child(
                 label(
                     if note.title.trim().is_empty() {

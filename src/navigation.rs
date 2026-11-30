@@ -23,19 +23,11 @@ const PAGE_HEADER_RIGHT: f32 = 8.;
 
 
 pub fn page_marker(s: &State, format: crate::doc_core::NoteFormat) -> El {
-    page_marker_for(s, format, false)
-}
-pub fn page_marker_for(s: &State, format: crate::doc_core::NoteFormat, active: bool) -> El {
     let document = format == crate::doc_core::NoteFormat::Document;
     let marker = match s.notebook_icon_style {
-        crate::notebook_icons::Style::Solid => {
-            let color = if active { crate::ui::nav_ink(s) } else { crate::ui::nav_subtle(s) };
-            el().size(PAGE_MARKER, PAGE_MARKER).min_w(PAGE_MARKER).min_h(PAGE_MARKER).center().inert()
-                .child(s.notebook_icon_style.page_icon(format, 17.5, color))
-        }
         crate::notebook_icons::Style::Monochrome => {
             el().size(PAGE_MARKER, PAGE_MARKER).min_w(PAGE_MARKER).min_h(PAGE_MARKER).center().inert()
-                .child(s.notebook_icon_style.page_icon(format, 21., crate::ui::nav_muted(s)))
+                .child(s.notebook_icon_style.page_icon(&s.page_icons, format, 17., crate::ui::nav_muted(s)))
         }
         _ => s.page_icons.render(format, PAGE_MARKER),
     };

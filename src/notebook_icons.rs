@@ -1,14 +1,13 @@
 //! Vector artwork and saved themes for notebook icons.
 use rune::{El, Icon, icon};
-use crate::{doc_core::NoteFormat, icons::{FILE_TEXT, LAYOUT_GRID, ico}, model::State, ui::{c, theme_ink}};
+use crate::{doc_core::NoteFormat, icons::ico, page_icons::PageIcons, model::State, ui::{c, theme_ink}};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Style { Solid, #[default] Pals, Color, Ink, Journal, Monochrome }
+pub enum Style { #[default] Pals, Color, Ink, Journal, Monochrome }
 
 impl Style {
     pub fn key(self) -> &'static str {
         match self {
-            Self::Solid => "solid",
             Self::Pals => "pals",
             Self::Color => "color",
             Self::Ink => "ink",
@@ -19,7 +18,6 @@ impl Style {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Solid => "纯色极简",
             Self::Pals => "笔记搭子",
             Self::Color => "彩色实心",
             Self::Ink => "彩色手绘",
@@ -31,8 +29,7 @@ impl Style {
     pub fn from_preference(value: Option<&str>) -> Self {
         match value {
             None => Self::Pals,
-            Some("solid") => Self::Solid,
-            Some("paper" | "pals") => Self::Pals,
+            Some("paper" | "solid" | "pals") => Self::Pals,
             Some("color") => Self::Color,
             Some("ink") => Self::Ink,
             Some("journal") => Self::Journal,
@@ -41,14 +38,11 @@ impl Style {
         }
     }
 
-    pub fn page_icon(self, format: NoteFormat, size: f32, color: u32) -> El {
+    pub fn page_icon(self, art: &PageIcons, format: NoteFormat, size: f32, color: u32) -> El {
         match (self, format) {
-            (Self::Solid, NoteFormat::Document) => ico(&SOLID_DOCUMENT, size).color(c(color)),
-            (Self::Solid, NoteFormat::Canvas) => ico(&SOLID_CANVAS, size).color(c(color)),
             (Self::Monochrome, NoteFormat::Document) => outline_icon(&MONO_DOCUMENT, size, color),
             (Self::Monochrome, NoteFormat::Canvas) => outline_icon(&MONO_CANVAS, size, color),
-            (_, NoteFormat::Document) => ico(&FILE_TEXT, size).color(c(color)),
-            (_, NoteFormat::Canvas) => ico(&LAYOUT_GRID, size).color(c(color)),
+            _ => art.render(format, size),
         }
     }
 }
@@ -57,21 +51,6 @@ impl Style {
 fn outline_icon(glyph: &'static Icon, size: f32, muted: u32) -> El {
     let gray = (muted >> 8) & 0xff;
     ico(glyph, size).color(c(gray * 0x010101))
-}
-
-static SOLID_WORK: Icon = Icon { name: "echo-solid-work", view: 24., body: include_str!("../assets/notebooks/solid/work.svg") };
-static SOLID_PRODUCT: Icon = Icon { name: "echo-solid-product", view: 24., body: include_str!("../assets/notebooks/solid/product.svg") };
-static SOLID_DESIGN: Icon = Icon { name: "echo-solid-design", view: 24., body: include_str!("../assets/notebooks/solid/design.svg") };
-static SOLID_STUDY: Icon = Icon { name: "echo-solid-study", view: 24., body: include_str!("../assets/notebooks/solid/study.svg") };
-static SOLID_LIFE: Icon = Icon { name: "echo-solid-life", view: 24., body: include_str!("../assets/notebooks/solid/life.svg") };
-static SOLID_IDEAS: Icon = Icon { name: "echo-solid-ideas", view: 24., body: include_str!("../assets/notebooks/solid/ideas.svg") };
-static SOLID_NOTEBOOK: Icon = Icon { name: "echo-solid-notebook", view: 24., body: include_str!("../assets/notebooks/solid/notebook.svg") };
-static SOLID_DOCUMENT: Icon = Icon { name: "echo-solid-document", view: 24., body: include_str!("../assets/notebooks/solid/document.svg") };
-static SOLID_CANVAS: Icon = Icon { name: "echo-solid-canvas", view: 24., body: include_str!("../assets/notebooks/solid/canvas.svg") };
-
-fn solid_glyph(book: &str) -> &'static Icon {
-    match crate::library_data::english_space_name(book) { "Work" => &SOLID_WORK, "Product" => &SOLID_PRODUCT, "Design" => &SOLID_DESIGN,
-        "Study" => &SOLID_STUDY, "Life" => &SOLID_LIFE, "Ideas" => &SOLID_IDEAS, _ => &SOLID_NOTEBOOK }
 }
 
 static MONO_FOLDER: Icon = Icon { name: "echo-mono-folder", view: 24., body: include_str!("../assets/notebooks/monochrome/folder.svg") };
@@ -133,13 +112,6 @@ pub fn glyph(book: &str) -> &'static Icon {
 }
 pub fn render(s: &State, book: &str, size: f32, open: bool, muted: u32) -> El {
     match s.notebook_icon_style {
-        Style::Solid => {
-            let color = if open { crate::ui::nav_ink(s) } else { crate::ui::nav_subtle(s) };
-            let glyph_size = (size * 0.72).clamp(16., 22.);
-            rune::el().size(size, size).center().inert().child(
-                ico(solid_glyph(book), glyph_size).color(c(color))
-            )
-        }
         Style::Monochrome => rune::el().size(size, size).center().inert().child(
             outline_icon(if open { &MONO_FOLDER_OPEN } else { &MONO_FOLDER }, size.min(21.), muted)
         ),
