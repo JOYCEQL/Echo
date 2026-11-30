@@ -500,7 +500,7 @@ fn updates(s: &State, width: f32) -> El {
         .child(label(status_text, 13.5, if emphasize_status { 500. } else { 450. }, if emphasize_status { ink } else { muted }).grow(1.).min_w(0.).wrap());
 
     let identity = row().grow(1.).min_w(0.).gap(14.).center_y()
-        .child(s.page_icons.app_icon(48.))
+        .child(s.page_icons.app_icon(s.cache.as_ref(), 48.))
         .child(col().grow(1.).min_w(0.).gap(5.).child(title_row).child(status_row));
 
     let trailing = if let Some((title, glyph, primary)) = button {

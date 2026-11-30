@@ -315,8 +315,7 @@ fn main() {
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(1); // winresource::set_icon embeds the app icon under ID 1.
     #[cfg(target_os = "macos")]
-    rune::set_app_icon(&include_bytes!("../packaging/Echo-runtime.png")[..])
-        .expect("bundled system-rendered Echo icon");
+    platform::configure_dock_icon();
     let spec = AppSpec {
         min_size: Some((1000., 736.)),
         families: (platform::UI_FONT, platform::CODE_FONT),

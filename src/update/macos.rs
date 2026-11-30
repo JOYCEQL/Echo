@@ -53,16 +53,9 @@ pub fn installed_app() -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())?
         .canonicalize()
         .map_err(|e| e.to_string())?;
-    let app = executable
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .ok_or("App bundle not found")?;
-    if app.extension().is_none_or(|ext| ext != "app")
-        || executable != app.join("Contents/MacOS/Echo")
-    {
-        return Err("Updates require an installed Echo.app".into());
-    }
+    let app = crate::platform::app_bundle(&executable)
+        .filter(|_| executable.file_name().is_some_and(|name| name == "Echo"))
+        .ok_or("Updates require an installed Echo.app")?;
     if app
         .components()
         .any(|part| part.as_os_str() == "AppTranslocation")

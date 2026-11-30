@@ -5,7 +5,7 @@ use rune::{El, ImageCache, Pixels, el};
 pub struct PageIcons {
     document: Pixels,
     canvas: Pixels,
-    app: Pixels,
+    app: std::cell::OnceCell<Pixels>,
 }
 
 impl PageIcons {
@@ -15,9 +15,6 @@ impl PageIcons {
             .pixels().clone();
         self.canvas = cache
             .load(include_bytes!("../assets/pages/canvas.png").as_slice())
-            .pixels().clone();
-        self.app = cache
-            .load(include_bytes!("../packaging/Echo-runtime.png").as_slice())
             .pixels().clone();
     }
 
@@ -29,7 +26,11 @@ impl PageIcons {
         el().size(size, size).min_w(size).min_h(size).pixels(pixels).inert()
     }
 
-    pub fn app_icon(&self, size: f32) -> El {
-        el().size(size, size).min_w(size).min_h(size).pixels(&self.app).inert()
+    pub fn app_icon(&self, cache: Option<&ImageCache>, size: f32) -> El {
+        let icon = el().size(size, size).min_w(size).min_h(size).inert();
+        let Some(cache) = cache else { return icon };
+        icon.pixels(self.app.get_or_init(|| {
+            cache.load(include_bytes!("../packaging/Echo-settings.png").as_slice()).pixels().clone()
+        }))
     }
 }

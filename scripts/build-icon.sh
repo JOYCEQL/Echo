@@ -15,12 +15,11 @@ mkdir -p "$ICON_WORK/Echo.app/Contents/Resources" "$ICON_WORK/Echo.app/Contents/
 cp /usr/bin/true "$ICON_WORK/Echo.app/Contents/MacOS/Echo"
 cp packaging/Info.plist "$ICON_WORK/Echo.app/Contents/Info.plist"
 cp packaging/Echo.icns "$ICON_WORK/Echo.app/Contents/Resources/Echo.icns"
-swift scripts/render-app-icon.swift "$ICON_WORK/Echo.app" packaging/Echo-runtime.png
+swift scripts/render-app-icon.swift "$ICON_WORK/Echo.app" "$ICON_WORK/dock.png" packaging/Echo-runtime.png packaging/Echo-settings.png
 
 # Reuse the transparent application icon for the Windows shell and README.
-sips -z 176 176 packaging/Echo-runtime.png --out docs/images/echo-icon.png >/dev/null
+sips -z 176 176 "$ICON_WORK/dock.png" --out docs/images/echo-icon.png >/dev/null
 # Keep the rounded tile but trim the Dock padding for small taskbar icons.
-sips -z 1024 1024 packaging/Echo-runtime.png --out "$ICON_WORK/dock.png" >/dev/null
 sips -c 896 896 "$ICON_WORK/dock.png" --out "$ICON_WORK/taskbar.png" >/dev/null
 for size in 16 24 32 48 64 128 256; do
   sips -z "$size" "$size" "$ICON_WORK/taskbar.png" --out "$ICON_WORK/win-$size.png" >/dev/null
