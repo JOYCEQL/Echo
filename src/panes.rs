@@ -172,8 +172,27 @@ pub fn workspace_shell(s: &State, editor: El, w: f32, h: f32, boundary: Boundary
                 if let Some(edge) = crate::ui::page_surface_border(s) {
                     surface = surface.border(0.75, edge);
                 }
-                surface.child(crate::navigation::switch_surface(format!("page-content-{}", s.current),
-                    editor.hold_landing_width()).h_full())
+                surface = surface.child(crate::navigation::switch_surface(format!("page-content-{}", s.current),
+                    editor.hold_landing_width()).h_full());
+                if !s.sidebar_collapsed && s.window_chrome.get().trailing == 0. {
+                    let bg = c(crate::ui::page_surface(s));
+                    surface = surface
+                        .child(
+                            el().key("editor-top-bar")
+                                .absolute(0., 0.)
+                                .size(w - visible, 36.)
+                                .fill(bg)
+                                .window_drag(),
+                        )
+                        .child(
+                            el().key("editor-top-fade")
+                                .absolute(0., 36.)
+                                .size(w - visible, 10.)
+                                .gradient(bg, bg.alpha(0.))
+                                .inert(),
+                        );
+                }
+                surface
             })
             .child(crate::ui::editor_toolbar(s, w - visible))
             .hold_landing_width());
