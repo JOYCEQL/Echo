@@ -1,10 +1,10 @@
 //! Shared notebook rail and page navigation for both editing modes.
 use crate::{
     icons::*,
-    model::{NavDrag, RenameTarget, State},
+    model::{NavDrag, PageMenu, RenameTarget, State},
     ui::{c, label},
 };
-use rune::{Cursor, El, Phase, PopupAnchor, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row};
+use rune::{Cursor, El, Phase, PopupItem, PopupMenu, ScrollSpec, Transition, Tx, col, el, row};
 
 // AppKit keeps its native button pitch: the three controls need a full 84 pt rail.
 pub const RAIL_WIDTH: f32 = 84.;
@@ -307,40 +307,95 @@ pub fn pages(s: &State, width: f32, height: f32) -> El {
         .child(tree)
 }
 
-pub fn page_menu(s: &mut State, note_id: &str, anchor: impl Into<PopupAnchor>, tx: &mut Tx) {
+pub fn close_page_menu(s: &mut State, tx: &mut Tx) {
+    let return_focus = s.page_menu.take().and_then(|m| m.return_focus);
+    if let Some(key) = return_focus {
+        tx.focus(key, false);
+    }
+    tx.animated();
+}
+
+pub fn page_menu(
+    s: &mut State,
+    note_id: &str,
+    point: [f32; 2],
+    return_focus: Option<String>,
+    tx: &mut Tx,
+) {
     s.finish_edit();
-    let Some(note) = s.notes.iter().find(|n| n.id == note_id) else {
+    if !s.notes.iter().any(|n| n.id == note_id) {
         return;
-    };
+    }
+    if s.page_menu.as_ref().is_some_and(|m| m.note_id == note_id && return_focus.is_some()) {
+        close_page_menu(s, tx);
+        return;
+    }
+    s.doc_options_open = false;
+    s.editor.active.popover = None;
+    s.editor.active.slash = None;
+    s.page_menu = Some(PageMenu {
+        note_id: note_id.to_owned(),
+        point,
+        return_focus,
+    });
+    tx.focus("page-opt-new-child", false);
+    tx.animated();
+}
+
+pub(crate) fn page_menu_popover(s: &State, w: f32, h: f32) -> Option<El> {
+    let menu = s.page_menu.as_ref()?;
+    let note = s.notes.iter().find(|n| n.id == menu.note_id)?;
     let id = note.id.clone();
     let book = note.notebook.clone();
     let parent = note.parent_id.clone();
     let siblings = crate::page_tree::children_of(s, &book, parent.as_deref());
-    let idx = siblings
-        .iter()
-        .position(|n| n.id == id)
-        .expect("page belongs to its sibling list");
+    let idx = siblings.iter().position(|n| n.id == id)?;
     let count = siblings.len();
-    let mut menu = PopupMenu::new()
-        .item(PopupItem::new("new-child", s.tr("新建子页面")))
-        .item(PopupItem::new("rename", s.tr("重命名")))
-        .item(PopupItem::new("export", s.tr("导出 Markdown")))
-        .item(PopupItem::new("up", s.tr("上移页面")).enabled(idx > 0))
-        .item(PopupItem::new("down", s.tr("下移页面")).enabled(idx + 1 < count));
-    if parent.is_some() {
-        menu = menu.item(PopupItem::new("promote", s.tr("移至上一级")));
-    }
-    menu = menu.separator().item(PopupItem::new("trash", s.tr("移至回收站")));
-    tx.popup_menu(menu, anchor, move |s: &mut State, picked, tx| {
-        match picked {
-            Some("new-child") => new_page(s, &book, Some(id.clone()), tx),
-            Some("rename") => {
+
+    const PANEL_W: f32 = 212.;
+    let row_count = 6 + usize::from(parent.is_some());
+    let est_h = row_count as f32 * 33. + 34.;
+    let [px, py] = menu.point;
+    let x = if px + PANEL_W + 8. <= w {
+        px.max(8.)
+    } else {
+        (px - PANEL_W).clamp(8., (w - PANEL_W - 8.).max(8.))
+    };
+    let y = if py + est_h + 8. <= h {
+        py.max(8.)
+    } else {
+        (py - est_h).clamp(8., (h - est_h - 8.).max(8.))
+    };
+
+    let new_child = {
+        let id = id.clone();
+        let book = book.clone();
+        crate::overlays::menu_item(s, "page-opt-new-child", s.tr("新建子页面"), &PLUS, true, false)
+            .on_press_tx(move |s: &mut State, tx| {
+                s.page_menu = None;
+                new_page(s, &book, Some(id.clone()), tx);
+                tx.instant();
+            })
+    };
+
+    let rename = {
+        let id = id.clone();
+        crate::overlays::menu_item(s, "page-opt-rename", s.tr("重命名"), &COMPOSE, true, false)
+            .on_press_tx(move |s: &mut State, tx| {
+                s.page_menu = None;
                 s.begin_rename(RenameTarget::Note(id.clone()));
                 tx.focus("rename-field", false);
-            }
-            Some("export") => {
+                tx.instant();
+            })
+    };
+
+    let export = {
+        let id = id.clone();
+        crate::overlays::menu_item(s, "page-opt-export", s.tr("导出 Markdown"), &DOWNLOAD, true, false)
+            .on_press_tx(move |s: &mut State, tx| {
+                s.page_menu = None;
                 s.select_note(&id);
-                let note = s.note().expect("selected export page");
+                let Some(note) = s.note() else { return };
                 let options = rune::FileDialogOptions {
                     title: s.tr("导出 Markdown").into(),
                     file_name: Some(format!("{}.md", note.title)),
@@ -352,24 +407,104 @@ pub fn page_menu(s: &mut State, note_id: &str, anchor: impl Into<PopupAnchor>, t
                     Err(err) => s.message = Some(format!("{}: {err}", s.tr("无法导出 Markdown"))),
                     _ => {}
                 });
-            }
-            Some("up") => {
-                s.reorder_note(&id, &book, parent.clone(), idx - 1);
-            }
-            Some("down") => {
-                s.reorder_note(&id, &book, parent.clone(), idx + 2);
-            }
-            Some("promote") => {
+                tx.instant();
+            })
+    };
+
+    let can_up = idx > 0;
+    let mut move_up =
+        crate::overlays::menu_item(s, "page-opt-up", s.tr("上移页面"), &CHEVRON_UP, can_up, false);
+    if can_up {
+        let id = id.clone();
+        let book = book.clone();
+        let parent = parent.clone();
+        move_up = move_up.on_press_tx(move |s: &mut State, tx| {
+            s.page_menu = None;
+            s.reorder_note(&id, &book, parent.clone(), idx - 1);
+            tx.instant();
+        });
+    }
+
+    let can_down = idx + 1 < count;
+    let mut move_down = crate::overlays::menu_item(
+        s,
+        "page-opt-down",
+        s.tr("下移页面"),
+        &CHEVRON_DOWN,
+        can_down,
+        false,
+    );
+    if can_down {
+        let id = id.clone();
+        let book = book.clone();
+        let parent = parent.clone();
+        move_down = move_down.on_press_tx(move |s: &mut State, tx| {
+            s.page_menu = None;
+            s.reorder_note(&id, &book, parent.clone(), idx + 2);
+            tx.instant();
+        });
+    }
+
+    let mut order_group = col().w_full().gap(2.).child(move_up).child(move_down);
+    if parent.is_some() {
+        let id = id.clone();
+        order_group = order_group.child(
+            crate::overlays::menu_item(
+                s,
+                "page-opt-promote",
+                s.tr("移至上一级"),
+                &CORNER_UP_LEFT,
+                true,
+                false,
+            )
+            .on_press_tx(move |s: &mut State, tx| {
+                s.page_menu = None;
                 s.promote_note(&id);
-            }
-            Some("trash") => {
+                tx.instant();
+            }),
+        );
+    }
+
+    let trash = {
+        let id = id.clone();
+        crate::overlays::menu_item(s, "page-opt-trash", s.tr("移至回收站"), &TRASH_2, true, true)
+            .on_press_tx(move |s: &mut State, tx| {
+                s.page_menu = None;
                 s.select_note(&id);
                 s.trash_note();
-            }
-            _ => {}
-        }
-        tx.instant();
-    });
+                tx.instant();
+            })
+    };
+
+    let body = col()
+        .key("page-menu-popover")
+        .absolute(x, y)
+        .w(PANEL_W)
+        .padding(7.)
+        .gap(3.)
+        .role("menu")
+        .label(s.tr("页面选项"))
+        .focus_group()
+        .child(col().w_full().gap(2.).child(new_child).child(rename).child(export))
+        .child(crate::overlays::menu_divider(s))
+        .child(order_group)
+        .child(crate::overlays::menu_divider(s))
+        .child(trash);
+
+    let panel = crate::overlays::popover_surface(s, body, 13.).modal_tx(true, close_page_menu);
+    Some(
+        el().key("page-menu-layer")
+            .transition(Transition::identity())
+            .absolute(0., 0.)
+            .size(w, h)
+            .child(
+                el().key("page-menu-dismiss")
+                    .absolute(0., 0.)
+                    .size(w, h)
+                    .on_press_tx(close_page_menu),
+            )
+            .child(panel),
+    )
 }
 
 /// A drop is actionable only within a visible notebook tile or the page viewport.

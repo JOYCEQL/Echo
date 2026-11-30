@@ -3,7 +3,7 @@ use crate::{
     model::State,
     ui::{c, label},
 };
-use rune::{Cursor, El, Phase, col, el, row};
+use rune::{Cursor, El, Phase, Transition, col, el, row};
 use rune_kit::ScrollBar;
 pub const HEADER: f32 = 0.;
 // Saved card coordinates use the original canvas origin, independent of toolbar height.
@@ -23,38 +23,141 @@ pub fn page_size(s: &State, cx: &rune::Cx<State>, width: f32, height: f32) -> [f
     }
     [w, h]
 }
-pub(crate) fn canvas_options(s: &State, width: f32) -> El {
-    el().key("canvas-more").size(24., 24.).radius(7.).center()
-        .role("button").label(s.tr("画布选项")).help(s.tr("画布选项")).focusable(true)
-        .cursor(Cursor::Pointer).hover(crate::ui::nav_hover(s))
-        .child(ico(&MORE_HORIZONTAL, 17.).color(c(crate::ui::chrome_muted(s))))
-        .on_press_tx(move |s: &mut State, tx| {
-            let Some(note) = s.note() else { return };
-            let id = note.id.clone();
-            let enabled = note.blocks.iter().any(|b| s.draft.as_deref() != Some(&b.id));
-            let mut menu = rune::PopupMenu::new().item(rune::PopupItem::new("rename", s.tr("重命名")));
-            if enabled { menu = menu.item(rune::PopupItem::new("arrange", s.tr("一键铺平"))); }
-            menu = menu.separator().item(rune::PopupItem::new("export", s.tr("导出 Markdown")));
-            tx.popup_menu(menu, "canvas-more", move |s: &mut State, picked, tx| {
-                match picked.as_deref() {
-                    Some("rename") => { s.begin_rename(crate::model::RenameTarget::Note(id.clone())); s.focus_page_rename(&id, tx); }
-                    Some("arrange") => {
-                        s.arrange_blocks(width, tx);
-                    }
-                    Some("export") => {
-                        let Some(note) = s.note() else { return };
-                        let options = rune::FileDialogOptions { title: s.tr("导出 Markdown").into(),
-                            file_name: Some(format!("{}.md", note.title)), ..Default::default() }.filter("Markdown", &["md"]);
-                        tx.save_file(options, |s: &mut State, result, _| match result {
-                            Ok(Some(path)) => s.export_markdown(&path),
-                            Err(err) => s.message = Some(format!("{}: {err}", s.tr("无法导出 Markdown"))),
-                            _ => {},
-                        });
-                    }
-                    _ => {},
-                }
-            });
+pub fn close_canvas_options(s: &mut State, tx: &mut rune::Tx) {
+    s.doc_options_open = false;
+    tx.focus("canvas-more", false);
+    tx.animated();
+}
+
+pub(crate) fn canvas_options(s: &State, _width: f32) -> El {
+    let open = s.doc_options_open;
+    let icon_color = if open {
+        crate::ui::nav_ink(s)
+    } else {
+        crate::ui::chrome_muted(s)
+    };
+    el().key("canvas-more")
+        .size(24., 24.)
+        .radius(7.)
+        .center()
+        .fill(if open {
+            crate::ui::nav_hover(s)
+        } else {
+            rune::Color::TRANSPARENT
         })
+        .role("button")
+        .label(s.tr("画布选项"))
+        .help(s.tr("画布选项"))
+        .expanded(open)
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .hover(crate::ui::nav_hover(s))
+        .child(ico(&MORE_HORIZONTAL, 16.).color(c(icon_color)))
+        .on_layout_tx(|s: &mut State, r, tx| {
+            s.doc_options_anchor = r;
+            tx.live_only();
+        })
+        .on_press_tx(|s: &mut State, tx| {
+            s.doc_options_open = !s.doc_options_open;
+            if s.doc_options_open {
+                s.page_menu = None;
+                s.editor.active.popover = None;
+                s.editor.active.slash = None;
+                tx.focus("canvas-opt-rename", false);
+            }
+            tx.animated();
+        })
+}
+
+pub(crate) fn options_popover(s: &State, w: f32, h: f32) -> Option<El> {
+    let note = s.note()?;
+    const PANEL_W: f32 = 212.;
+    let id = note.id.clone();
+    let can_arrange = note.blocks.iter().any(|b| s.draft.as_deref() != Some(&b.id));
+    let canvas_width = (w - crate::ui::WINDOW_INSET) - crate::panes::visible_navigation_width(s, w - crate::ui::WINDOW_INSET);
+
+    let rename = {
+        let id = id.clone();
+        crate::overlays::menu_item(s, "canvas-opt-rename", s.tr("重命名"), &COMPOSE, true, false)
+            .on_press_tx(move |s: &mut State, tx| {
+                s.doc_options_open = false;
+                s.begin_rename(crate::model::RenameTarget::Note(id.clone()));
+                s.focus_page_rename(&id, tx);
+                tx.instant();
+            })
+    };
+
+    let mut arrange = crate::overlays::menu_item(
+        s,
+        "canvas-opt-arrange",
+        s.tr("一键铺平"),
+        &LAYOUT_GRID,
+        can_arrange,
+        false,
+    );
+    if can_arrange {
+        arrange = arrange.on_press_tx(move |s: &mut State, tx| {
+            s.doc_options_open = false;
+            s.arrange_blocks(canvas_width, tx);
+        });
+    }
+
+    let export = crate::overlays::menu_item(
+        s,
+        "canvas-opt-export",
+        s.tr("导出 Markdown"),
+        &DOWNLOAD,
+        true,
+        false,
+    )
+    .on_press_tx(|s: &mut State, tx| {
+        s.doc_options_open = false;
+        let Some(note) = s.note() else { return };
+        let options = rune::FileDialogOptions {
+            title: s.tr("导出 Markdown").into(),
+            file_name: Some(format!("{}.md", note.title)),
+            ..Default::default()
+        }
+        .filter("Markdown", &["md"]);
+        tx.save_file(options, |s: &mut State, result, _| match result {
+            Ok(Some(path)) => s.export_markdown(&path),
+            Err(err) => s.message = Some(format!("{}: {err}", s.tr("无法导出 Markdown"))),
+            _ => {}
+        });
+        tx.animated();
+    });
+
+    let anchor = s.doc_options_anchor;
+    let x = (anchor[0] + anchor[2] - PANEL_W).clamp(8., (w - PANEL_W - 8.).max(8.));
+    let y = (anchor[1] + anchor[3] + 6.).clamp(crate::ui::WINDOW_INSET + 4., (h - 150.).max(8.));
+
+    let body = col()
+        .key("canvas-options-popover")
+        .absolute(x, y)
+        .w(PANEL_W)
+        .padding(7.)
+        .gap(3.)
+        .role("menu")
+        .label(s.tr("画布选项"))
+        .focus_group()
+        .child(col().w_full().gap(2.).child(rename).child(arrange))
+        .child(crate::overlays::menu_divider(s))
+        .child(export);
+
+    let panel = crate::overlays::popover_surface(s, body, 13.).modal_tx(true, close_canvas_options);
+    Some(
+        el().key("canvas-options-layer")
+            .transition(Transition::identity())
+            .absolute(0., 0.)
+            .size(w, h)
+            .child(
+                el().key("canvas-options-dismiss")
+                    .absolute(0., 0.)
+                    .size(w, h)
+                    .on_press_tx(close_canvas_options),
+            )
+            .child(panel),
+    )
 }
 pub fn view(s: &State, cx: &rune::Cx<State>, width: f32, height: f32) -> El {
     let mut canvas = el()

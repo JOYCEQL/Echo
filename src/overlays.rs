@@ -1,6 +1,10 @@
-//! Shared surfaces and lifecycle motion for Echo-owned overlays. Native menus stay AppKit-owned.
-use crate::{icons::ico, model::State, ui::{c, editor_colors, font, label, theme_ink, theme_muted}};
-use rune::{El, Spring, SpringPair, Transition, Tx, col, el, row};
+//! Shared surfaces and lifecycle motion for Echo-owned overlays.
+use crate::{
+    icons::ico,
+    model::State,
+    ui::{accent, accent_soft, c, editor_colors, font, label, theme_ink, theme_muted, theme_subtle},
+};
+use rune::{Cursor, El, Icon, Shadow, Spring, SpringPair, Transition, Tx, col, el, row};
 
 pub fn fade_transition() -> Transition {
     Transition::opacity()
@@ -14,11 +18,210 @@ pub fn transition(distance: f32) -> Transition {
 /// A single moving surface. Content updates stay immediate, including filtering and typing.
 pub fn surface(s: &State, content: El, radius: f32) -> El {
     let dark = s.theme().is_dark();
-    content.radius(radius).fill(c(editor_colors(s.theme()).raised))
-        .border(0.75, c(theme_ink(s.theme())).alpha(if dark { 0.15 } else { 0.10 }))
-        .shadow(2., 6., c(0x000000).alpha(if dark { 0.20 } else { 0.05 }))
-        .shadow(10., 28., c(0x000000).alpha(if dark { 0.30 } else { 0.12 }))
-        .motion(Spring::NONE).instant_changes().transition(transition(6.))
+    content
+        .radius(radius)
+        .continuous_corners()
+        .fill(c(editor_colors(s.theme()).raised))
+        .border_gradient(
+            0.85,
+            c(theme_ink(s.theme())).alpha(if dark { 0.17 } else { 0.08 }),
+            c(theme_ink(s.theme())).alpha(if dark { 0.09 } else { 0.13 }),
+        )
+        .box_shadow(Shadow {
+            x: 0.,
+            y: 1.,
+            blur: 2.,
+            spread: 0.,
+            color: c(0x000000).alpha(if dark { 0.34 } else { 0.055 }),
+            inset: false,
+        })
+        .box_shadow(Shadow {
+            x: 0.,
+            y: 8.,
+            blur: 20.,
+            spread: -3.,
+            color: c(0x000000).alpha(if dark { 0.36 } else { 0.095 }),
+            inset: false,
+        })
+        .box_shadow(Shadow {
+            x: 0.,
+            y: 18.,
+            blur: 40.,
+            spread: -6.,
+            color: c(0x000000).alpha(if dark { 0.42 } else { 0.11 }),
+            inset: false,
+        })
+        .motion(Spring::NONE)
+        .instant_changes()
+        .transition(transition(6.))
+}
+
+pub fn popover_surface(s: &State, content: El, radius: f32) -> El {
+    let dark = s.theme().is_dark();
+    let base = content.radius(radius).continuous_corners();
+    let styled = if dark {
+        base.fill(c(0x28292d).alpha(0.86))
+            .gradient(c(0xffffff).alpha(0.065), c(0x000000).alpha(0.10))
+            .border_gradient(1.0, c(0xffffff).alpha(0.18), c(0xffffff).alpha(0.07))
+            .box_shadow(Shadow {
+                x: 0.,
+                y: 1.,
+                blur: 0.5,
+                spread: 0.,
+                color: c(0xffffff).alpha(0.10),
+                inset: true,
+            })
+            .box_shadow(Shadow {
+                x: 0.,
+                y: 1.,
+                blur: 3.,
+                spread: 0.,
+                color: c(0x000000).alpha(0.45),
+                inset: false,
+            })
+            .box_shadow(Shadow {
+                x: 0.,
+                y: 10.,
+                blur: 24.,
+                spread: -2.,
+                color: c(0x000000).alpha(0.48),
+                inset: false,
+            })
+            .box_shadow(Shadow {
+                x: 0.,
+                y: 24.,
+                blur: 52.,
+                spread: -6.,
+                color: c(0x000000).alpha(0.56),
+                inset: false,
+            })
+    } else {
+        base.fill(c(0xfdfdfe).alpha(0.88))
+            .gradient(c(0xffffff).alpha(0.55), c(0xf3f5f8).alpha(0.20))
+            .border_gradient(1.0, c(0x14171f).alpha(0.08), c(0x14171f).alpha(0.145))
+            .box_shadow(Shadow {
+                x: 0.,
+                y: 1.,
+                blur: 0.5,
+                spread: 0.,
+                color: c(0xffffff).alpha(0.95),
+                inset: true,
+            })
+            .box_shadow(Shadow {
+                x: 0.,
+                y: 1.,
+                blur: 2.,
+                spread: 0.,
+                color: c(0x0f1218).alpha(0.065),
+                inset: false,
+            })
+            .box_shadow(Shadow {
+                x: 0.,
+                y: 8.,
+                blur: 20.,
+                spread: -3.,
+                color: c(0x0f1218).alpha(0.115),
+                inset: false,
+            })
+            .box_shadow(Shadow {
+                x: 0.,
+                y: 22.,
+                blur: 48.,
+                spread: -6.,
+                color: c(0x0f1218).alpha(0.145),
+                inset: false,
+            })
+    };
+    styled
+        .motion(Spring::NONE)
+        .instant_changes()
+        .transition(transition(6.))
+}
+
+pub fn menu_divider(s: &State) -> El {
+    let dark = s.theme().is_dark();
+    let ink = theme_ink(s.theme());
+    el().w_full()
+        .px(6.)
+        .py(2.)
+        .inert()
+        .child(
+            el().w_full()
+                .h(1.)
+                .fill(c(ink).alpha(if dark { 0.085 } else { 0.068 })),
+        )
+}
+
+pub fn menu_section_label(s: &State, text: &str) -> El {
+    label(text, 11., 520., theme_subtle(s.theme())).px(6.)
+}
+
+pub fn menu_item(
+    s: &State,
+    key: impl Into<String>,
+    title: impl Into<String>,
+    icon_ref: &'static Icon,
+    enabled: bool,
+    danger: bool,
+) -> El {
+    let dark = s.theme().is_dark();
+    let ink = theme_ink(s.theme());
+    let muted = theme_muted(s.theme());
+    let title = title.into();
+    let text_color = if danger {
+        s.theme().choose(0xc23b36, 0xf27a74)
+    } else {
+        ink
+    };
+    let icon_color = if danger {
+        c(text_color).alpha(0.92)
+    } else {
+        c(muted)
+    };
+    let mut item = row()
+        .key(key.into())
+        .w_full()
+        .h(31.)
+        .px(8.)
+        .gap(9.)
+        .radius(7.5)
+        .continuous_corners()
+        .center_y()
+        .role("menuitem")
+        .label(title.clone())
+        .child(ico(icon_ref, 15.).color(icon_color))
+        .child(label(title, 13., 450., text_color).min_w(0.).grow(1.).truncate());
+    if enabled {
+        let hover_fill = if danger {
+            if dark {
+                c(0xf27a74).alpha(0.14)
+            } else {
+                c(0xd9433d).alpha(0.085)
+            }
+        } else if dark {
+            c(0xffffff).alpha(0.08)
+        } else {
+            c(0x161922).alpha(0.05)
+        };
+        let press_fill = if danger {
+            if dark {
+                c(0xf27a74).alpha(0.22)
+            } else {
+                c(0xd9433d).alpha(0.14)
+            }
+        } else {
+            c(accent_soft(s))
+        };
+        item = item
+            .hover(hover_fill)
+            .press(press_fill)
+            .cursor(Cursor::Pointer)
+            .focusable(true)
+            .focus_ring(2., 0., c(accent(s)));
+    } else {
+        item = item.opacity(0.36).disabled(true).cursor(Cursor::Default);
+    }
+    item
 }
 
 pub const DIALOG_PADDING: f32 = 24.;

@@ -83,6 +83,8 @@ pub(crate) fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
 
     if s.search_open
+        || s.doc_options_open
+        || s.page_menu.is_some()
         || s.library_dialogs.new_page.is_some()
         || s.library_dialogs.new_book_open
         || s.library_dialogs.delete_book.is_some()

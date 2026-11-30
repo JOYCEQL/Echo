@@ -98,6 +98,13 @@ enum SettingsReturnFocus {
     },
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageMenu {
+    pub note_id: String,
+    pub point: [f32; 2],
+    pub return_focus: Option<String>,
+}
+
 pub struct State {
     pub updater: crate::update::Updater,
     pub editor: crate::editor_sessions::Sessions,
@@ -146,6 +153,9 @@ pub struct State {
     pub gpu_presented: bool,
     pub sidebar_material: crate::material::Settings,
     pub look: crate::look::Editor,
+    pub doc_options_open: bool,
+    pub doc_options_anchor: [f32; 4],
+    pub page_menu: Option<PageMenu>,
     pub system_dark: std::cell::Cell<bool>,
     pub message: Option<String>,
     pub clock: f64,
@@ -343,6 +353,9 @@ impl State {
             gpu_presented: false,
             sidebar_material,
             look: crate::look::Editor::default(),
+            doc_options_open: false,
+            doc_options_anchor: [0.; 4],
+            page_menu: None,
             system_dark: std::cell::Cell::new(false),
             message: None,
             clock: 0.,
@@ -929,6 +942,8 @@ impl State {
         }
     }
     pub fn open_settings(&mut self, tx: &mut rune::Tx) {
+        self.doc_options_open = false;
+        self.page_menu = None;
         self.arrange_anim_until = None;
         self.settings_return_focus = if self.editor.active.focused {
             Some(SettingsReturnFocus::Editor {
@@ -1749,6 +1764,8 @@ impl State {
         });
         self.hovered = None;
         self.selected = None;
+        self.doc_options_open = false;
+        self.page_menu = None;
         self.rebuild_editors();
         self.load_active_doc_session(true);
     }
@@ -1774,6 +1791,8 @@ impl State {
             self.mode = WorkspaceMode::Document;
             self.selected = None;
             self.hovered = None;
+            self.doc_options_open = false;
+            self.page_menu = None;
             self.pending_scroll = Some([0., 0.]);
             self.rebuild_editors();
             self.load_active_doc_session(false);

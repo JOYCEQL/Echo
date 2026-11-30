@@ -2,9 +2,9 @@ use crate::{
     doc_core::{DocBlock, DocBlockKind, DocDocument, PageWidth},
     icons::*,
     model::{Note, State},
-    ui::{accent, c, label, theme_ink, theme_muted, theme_subtle},
+    ui::{accent, c, editor_colors, label, theme_ink, theme_muted, theme_subtle},
 };
-use rune::{Cursor, Cx, El, FileDialogOptions, PopupItem, PopupMenu, ScrollSpec, Spring, SpringPair, Transition, col, el, row};
+use rune::{Cursor, Cx, El, FileDialogOptions, Key, ScrollSpec, Shadow, Spring, SpringPair, Transition, col, el, row};
 
 pub const HEADER: f32 = 0.;
 pub const OUTLINE_WIDTH: f32 = 200.;
@@ -146,115 +146,366 @@ fn header_icon_btn(
     key: &'static str,
     icon_ref: &'static rune::Icon,
     help: &'static str,
+    active: bool,
 ) -> El {
+    let icon_color = if active {
+        crate::ui::nav_ink(s)
+    } else {
+        crate::ui::chrome_muted(s)
+    };
     el().key(key)
         .size(24., 24.)
         .radius(7.)
         .center()
+        .fill(if active {
+            crate::ui::nav_hover(s)
+        } else {
+            rune::Color::TRANSPARENT
+        })
         .hover(crate::ui::nav_hover(s))
         .cursor(Cursor::Pointer)
         .role("button")
         .focusable(true)
         .label(help)
         .help(help)
-        .child(ico(icon_ref, 16.).color(c(crate::ui::chrome_muted(s))))
+        .expanded(active)
+        .child(ico(icon_ref, 16.).color(c(icon_color)))
 }
 
-pub(crate) fn document_options(s: &State, note: &Note) -> El {
-    let cur_book = note.notebook.clone();
-    let cur_id = note.id.clone();
-    let actions = row().gap(4.).center_y().child(
-        header_icon_btn(s, "doc-more", &MORE_HORIZONTAL, s.tr("文档选项")).on_press_tx(
-            move |s: &mut State, tx| {
-                let id = cur_id.clone();
-                let book = cur_book.clone();
-                let width = s.editor.active.core.doc.page_width;
-                let mut menu = PopupMenu::new()
-                    .item(PopupItem::new(
-                        "standard",
-                        if width == PageWidth::Standard {
-                            s.tr("✓ 标准宽度")
-                        } else {
-                            s.tr("标准宽度")
-                        },
-                    ))
-                    .item(PopupItem::new(
-                        "wide",
-                        if width == PageWidth::Wide {
-                            s.tr("✓ 宽屏")
-                        } else {
-                            s.tr("宽屏")
-                        },
-                    ))
-                    .item(PopupItem::new(
-                        "full",
-                        if width == PageWidth::Full {
-                            s.tr("✓ 全宽")
-                        } else {
-                            s.tr("全宽")
-                        },
-                    ))
-                    .separator()
-                    .item(PopupItem::new("new", s.tr("新建子页面")))
-                    .item(PopupItem::new("export", s.tr("导出 Markdown")));
-                let ancestors = s.note_breadcrumbs(&id);
-                if ancestors.len() > 1 {
-                    menu = menu.separator();
-                    for (ancestor_id, title) in ancestors.iter().take(ancestors.len() - 1) {
-                        let title = if s.language.is_english() {
-                            format!("Go to {title}")
-                        } else {
-                            format!("返回 {title}")
-                        };
-                        menu = menu.item(PopupItem::new(format!("ancestor:{ancestor_id}"), title));
-                    }
-                }
-                tx.popup_menu(
-                    menu,
-                    "doc-more",
-                    move |s: &mut State, picked, tx| match picked.as_deref() {
-                        Some("standard" | "wide" | "full") => {
-                            s.editor.active.core.doc.page_width = match picked.as_deref() {
-                                Some("wide") => PageWidth::Wide,
-                                Some("full") => PageWidth::Full,
-                                _ => PageWidth::Standard,
-                            };
-                            s.editor.active.core.dirty = true;
-                            crate::doc_editor::sync_to_state(s);
-                        }
-                        Some(target) if target.starts_with("ancestor:") => {
-                            s.select_note(&target[9..]);
-                            tx.instant();
-                        }
-                        Some("new") => {
-                            crate::navigation::new_page(s, &book, Some(id.clone()), tx);
-                            tx.blur();
-                        }
-                        Some("export") => {
-                            let Some(note) = s.note() else { return };
-                            let options = FileDialogOptions {
-                                title: s.tr("导出 Markdown").into(),
-                                file_name: Some(format!("{}.md", note.title)),
-                                ..Default::default()
-                            }
-                            .filter("Markdown", &["md"]);
-                            tx.save_file(options, |s: &mut State, result, _| match result {
-                                Ok(Some(path)) => s.export_markdown(&path),
-                                Err(err) => {
-                                    s.message =
-                                        Some(format!("{}: {err}", s.tr("无法导出 Markdown")))
-                                }
-                                _ => {}
-                            });
-                        }
-                        _ => {}
-                    },
-                );
-            },
-        ),
-    );
+pub fn close_document_options(s: &mut State, tx: &mut rune::Tx) {
+    s.doc_options_open = false;
+    tx.focus("doc-more", false);
+    tx.animated();
+}
 
-    actions
+pub(crate) fn document_options(s: &State, _note: &Note) -> El {
+    let open = s.doc_options_open;
+    row().gap(4.).center_y().child(
+        header_icon_btn(s, "doc-more", &MORE_HORIZONTAL, s.tr("文档选项"), open)
+            .on_layout_tx(|s: &mut State, r, tx| {
+                s.doc_options_anchor = r;
+                tx.live_only();
+            })
+            .on_press_tx(|s: &mut State, tx| {
+                s.doc_options_open = !s.doc_options_open;
+                if s.doc_options_open {
+                    s.page_menu = None;
+                    s.editor.active.popover = None;
+                    s.editor.active.slash = None;
+                    tx.focus(width_key(s.editor.active.core.doc.page_width), false);
+                }
+                tx.animated();
+            }),
+    )
+}
+
+fn width_key(pw: PageWidth) -> &'static str {
+    match pw {
+        PageWidth::Standard => "doc-width-standard",
+        PageWidth::Wide => "doc-width-wide",
+        PageWidth::Full => "doc-width-full",
+    }
+}
+
+fn set_page_width(s: &mut State, pw: PageWidth, tx: &mut rune::Tx) {
+    if s.editor.active.core.doc.page_width != pw {
+        s.editor.active.core.doc.page_width = pw;
+        s.editor.active.core.dirty = true;
+        crate::doc_editor::sync_to_state(s);
+    }
+    tx.instant();
+}
+
+fn width_glyph(s: &State, pw: PageWidth, active: bool) -> El {
+    let dark = s.theme().is_dark();
+    let muted = theme_muted(s.theme());
+    let (frame_color, line_color) = if active {
+        (
+            c(accent(s)).alpha(if dark { 0.50 } else { 0.36 }),
+            c(accent(s)),
+        )
+    } else {
+        (
+            c(muted).alpha(if dark { 0.34 } else { 0.28 }),
+            c(muted).alpha(0.78),
+        )
+    };
+    let content_w: f32 = match pw {
+        PageWidth::Standard => 10.,
+        PageWidth::Wide => 15.,
+        PageWidth::Full => 19.,
+    };
+    let last_w = (content_w * 0.70).round();
+    el().size(24., 15.)
+        .radius(3.)
+        .border(0.9, frame_color)
+        .center()
+        .inert()
+        .child(
+            col()
+                .w(content_w)
+                .gap(1.8)
+                .child(el().w_full().h(1.5).radius(0.75).fill(line_color))
+                .child(el().w_full().h(1.5).radius(0.75).fill(line_color))
+                .child(el().w(last_w).h(1.5).radius(0.75).fill(line_color)),
+        )
+}
+
+pub(crate) fn options_popover(s: &State, w: f32, h: f32) -> Option<El> {
+    let note = s.note()?;
+    const PANEL_W: f32 = 244.;
+    let dark = s.theme().is_dark();
+    let colors = editor_colors(s.theme());
+    let ink = theme_ink(s.theme());
+    let muted = theme_muted(s.theme());
+    let cur_width = s.editor.active.core.doc.page_width;
+    let cur_id = note.id.clone();
+    let cur_book = note.notebook.clone();
+    let ancestors = s.note_breadcrumbs(&cur_id);
+
+    let widths = [
+        (PageWidth::Standard, "标准", "标准宽度"),
+        (PageWidth::Wide, "宽屏", "宽屏"),
+        (PageWidth::Full, "全宽", "全宽"),
+    ];
+    let mut width_picker = row()
+        .key("doc-width-picker")
+        .w_full()
+        .padding(3.)
+        .radius(9.5)
+        .continuous_corners()
+        .gap(2.)
+        .fill(if dark {
+            c(0x000000).alpha(0.24)
+        } else {
+            c(0x161922).alpha(0.042)
+        })
+        .border(
+            0.75,
+            if dark {
+                c(0xffffff).alpha(0.07)
+            } else {
+                c(0x14171f).alpha(0.065)
+            },
+        )
+        .box_shadow(Shadow {
+            x: 0.,
+            y: 1.,
+            blur: 2.5,
+            spread: 0.,
+            color: c(0x000000).alpha(if dark { 0.28 } else { 0.045 }),
+            inset: true,
+        })
+        .role("radiogroup")
+        .label(s.tr("页面宽度"));
+    for (idx, (pw, short_title, full_title)) in widths.into_iter().enumerate() {
+        let selected = cur_width == pw;
+        let mut seg = col()
+            .key(width_key(pw))
+            .grow(1.)
+            .min_w(0.)
+            .py(6.5)
+            .px(4.)
+            .gap(4.5)
+            .items_center()
+            .radius(7.)
+            .continuous_corners()
+            .cursor(Cursor::Pointer)
+            .role("radio")
+            .checked(selected)
+            .label(s.tr(full_title))
+            .focusable(true)
+            .focus_ring(2., 0., c(accent(s)))
+            .on_press_tx(move |s: &mut State, tx| set_page_width(s, pw, tx))
+            .on_key(move |s: &mut State, e, tx| {
+                let next = match e.key {
+                    Key::Left => Some((idx + 2) % 3),
+                    Key::Right => Some((idx + 1) % 3),
+                    _ => None,
+                };
+                let Some(next) = next else { return false };
+                let target = [PageWidth::Standard, PageWidth::Wide, PageWidth::Full][next];
+                set_page_width(s, target, tx);
+                tx.focus(width_key(target), false);
+                true
+            })
+            .child(width_glyph(s, pw, selected))
+            .child(label(
+                s.tr(short_title),
+                11.5,
+                if selected { 560. } else { 450. },
+                if selected { ink } else { muted },
+            ));
+        if selected {
+            seg = seg
+                .fill(if dark {
+                    c(0x3a3c42).alpha(0.95)
+                } else {
+                    c(colors.raised)
+                })
+                .gradient(
+                    c(0xffffff).alpha(if dark { 0.08 } else { 0.65 }),
+                    c(0x000000).alpha(if dark { 0.06 } else { 0.015 }),
+                )
+                .border_gradient(
+                    0.75,
+                    if dark {
+                        c(0xffffff).alpha(0.16)
+                    } else {
+                        c(0x14171f).alpha(0.06)
+                    },
+                    if dark {
+                        c(0xffffff).alpha(0.06)
+                    } else {
+                        c(0x14171f).alpha(0.12)
+                    },
+                )
+                .box_shadow(Shadow {
+                    x: 0.,
+                    y: 1.,
+                    blur: 0.5,
+                    spread: 0.,
+                    color: c(0xffffff).alpha(if dark { 0.12 } else { 0.90 }),
+                    inset: true,
+                })
+                .box_shadow(Shadow {
+                    x: 0.,
+                    y: 1.,
+                    blur: 2.,
+                    spread: 0.,
+                    color: c(0x000000).alpha(if dark { 0.34 } else { 0.065 }),
+                    inset: false,
+                })
+                .box_shadow(Shadow {
+                    x: 0.,
+                    y: 3.,
+                    blur: 8.,
+                    spread: -1.,
+                    color: c(0x000000).alpha(if dark { 0.28 } else { 0.085 }),
+                    inset: false,
+                });
+        } else {
+            seg = seg
+                .fill(rune::Color::TRANSPARENT)
+                .hover(c(ink).alpha(if dark { 0.065 } else { 0.045 }));
+        }
+        width_picker = width_picker.child(seg);
+    }
+
+    let id_for_new = cur_id.clone();
+    let book_for_new = cur_book.clone();
+    let new_item = crate::overlays::menu_item(
+        s,
+        "doc-opt-new",
+        s.tr("新建子页面"),
+        &PLUS,
+        true,
+        false,
+    )
+    .on_press_tx(move |s: &mut State, tx| {
+        s.doc_options_open = false;
+        crate::navigation::new_page(s, &book_for_new, Some(id_for_new.clone()), tx);
+        tx.blur();
+    });
+
+    let export_item = crate::overlays::menu_item(
+        s,
+        "doc-opt-export",
+        s.tr("导出 Markdown"),
+        &DOWNLOAD,
+        true,
+        false,
+    )
+    .on_press_tx(|s: &mut State, tx| {
+        s.doc_options_open = false;
+        let Some(note) = s.note() else { return };
+        let options = FileDialogOptions {
+            title: s.tr("导出 Markdown").into(),
+            file_name: Some(format!("{}.md", note.title)),
+            ..Default::default()
+        }
+        .filter("Markdown", &["md"]);
+        tx.save_file(options, |s: &mut State, result, _| match result {
+            Ok(Some(path)) => s.export_markdown(&path),
+            Err(err) => {
+                s.message = Some(format!("{}: {err}", s.tr("无法导出 Markdown")));
+            }
+            _ => {}
+        });
+        tx.animated();
+    });
+
+    let anchor = s.doc_options_anchor;
+    let x = (anchor[0] + anchor[2] - PANEL_W).clamp(8., (w - PANEL_W - 8.).max(8.));
+    let y = (anchor[1] + anchor[3] + 6.).clamp(crate::ui::WINDOW_INSET + 4., (h - 200.).max(8.));
+
+    let mut body = col()
+        .key("doc-options-popover")
+        .absolute(x, y)
+        .w(PANEL_W)
+        .padding(7.)
+        .gap(4.)
+        .role("menu")
+        .label(s.tr("文档选项"))
+        .focus_group()
+        .child(
+            col()
+                .w_full()
+                .px(1.)
+                .pt(2.)
+                .pb(2.)
+                .gap(5.)
+                .child(crate::overlays::menu_section_label(s, s.tr("页面宽度")))
+                .child(width_picker),
+        )
+        .child(crate::overlays::menu_divider(s))
+        .child(col().w_full().gap(2.).child(new_item).child(export_item));
+
+    if ancestors.len() > 1 {
+        let mut parent_rows = col().w_full().gap(2.);
+        for (ancestor_id, title) in ancestors.iter().take(ancestors.len() - 1) {
+            let target_id = ancestor_id.clone();
+            parent_rows = parent_rows.child(
+                crate::overlays::menu_item(
+                    s,
+                    format!("doc-opt-ancestor-{ancestor_id}"),
+                    title.clone(),
+                    &CORNER_UP_LEFT,
+                    true,
+                    false,
+                )
+                .on_press_tx(move |s: &mut State, tx| {
+                    s.doc_options_open = false;
+                    s.select_note(&target_id);
+                    tx.instant();
+                }),
+            );
+        }
+        body = body
+            .child(crate::overlays::menu_divider(s))
+            .child(
+                col()
+                    .w_full()
+                    .gap(3.)
+                    .child(crate::overlays::menu_section_label(s, s.tr("上级页面")))
+                    .child(parent_rows),
+            );
+    }
+
+    let panel = crate::overlays::popover_surface(s, body, 13.).modal_tx(true, close_document_options);
+    Some(
+        el().key("doc-options-layer")
+            .transition(Transition::identity())
+            .absolute(0., 0.)
+            .size(w, h)
+            .child(
+                el().key("doc-options-dismiss")
+                    .absolute(0., 0.)
+                    .size(w, h)
+                    .on_press_tx(close_document_options),
+            )
+            .child(panel),
+    )
 }
 
 fn active_heading_id(doc: &DocDocument, target_block: u64) -> Option<u64> {

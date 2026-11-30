@@ -306,6 +306,7 @@ fn render_page_row(s: &State, note: &Note, meta: &PageRow, width: f32) -> El {
         .gap(crate::navigation::PAGE_GAP)
         .radius(7.)
         .center_y()
+        .hover_group()
         .opacity(if is_dragging_note { 0.35 } else { 1. })
         .on_drawn_layout_tx(move |s: &mut State, r, tx| {
             s.nav_row_rects.insert(layout_note_key.clone(), r);
@@ -448,28 +449,44 @@ fn render_page_row(s: &State, note: &Note, meta: &PageRow, width: f32) -> El {
             });
         let more_id = id.clone();
         let more_key = format!("page-more-{id}");
-        let more_anchor = more_key.clone();
+        let more_focus = more_key.clone();
+        let menu_open = s
+            .page_menu
+            .as_ref()
+            .is_some_and(|m| m.note_id == id);
+        let mut more_btn = el()
+            .key(more_key)
+            .size(28., 28.)
+            .radius(5.)
+            .center()
+            .cursor(Cursor::Pointer)
+            .focusable(true)
+            .role("button")
+            .label(s.tr("页面选项"))
+            .help(s.tr("重命名、移动或删除页面"))
+            .expanded(menu_open)
+            .fill(if menu_open {
+                crate::ui::nav_hover(s)
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .hover(crate::ui::nav_hover(s))
+            .child(ico(&MORE_HORIZONTAL, 14.).color(c(if menu_open { ink } else { muted })))
+            .on_press_tx(move |s: &mut State, tx| {
+                let Some(r) = s.nav_row_rects.get(&format!("note:{more_id}")).copied() else {
+                    return;
+                };
+                let point = [r[0] + r[2] - 32., r[1] + r[3] + 4.];
+                crate::navigation::page_menu(s, &more_id, point, Some(more_focus.clone()), tx)
+            });
+        if !menu_open {
+            more_btn = more_btn.group_opacity(0., 1.);
+        }
         item_row = item_row
             .child(main_area)
-            .child(
-                el().key(more_key)
-                    .size(20., 28.)
-                    .radius(5.)
-                    .center()
-                    .cursor(Cursor::Pointer)
-                    .focusable(true)
-                    .role("button")
-                    .label(s.tr("页面选项"))
-                    .help(s.tr("重命名、移动或删除页面"))
-                    .hover(crate::ui::nav_hover(s))
-                    .group_opacity(0., 1.)
-                    .child(ico(&MORE_HORIZONTAL, 16.).color(c(muted)))
-                    .on_press_tx(move |s: &mut State, tx| {
-                        crate::navigation::page_menu(s, &more_id, more_anchor.clone(), tx)
-                    }),
-            )
+            .child(more_btn)
             .on_secondary_press(move |s: &mut State, press, tx| {
-                crate::navigation::page_menu(s, &menu_id, press, tx);
+                crate::navigation::page_menu(s, &menu_id, [press.x, press.y], None, tx);
             });
     }
 

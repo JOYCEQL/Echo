@@ -353,6 +353,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .on_press_tx(|s: &mut State, tx| { s.message = None; tx.animated(); })), 12.));
     }
     if let Some(overlay) = crate::doc_editor::canvas_overlays(s) { app = app.child(overlay); }
+    if s.doc_options_open && s.settings.is_none() {
+        let popover = match s.mode {
+            WorkspaceMode::Document => crate::doc_mode::options_popover(s, w, h),
+            WorkspaceMode::Canvas => crate::canvas::options_popover(s, w, h),
+        };
+        if let Some(popover) = popover {
+            app = app.child(popover);
+        }
+    }
+    if s.page_menu.is_some() && s.settings.is_none() {
+        if let Some(popover) = crate::navigation::page_menu_popover(s, w, h) {
+            app = app.child(popover);
+        }
+    }
     if s.look.open && s.settings == Some(crate::model::SettingsPage::Appearance) {
         app = app.child(crate::look::popover(s, cx, w, h));
     }

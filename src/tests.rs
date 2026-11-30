@@ -2075,9 +2075,14 @@ fn both_sidebar_columns_rename_with_enter_and_context_menu() {
                 let (x, y) = rt.find(key).unwrap();
                 rt.secondary_down(x, y);
                 rt.secondary_up(x, y);
-                rt.frame(0.01);
-                rt.resolve_popup(Some("rename")).unwrap();
-                rt.frame(0.01);
+                rt.frame(0.02);
+                if key.starts_with("note-") {
+                    assert!(rt.find("page-menu-popover").is_some());
+                    tap(&mut rt, "page-opt-rename");
+                } else {
+                    rt.resolve_popup(Some("rename")).unwrap();
+                }
+                rt.frame(0.02);
             } else {
                 tap(&mut rt, key);
                 press(&mut rt, Key::Enter);
@@ -2336,7 +2341,9 @@ fn arrange_button_removes_overlap_preserves_blocks_and_undoes_as_one_action() {
         let before = rt.state.note().unwrap().blocks.clone();
         let history = rt.state.undo.len();
         tap(&mut rt, "canvas-more");
-        rt.resolve_popup(Some("arrange")).unwrap();
+        rt.frame(0.02);
+        assert!(rt.find("canvas-options-popover").is_some());
+        tap(&mut rt, "canvas-opt-arrange");
         rt.frame(0.02);
         rt.frame(0.1);
         let arranged = rt.state.note().unwrap().blocks.clone();
@@ -2358,7 +2365,8 @@ fn arrange_button_removes_overlap_preserves_blocks_and_undoes_as_one_action() {
         let restored = State::from_root(f.0.clone());
         assert_eq!(restored.note().unwrap().blocks, arranged);
         tap(&mut rt, "canvas-more");
-        rt.resolve_popup(Some("arrange")).unwrap();
+        rt.frame(0.02);
+        tap(&mut rt, "canvas-opt-arrange");
         rt.frame(0.02);
         assert_eq!(rt.state.note().unwrap().blocks, arranged);
         assert_eq!(
@@ -2402,7 +2410,8 @@ fn arrange_blocks_animates_smoothly_and_settles() {
     let mut rt = runtime(state, (1280., 943.));
     let before = rect(&rt, "block-callout");
     tap(&mut rt, "canvas-more");
-    rt.resolve_popup(Some("arrange")).unwrap();
+    rt.frame(0.02);
+    tap(&mut rt, "canvas-opt-arrange");
     rt.frame(0.08);
     assert!(rt.animating, "arrange must animate blocks instead of snapping");
     let mid = rect(&rt, "block-callout");
@@ -2518,7 +2527,9 @@ fn document_mode_supports_multi_level_tree_full_page_editor_outline_and_slash() 
 
     // Create a child document and a grandchild document in the multi-level tree
     tap(&mut rt, "doc-more");
-    rt.resolve_popup(Some("new")).unwrap();
+    rt.frame(0.02);
+    assert!(rt.find("doc-options-popover").is_some());
+    tap(&mut rt, "doc-opt-new");
     choose_new_page(&mut rt, WorkspaceMode::Document);
     rt.frame(0.02);
     let child_id = rt.state.current.clone();
@@ -2531,7 +2542,9 @@ fn document_mode_supports_multi_level_tree_full_page_editor_outline_and_slash() 
     rt.frame(0.02);
 
     tap(&mut rt, &format!("page-more-{child_id}"));
-    rt.resolve_popup(Some("new-child")).unwrap();
+    rt.frame(0.02);
+    assert!(rt.find("page-menu-popover").is_some());
+    tap(&mut rt, "page-opt-new-child");
     choose_new_page(&mut rt, WorkspaceMode::Document);
     rt.frame(0.02);
     let grandchild_id = rt.state.current.clone();
@@ -2554,11 +2567,49 @@ fn document_mode_supports_multi_level_tree_full_page_editor_outline_and_slash() 
         Some(root_id.as_str())
     );
 
-    // Ancestor navigation remains available in the quiet document menu.
+    // Ancestor navigation remains available in the document options popover.
     tap(&mut rt, "doc-more");
-    rt.resolve_popup(Some(&format!("ancestor:{root_id}"))).unwrap();
+    rt.frame(0.02);
+    tap(&mut rt, &format!("doc-opt-ancestor-{root_id}"));
     rt.frame(0.02);
     assert_eq!(rt.state.current, root_id);
+    assert!(!rt.state.doc_options_open);
+}
+
+#[test]
+fn doc_options_popover_stays_inside_window_and_switches_width_live() {
+    let f = Fixture::new();
+    let mut state = State::from_root(f.0.clone());
+    state.choose_mode(WorkspaceMode::Document);
+    let mut rt = runtime(state, (1280., 943.));
+
+    tap(&mut rt, "doc-more");
+    rt.frame(0.05);
+    let more = rect(&rt, "doc-more");
+    let panel = rect(&rt, "doc-options-popover");
+    assert!(panel[0] >= 8.0, "popover stays inside left window edge");
+    assert!(panel[0] + panel[2] <= 1280.0 - 8.0, "popover stays inside right window edge");
+    assert!(
+        (panel[0] + panel[2] - (more[0] + more[2])).abs() <= 1.0,
+        "popover aligns to the right edge of doc-more"
+    );
+    assert!(panel[1] > more[1] + more[3], "popover opens below doc-more");
+
+    assert_eq!(rt.state.editor.active.core.doc.page_width, crate::doc_core::PageWidth::Standard);
+    tap(&mut rt, "doc-width-wide");
+    rt.frame(0.02);
+    assert_eq!(rt.state.editor.active.core.doc.page_width, crate::doc_core::PageWidth::Wide);
+    assert!(rt.state.doc_options_open, "width switch keeps popover open for live comparison");
+
+    tap(&mut rt, "doc-width-full");
+    rt.frame(0.02);
+    assert_eq!(rt.state.editor.active.core.doc.page_width, crate::doc_core::PageWidth::Full);
+    assert!(rt.state.doc_options_open);
+
+    press(&mut rt, Key::Escape);
+    rt.frame(0.05);
+    assert!(!rt.state.doc_options_open);
+    assert!(rt.find("doc-options-popover").is_none());
 }
 
 #[test]
@@ -3490,7 +3541,9 @@ fn shared_navigation_search_nested_pages_and_moves_work_in_both_modes() {
         create_same_type(&mut rt); type_text(&mut rt, "导航审查父页面"); press(&mut rt, Key::Enter);
         let parent = rt.state.current.clone();
         tap(&mut rt, &format!("page-more-{parent}"));
-        rt.resolve_popup(Some("new-child")).unwrap(); rt.frame(0.02);
+        rt.frame(0.02);
+        assert!(rt.find("page-menu-popover").is_some());
+        tap(&mut rt, "page-opt-new-child"); rt.frame(0.02);
         choose_new_page(&mut rt, mode);
         type_text(&mut rt, "导航审查子页面"); press(&mut rt, Key::Enter);
         let child = rt.state.current.clone();
@@ -3503,8 +3556,11 @@ fn shared_navigation_search_nested_pages_and_moves_work_in_both_modes() {
         assert!(rt.find(&format!("search-result-{child}")).is_some());
         press(&mut rt, Key::Escape); assert!(!rt.state.search_open); assert!(rt.state.query.text.is_empty());
         tap(&mut rt, &format!("page-more-{parent}"));
-        assert!(!format!("{:?}", rt.popup_menu().unwrap()).contains("move:"));
-        rt.resolve_popup(None).unwrap(); rt.frame(0.02);
+        rt.frame(0.02);
+        assert!(rt.find("page-menu-popover").is_some());
+        assert!(rt.find("page-opt-promote").is_none());
+        press(&mut rt, Key::Escape); rt.frame(0.05);
+        assert!(rt.find("page-menu-popover").is_none());
         let [x, y, w, h] = rect(&rt, &format!("note-{parent}"));
         let [bx, by, bw, bh] = rect(&rt, "book-3");
         rt.pointer_down(x + w / 2., y + h / 2.);
@@ -6150,7 +6206,8 @@ fn right_pane_canvas_rename_reveals_the_input_with_sidebar_collapsed() {
     rt.update(|s, _| s.toggle_sidebar());
     for _ in 0..40 { rt.frame(1. / 60.); }
     tap(&mut rt, "canvas-more");
-    rt.resolve_popup(Some("rename")).unwrap();
+    rt.frame(0.02);
+    tap(&mut rt, "canvas-opt-rename");
     for _ in 0..40 { rt.frame(1. / 60.); }
     let [x, y, w, h] = rect(&rt, "rename-field");
     assert!(x >= 0. && w > 0. && y >= 0. && h > 0., "input is offscreen at {x},{y}");
