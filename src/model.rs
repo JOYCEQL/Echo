@@ -2010,7 +2010,7 @@ impl State {
     }
     /// Mounted rows and cards own the pixels. Rune shares handles for repeated
     /// draws and releases decoded pixels once the last element using them goes away.
-    pub(crate) fn note_image(&self, src: &str, column_width: Option<f32>) -> Option<Image> {
+    pub(crate) fn note_image(&self, src: &str, column_width: f32) -> Option<Image> {
         let cache = self.cache.as_ref()?;
         let rel = match src {
             "builtin:architecture" => "images/echo-architecture.png",
@@ -2019,15 +2019,14 @@ impl State {
             _ => return None,
         };
         let path = self.store.root.join(rel);
-        let image = if let Some(width) = column_width {
-            // Size for the full column so dragging any of the four corners can
-            // reuse the same pixels. A canvas can zoom to 250% without reloading.
-            let zoom = if self.mode == WorkspaceMode::Canvas { CANVAS_MAX_ZOOM } else { 1. };
-            let pixels = (width * zoom * self.display_scale.get()).ceil() as u32;
-            cache.file_preview(path, pixels.clamp(1, 8192).next_multiple_of(128))
+        // Round up to the next half-scale step so pinch events share a preview.
+        let zoom = if self.mode == WorkspaceMode::Canvas {
+            (self.note()?.zoom.clamp(0.4, CANVAS_MAX_ZOOM) * 2.).ceil() / 2.
         } else {
-            cache.file(path, 400., 2.)
+            1.
         };
+        let pixels = (column_width * zoom * self.display_scale.get()).ceil() as u32;
+        let image = cache.file_preview(path, pixels.clamp(1, 8192).next_multiple_of(128));
         if !image.is_ready() {
             self.pending_images.borrow_mut().entry(image.id()).or_insert_with(|| image.clone());
         }

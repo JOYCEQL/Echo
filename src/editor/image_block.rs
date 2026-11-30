@@ -132,7 +132,7 @@ pub(super) fn render(
     align: DocAlign,
 ) -> El {
     let session = s.editor.active;
-    let handle = s.note_image(src, Some(available));
+    let handle = s.note_image(src, available);
     let image = handle.as_ref().and_then(|img| Some((img, img.source_size()?)));
     let w = session
         .image_resize

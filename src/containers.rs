@@ -95,7 +95,7 @@ pub fn view(s: &State, b: &Block, bounds: [f32; 4]) -> El {
                     c(0x1f2633).alpha(0.08)
                 },
             );
-            if let Some(image) = s.note_image(&b.image, None) {
+            if let Some(image) = s.note_image(&b.image, b.w) {
                 img = img.pixels_fit(image.pixels(), rune::SurfaceFit::Fill);
             }
             img

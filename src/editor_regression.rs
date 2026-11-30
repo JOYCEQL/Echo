@@ -1159,6 +1159,29 @@ fn document_requests_images_when_their_rows_mount() {
 }
 
 #[test]
+fn canvas_image_preview_tracks_zoom_in_shared_resolution_steps() {
+    let f = Fixture::new();
+    let mut s = State::from_root(f.0.clone());
+    s.create_canvas_note("工作", None);
+    s.cache = Some(rune::ImageCache::new(std::sync::Arc::new(|| {})));
+    s.display_scale.set(2.);
+    let src = "images/zoom-test.png";
+    std::fs::write(f.0.join(src), include_bytes!("../packaging/Echo.png")).unwrap();
+    let request = |s: &mut State, zoom| {
+        s.note_mut().unwrap().zoom = zoom;
+        s.note_image(src, 128.).unwrap()
+    };
+    let normal = request(&mut s, 1.);
+    let middle = request(&mut s, 1.1);
+    assert_eq!(normal.wait(), Ok([256, 256]));
+    assert_eq!(middle.wait(), Ok([384, 384]));
+    assert_eq!(request(&mut s, 1.4).id(), middle.id());
+    assert_eq!(request(&mut s, 2.5).wait(), Ok([640, 640]));
+    assert_eq!(request(&mut s, 0.4).wait(), Ok([128, 128]));
+    assert_eq!(request(&mut s, 1.).id(), normal.id());
+}
+
+#[test]
 fn previews_share_a_resolution_and_preserve_intrinsic_image_dimensions() {
     let fixture = Fixture::new();
     let path = fixture.0.join("images/preview.png");
