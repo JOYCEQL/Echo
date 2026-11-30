@@ -171,7 +171,13 @@ pub(crate) fn page_tree(s: &State, width: f32) -> El {
     let keys = rows.clone();
     let visible_rows = rows.clone();
     let count = rows.len();
-    col()
+    let mut list = col().w_full();
+    if let Some((i, row)) = rows.iter().enumerate().find(|(_, row)| s.notes[row.index].id == s.current) {
+        let inset = note_inset(row.depth);
+        list = list.child(crate::ui::selection_plate(s, "page-selection",
+            [inset, i as f32 * crate::navigation::PAGE_ROW_PITCH, width - inset, crate::navigation::PAGE_ROW_HEIGHT], 7.));
+    }
+    list.child(col()
         .key("book-items")
         .w_full()
         .growth(rune::GrowthSpec {
@@ -195,7 +201,7 @@ pub(crate) fn page_tree(s: &State, width: f32) -> El {
                 let row = &rows[i];
                 render_page_row(s, &s.notes[row.index], row, width)
             },
-        )
+        ))
 }
 
 pub(crate) fn children_of<'a>(s: &'a State, book: &str, parent_id: Option<&str>) -> Vec<&'a Note> {
@@ -301,25 +307,14 @@ fn render_page_row(s: &State, note: &Note, meta: &PageRow, width: f32) -> El {
         .radius(7.)
         .center_y()
         .opacity(if is_dragging_note { 0.35 } else { 1. })
-        .fill(if active {
-            crate::ui::nav_selection(s)
-        } else {
-            rune::Color::TRANSPARENT
-        })
-        .border(
-            if active && crate::ui::nav_selection_border(s).is_some() { 0.75 } else { 0. },
-            crate::ui::nav_selection_border(s).unwrap_or(rune::Color::TRANSPARENT),
-        )
-        .hover(if active {
-            crate::ui::nav_selection(s)
-        } else {
-            crate::ui::nav_hover(s)
-        })
         .on_drawn_layout_tx(move |s: &mut State, r, tx| {
             s.nav_row_rects.insert(layout_note_key.clone(), r);
             tx.live_only();
         })
         .child(toggle_el);
+    if !active {
+        item_row = item_row.hover(crate::ui::nav_hover(s));
+    }
 
     if editing {
         item_row = item_row.child(

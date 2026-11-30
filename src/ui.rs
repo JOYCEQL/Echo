@@ -279,19 +279,13 @@ pub(crate) fn navigation_selection(t: Theme) -> Color {
 pub(crate) fn navigation_hover(_: Theme) -> Color {
     c(0x202124).alpha(0.04)
 }
-pub(crate) fn selection_plate(theme: Theme, key: &str, y: f32) -> El {
-    el().key(key)
-        .absolute(0., 0.)
-        .w_full()
-        .h(44.)
-        .radius(10.)
-        .fill(navigation_selection(theme))
-        .offset(0., y)
-        .motion(rune::Spring::NONE)
-        .offset_motion(rune::Spring::NONE)
-        .instant_changes()
-        .transition(rune::Transition::none())
-        .inert()
+pub(crate) fn selection_plate(s: &State, key: &str, rect: [f32; 4], radius: f32) -> El {
+    let [x, y, width, height] = rect;
+    let border = nav_selection_border(s);
+    el().key(key).absolute(x, y).size(width, height).radius(radius)
+        .fill(nav_selection(s)).border(if border.is_some() { 0.75 } else { 0. }, border.unwrap_or(Color::TRANSPARENT))
+        .animated_changes().token_motion(rune::tok::motion::SNAPPY)
+        .transition(rune::Transition::none()).inert().a11y_hidden()
 }
 #[allow(dead_code)]
 pub fn button(key: &str, icon: &'static Icon, size: f32) -> El {

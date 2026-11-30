@@ -13,9 +13,9 @@ pub const PAGE_GUTTER: f32 = 4.;
 pub const PAGE_ROW_PADDING: f32 = 16.;
 pub const PAGE_DISCLOSURE: f32 = 12.;
 pub const PAGE_GAP: f32 = 2.;
-pub const PAGE_MARKER: f32 = 24.;
-pub const PAGE_TITLE_GAP: f32 = 10.;
-pub const PAGE_ROW_HEIGHT: f32 = 44.;
+pub const PAGE_MARKER: f32 = 18.;
+pub const PAGE_TITLE_GAP: f32 = 6.;
+pub const PAGE_ROW_HEIGHT: f32 = 34.;
 pub const PAGE_ROW_PITCH: f32 = PAGE_ROW_HEIGHT + 2.;
 // Center the 28pt search target on the page-icon column.
 const PAGE_HEADER_LEFT: f32 = PAGE_GUTTER + PAGE_ROW_PADDING + PAGE_MARKER / 2. - 14.;
@@ -83,7 +83,13 @@ pub(crate) fn switch_surface(key: String, content: El) -> El {
         .child(content)
 }
 pub fn rail(s: &State, width: f32, height: f32) -> El {
-    let mut books = col().key("notebook-items").w_full().gap(6.);
+    const BOOK_HEIGHT: f32 = 58.;
+    const BOOK_GAP: f32 = 6.;
+    let mut books = col().key("notebook-items").w_full().gap(BOOK_GAP);
+    if let Some(i) = s.book_order.iter().position(|book| book == &s.book) {
+        books = books.child(crate::ui::selection_plate(s, "space-selection",
+            [0., i as f32 * (BOOK_HEIGHT + BOOK_GAP), width - 20., BOOK_HEIGHT], 10.));
+    }
     for i in 0..s.book_order.len() {
         let book = s.book_at(i).to_owned();
         let active = s.book == book;
@@ -96,7 +102,7 @@ pub fn rail(s: &State, width: f32, height: f32) -> El {
         let mut item = col()
             .key(format!("book-{i}"))
             .w_full()
-            .h(58.)
+            .h(BOOK_HEIGHT)
             .gap(3.)
             .center()
             .radius(10.)
@@ -107,32 +113,9 @@ pub fn rail(s: &State, width: f32, height: f32) -> El {
             .focusable(true)
             .label(s.book_name(&book))
             .help(if s.language.is_english() { format!("{} · Right-click to manage", s.book_name(&book)) } else { format!("{} · 右键管理空间", s.book_name(&book)) })
-            .border(
-                if drop_target {
-                    1.5
-                } else if active && crate::ui::nav_selection_border(s).is_some() {
-                    0.75
-                } else {
-                    0.
-                },
-                if drop_target {
-                    c(crate::ui::accent(s)).alpha(0.65)
-                } else {
-                    crate::ui::nav_selection_border(s).unwrap_or(rune::Color::TRANSPARENT)
-                },
-            )
-            .fill(if drop_target {
-                c(crate::ui::accent(s)).alpha(0.13)
-            } else if active {
-                crate::ui::nav_selection(s)
-            } else {
-                rune::Color::TRANSPARENT
-            })
-            .hover(if active {
-                crate::ui::nav_selection(s)
-            } else {
-                crate::ui::nav_hover(s)
-            })
+            .border(if drop_target { 1.5 } else { 0. }, c(crate::ui::accent(s)).alpha(0.65))
+            .fill(if drop_target { c(crate::ui::accent(s)).alpha(0.13) } else { rune::Color::TRANSPARENT })
+            .hover(if active { rune::Color::TRANSPARENT } else { crate::ui::nav_hover(s) })
             .opacity(if dragging { 0.4 } else { 1. })
             .child(crate::notebook_icons::render(s, &book, 30., active, crate::ui::nav_muted(s)))
             .child(
@@ -312,7 +295,7 @@ pub fn pages(s: &State, width: f32, height: f32) -> El {
     });
     let offset = s.list_offset.clone();
     let tree = col().key("notes-scroll")
-        .w_full().grow(1.).min_h(0.).px(PAGE_GUTTER).pt(6.).pb(12.)
+        .w_full().grow(1.).min_h(0.).px(PAGE_GUTTER).pt(4.).pb(12.)
         .scroll(ScrollSpec { stick_bottom: false })
         .on_layout_tx(|s: &mut State, rect, tx| {
             s.nav_row_rects.insert("notes-viewport".into(), rect); tx.live_only();

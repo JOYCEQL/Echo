@@ -1810,28 +1810,37 @@ fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
 }
 fn assert_navigation_selected(rt: &Runtime<State>, key: &str) {
     let elements = rt.elements();
-    let e = elements.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap();
-    let expected = crate::ui::nav_selection(&rt.state);
-    assert_eq!(e.fill, expected, "selected row {key}");
+    let plate_key = if key.starts_with("book-") { "space-selection" } else { "page-selection" };
+    let get = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap();
+    let plate = get(plate_key);
+    assert_eq!(plate.fill, crate::ui::nav_selection(&rt.state));
+    assert_eq!(plate.target, get(key).target, "indicator targets {key}");
 }
 #[test]
-fn navigation_backplates_switch_immediately_even_after_edit_focus() {
+fn navigation_backplates_slide_even_after_edit_focus() {
     let f = Fixture::new();
     let mut s = State::from_root(f.0.clone());
     s.edit("intro");
     let mut rt = runtime(s, (1420., 1046.));
     rt.frame(1.);
     for target in ["note-sample-4", "book-3", "book-5"] {
+        let plate = if target.starts_with("book-") { "space-selection" } else { "page-selection" };
+        let from = rect(&rt, plate)[1];
+        let to = rect(&rt, target)[1];
         let (x, y) = rt.find(target).unwrap();
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
-        rt.frame(0.001);
+        rt.frame(0.04);
         assert_navigation_selected(&rt, target);
+        let midway = rect(&rt, plate)[1];
+        assert!(midway > from.min(to) && midway < from.max(to), "{target}: {from} -> {midway} -> {to}");
+        rt.frame(0.8);
+        assert_eq!(rect(&rt, plate), rect(&rt, target));
     }
 }
 
 #[test]
-fn selection_switches_immediately_and_stays_attached_when_list_scrolls() {
+fn selection_retargets_and_stays_attached_when_list_scrolls() {
     let f = Fixture::new();
     let mut s = State::from_root(f.0.clone());
     let template = s.notes[0].clone();
@@ -1858,7 +1867,7 @@ fn selection_switches_immediately_and_stays_attached_when_list_scrolls() {
     rt.wheel(x + w / 2., y + h / 2., -100.);
     rt.frame(0.02);
     assert_eq!(rt.state.current, "sample-1");
-
+    assert_eq!(rect(&rt, "page-selection"), rect(&rt, "note-sample-1"));
 }
 
 
@@ -3392,7 +3401,7 @@ fn pane_dividers_resize_clamp_and_persist_in_both_modes() {
 }
 
 #[test]
-fn document_selection_plate_switches_immediately_to_notes_and_folders() {
+fn document_selection_plate_targets_notes_and_folders() {
     let f = Fixture::new();
     let mut state = State::from_root(f.0.clone());
     state.choose_mode(WorkspaceMode::Document);
@@ -5070,6 +5079,8 @@ fn navigation_destination_fade_respects_reduced_motion_and_empty_books() {
     rt.frame(1.);
     for target in ["book-1", "book-0", "note-sample-4"] {
         tap(&mut rt, target);
+        let plate = if target.starts_with("book-") { "space-selection" } else { "page-selection" };
+        assert_eq!(rect(&rt, plate), rect(&rt, target));
         rt.frame(0.5);
         let key = format!("page-content-{}", rt.state.current);
         let e = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&key) && !e.exiting).unwrap();
