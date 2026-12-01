@@ -5,8 +5,8 @@
 <h1 align="center">Echo</h1>
 
 <p align="center">
-  <b>离线优先的原生桌面笔记，把长文和自由画布放进同一个空间。</b><br>
-  用 Rust + Rune 原生绘制：实时排版的结构化文档、自由排布的卡片画布，所有内容以 Markdown 保存在你的电脑上。
+  <b>在同一个空间写长文，用画布整理卡片。</b><br>
+  Echo 是一款离线优先的原生桌面笔记应用，笔记以 Markdown 保存在本机。
 </p>
 
 <p align="center">
@@ -15,50 +15,44 @@
   <img src="https://img.shields.io/badge/storage-Local%20Markdown-green" height="20" alt="本地 Markdown 存储">
 </p>
 
-<p align="center"><a href="https://echo-downloads.magicv.art/latest/Echo-macos-arm64.dmg"><img src="docs/images/get-macos.svg" width="208" height="54" alt="下载 macOS 版"></a>&nbsp;&nbsp;&nbsp;<a href="https://echo-downloads.magicv.art/latest/Echo-windows-x64-setup.exe"><img src="docs/images/get-windows.svg" width="208" height="54" alt="下载 Windows 版"></a></p>
+<p align="center">
+  <a href="https://echo-downloads.magicv.art/latest/Echo-macos-arm64.dmg"><img src="docs/images/get-macos.svg" width="208" height="54" alt="下载 macOS 版（Apple Silicon）"></a>
+  <a href="https://echo-downloads.magicv.art/latest/Echo-windows-x64-setup.exe"><img src="docs/images/get-windows.svg" width="208" height="54" alt="下载 Windows 版（x64）"></a>
+</p>
 
 <p align="center">
-  <a href="#安装说明"><b>下载</b></a> ·
-  <a href="#为什么是-echo">特性</a> ·
+  <a href="#主要功能">主要功能</a> ·
+  <a href="#安装说明">安装说明</a> ·
   <a href="#快速上手">快速上手</a> ·
-  <a href="#从源码运行">从源码运行</a> ·
-  <a href="./docs/guide.md">使用与备份指南</a>
+  <a href="#从源码运行">从源码运行</a>
 </p>
 
 <p align="center">
-  <img src="docs/images/overview.png" width="100%" alt="英文入门文档 Welcome to Echo 与 Weekend Walk 画布中的路线图和出门清单。">
+  <img src="docs/images/overview.png" width="96%" alt="Echo 的两种工作模式。左侧是 Welcome to Echo 文档，右侧是含路线图、行程表和清单的 Weekend Walk 画布。">
 </p>
 
 <p align="center">
-  <a href="docs/images/document.png">查看完整文档截图</a> · <a href="docs/images/canvas.png">查看完整画布截图</a>
+  查看原图 · <a href="docs/images/document.png">文档模式</a> · <a href="docs/images/canvas.png">画布模式</a>
 </p>
 
-> [!NOTE]
-> 通过上方按钮从 Echo 下载域名获取安装包。首次安装后，可以在「Settings → Software updates」中检查并下载新版。
+## 主要功能
 
-## 为什么是 Echo
-
-**📁 笔记就放在你自己的电脑上。** 没有账号，没有云端，断网也能完整使用。文档正文和画布内容都是开放可读的 Markdown（画布另以同名 `.canvas.json` 保存卡片位置和尺寸），导入的图片原样保存在本地目录。你可以随时拖入 `.md` 导入、单篇导出或整目录备份，没有平台锁定。
-
-**⚡ 原生绘制，轻快省内存。** 整个界面由 Rust 和 [Rune](https://github.com/anomalyco/rune) 直接调用系统图形后端原生渲染（macOS 使用 Metal，Windows 使用 DX12 / Vulkan），不是 Electron，也不是网页套壳。笔记图片按需加载，长文和大图画布都保持顺滑与低内存占用。
-
-**✍️ 长文和自由画布，放进同一个空间。** 同一空间下可混放结构化文档与自由画布，共用页面树、全局搜索与回收站。敲下 `#`、`-`、`- [ ]` 或 `>` 即时排版，输入 `/` 按中英文或拼音插入表格、代码块、Mermaid 图表与 LaTeX 公式；长文自动生成右侧大纲、图片可拖拽角点等比缩放与对齐；画布卡片支持自由拖拽、混排与「一键铺平」。
-
-## 快速上手
-
-1. **打开内置示例**：新版首次启动时界面默认为英文，可在 Settings → Appearance → Language 切换为简体中文。Work 空间自带文档《Welcome to Echo》和画布《Weekend Walk》，可直接改字、勾选待办或拖拽卡片。
-2. **新建你的第一页**：点击「New page」（`⌘ N` / `Ctrl + N`）选择文档或画布，输入 `/` 探索全部内容块。
-3. **导入与备份笔记**：直接把 `.md` 文件拖入窗口，或点击文件夹图标导入；备份整库时，在「Settings → Local data」中打开目录，退出 Echo 后整目录复制即可。
-
-更多快捷键、目录结构与旧版 SQLite 迁移步骤，请参阅 [**使用与备份指南**](./docs/guide.md)。
+- **文档写作**　输入 Markdown 标记即时排版，输入 `/` 可用中文、英文或拼音查找并插入表格、代码块、Mermaid 图表和 LaTeX 公式。长文自动生成大纲，图片可等比缩放和对齐。
+- **自由画布**　将文字、图片和待办卡片自由排列，或用「一键铺平」整理布局。文档和画布共用页面树、全局搜索与回收站。
+- **本地存储**　无需账号，断网也能编辑。正文保存为 Markdown，画布卡片的位置与尺寸保存在同名 `.canvas.json` 文件中，导入的图片保留原件。支持导入、单篇导出和整库备份。
+- **原生渲染**　Echo 使用 Rust 和 Rune 绘制界面，在 macOS 上使用 Metal，在 Windows 上使用 DX12 或 Vulkan，笔记图片按需加载。
 
 ## 安装说明
 
-- **macOS**：支持 macOS 13 或更新版本（Apple Silicon 或 Intel），Apple Silicon 下载上方安装包，Intel 下载 [Intel 安装包](https://echo-downloads.magicv.art/latest/Echo-macos-x86_64.dmg)。打开 DMG 后将 `Echo.app` 移入「应用程序」。
-- **Windows**：支持 Windows 10 (1809+) / Windows 11（x64，显卡驱动需支持 DX12 或 Vulkan），运行 `.exe` 安装程序即可。
-- **应用内更新**：安装发行版后默认自动检查新版本，发现新版时侧栏会出现下载按钮；点击下载并校验完成后，再确认重启升级。可在「Settings → Software updates」手动检查或关闭自动检查。
+| 平台 | 系统要求 | 安装方式 |
+| --- | --- | --- |
+| macOS | macOS 13 或更新版本 | 按芯片下载 [Apple Silicon 版](https://echo-downloads.magicv.art/latest/Echo-macos-arm64.dmg) 或 [Intel 版](https://echo-downloads.magicv.art/latest/Echo-macos-x86_64.dmg)，打开 DMG 后将 `Echo.app` 拖入「应用程序」。 |
+| Windows | Windows 10 1809 或更新版本、Windows 11，x64，显卡驱动支持 DX12 或 Vulkan | 下载并运行 [Windows 安装程序](https://echo-downloads.magicv.art/latest/Echo-windows-x64-setup.exe)。 |
 
-### 首次安装的系统安全提示
+发行版默认自动检查更新。有新版时，点击侧栏的下载按钮，校验完成后确认重启即可升级。在「Settings → Software updates」中也可以手动检查或关闭自动检查。
+
+<details>
+<summary>首次安装遇到系统安全提示</summary>
 
 v0.0.1 的 macOS 包使用 ad-hoc 签名，尚未经过 Apple 公证，首次打开从网上下载的应用时可能被 Gatekeeper 拦截；Windows 包尚未使用 Authenticode 签名，可能出现 SmartScreen「Windows 已保护你的电脑」提示。
 
@@ -94,6 +88,16 @@ open "/Applications/Echo.app"
 
 以上操作无需关闭 Gatekeeper、SmartScreen 或杀毒软件。应用内更新使用的 Minisign 校验不替代系统代码签名或 Apple 公证。
 
+</details>
+
+## 快速上手
+
+1. **打开示例。** 首次启动默认为英文，可在「Settings → Appearance → Language」切换为简体中文。打开 Work 空间里的《Welcome to Echo》试写一段文字，再到《Weekend Walk》画布上勾选待办或拖动卡片。
+2. **新建页面。** 点击「New page」（macOS 按 `⌘ N`，Windows 按 `Ctrl + N`），选择文档或画布。输入 `/` 查看可插入的内容块。
+3. **导入和备份。** 将 `.md` 文件拖入窗口或点击文件夹图标导入。整库备份时，先在「Settings → Local data」打开数据目录，再退出 Echo 并复制整个目录。
+
+快捷键、数据目录结构和旧版 SQLite 迁移步骤见[使用与备份指南](./docs/guide.md)。
+
 ## 从源码运行
 
 Echo 使用 Rust 和 [Rune](https://github.com/anomalyco/rune) 构建，通过 [`rust-toolchain.toml`](./rust-toolchain.toml) 固定工具链。安装 [rustup](https://rustup.rs/) 及平台依赖（macOS 需 Xcode 命令行工具，Windows 需 Visual Studio Build Tools 的「使用 C++ 的桌面开发」与 Windows SDK）后运行：
@@ -105,20 +109,6 @@ cargo run --locked
 运行测试使用 `cargo test --locked`。
 
 发版时，在 GitHub Actions 中运行 **Prepare release**（分支选择 `main`），默认自动递增补丁号，例如 `0.0.1 → 0.0.2`，同步各平台版本，并提交、创建版本 tag。Mac 与 Windows 使用同一个 tag 打包。详见[自动递增发版版本](./packaging/UPDATES.md#自动递增发版版本)。
-
-## 开源协议
-
-Copyright (C) 2026 Echo contributors.
-
-Echo 的原创代码采用 **GNU Affero General Public License v3.0（AGPL-3.0-only）**，完整条款见 [LICENSE](./LICENSE)。
-
-- **允许商用**：可以使用、修改和销售 Echo，但须遵守协议。
-- **分发时提供源码**：分发 Echo 或基于 Echo 的衍生版本时，须按协议提供相应版本的完整对应源码，保留版权与许可声明，衍生作品须按 AGPL-3.0 授权。
-- **修改版用于网络服务时提供源码**：如果修改后的版本支持用户通过网络交互，须向这些用户醒目地提供免费获取该版本完整对应源码的途径。
-
-这些义务针对协议覆盖的程序及衍生作品。单纯使用 Echo 写作、商用或推广，不要求公开用户笔记或无关项目的源码。以上为说明摘要，具体权利与义务以协议全文为准。
-
-第三方代码、字体、图标及素材保留各自的许可与权利声明，详见 [THIRD_PARTY.md](./THIRD_PARTY.md) 和 [licenses](./licenses/)。
 
 ---
 
