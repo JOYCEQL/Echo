@@ -45,11 +45,11 @@ fi
 codesign --verify --deep --strict "$echo_app"
 echo_name="Echo-$echo_version-macos-$echo_arch.zip"
 ditto -c -k --keepParent "$echo_app" "$PWD/dist/$echo_name"
-mkdir "$echo_work/image"
-mv "$echo_app" "$echo_work/image/Echo.app"
-ln -s /Applications "$echo_work/image/Applications"
 echo_dmg="Echo-$echo_version-macos-$echo_arch.dmg"
-hdiutil create -ov -fs HFS+ -format UDZO -volname Echo -srcfolder "$echo_work/image" "$PWD/dist/$echo_dmg"
+python3 -m venv "$echo_work/dmg-tools"
+"$echo_work/dmg-tools/bin/python" -m pip install --disable-pip-version-check 'dmgbuild==2.0.0'
+"$echo_work/dmg-tools/bin/dmgbuild" -s packaging/macos/dmg-settings.py \
+    -D "app=$echo_app" Echo "$PWD/dist/$echo_dmg"
 if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
     codesign --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$PWD/dist/$echo_dmg"
     xcrun notarytool submit "$PWD/dist/$echo_dmg" --keychain-profile "$APPLE_NOTARY_PROFILE" --wait
