@@ -314,8 +314,7 @@ fn bottom(s: &State, scene: &Scene, w: f32, h: f32) -> El {
             finish(s);
             update(s, |c, scene| {
                 if factor == 0. {
-                    scene.pan = [0.; 2];
-                    scene.zoom = 1.
+                    c.reset_view(scene)
                 } else {
                     c.zoom(scene, factor)
                 }
@@ -559,11 +558,11 @@ pub fn view(s: &State, w: f32, h: f32) -> El {
             if s.board.dragging() {
                 return true;
             }
-            update(s, |_, scene| {
+            update(s, |c, scene| {
                 if e.mods.cmd || e.mods.ctrl {
-                    scene.zoom_at([e.x, e.y], (e.dy * 0.002).exp());
+                    c.zoom_at(scene, [e.x, e.y], (e.dy * 0.002).exp());
                 } else {
-                    scene.pan = add(scene.pan, [e.dx, e.dy]);
+                    c.pan_by(scene, [e.dx, e.dy]);
                 }
             });
             tx.instant();
@@ -571,8 +570,8 @@ pub fn view(s: &State, w: f32, h: f32) -> El {
         })
         .on_magnify(|s: &mut State, e, tx| {
             if !s.board.dragging() {
-                update(s, |_, scene| {
-                    scene.zoom_at([e.x, e.y], (1. + e.delta).max(0.1))
+                update(s, |c, scene| {
+                    c.zoom_at(scene, [e.x, e.y], (1. + e.delta).max(0.1))
                 });
                 tx.instant();
             }

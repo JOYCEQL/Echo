@@ -246,10 +246,7 @@ pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     } else if e.is_command('2') {
         update(s, |c, scene| c.zoom_selection(scene));
     } else if e.is_command('0') {
-        update(s, |_, scene| {
-            scene.zoom = 1.;
-            scene.pan = [0.; 2]
-        });
+        update(s, |c, scene| c.reset_view(scene));
     } else if e.is_command('1') {
         update(s, |c, scene| c.fit(scene));
     } else if e.is_command('=') || e.is_command('+') || e.is_command('-') {
@@ -295,38 +292,4 @@ pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     tx.instant();
     true
-}
-pub fn example() -> Scene {
-    let mut scene = Scene::default();
-    let mut push = |kind, a, b, ink, text: &str| {
-        scene.items.push(Item {
-            ink,
-            filled: true,
-            width: 2.,
-            font: 18.,
-            text: text.into(),
-            ..Item::new(kind, a, b)
-        });
-    };
-    push(
-        Text,
-        [88., 138.],
-        [340., 172.],
-        0,
-        "A Saturday by the river",
-    );
-    push(Rectangle, [82., 252.], [244., 332.], 3, "Bookshop");
-    push(Arrow, [260., 290.], [340., 290.], 0, "");
-    push(Ellipse, [356., 239.], [524., 342.], 2, "Riverside");
-    push(Arrow, [540., 290.], [620., 290.], 0, "");
-    push(Rectangle, [636., 252.], [792., 332.], 4, "Bakery");
-    push(Arrow, [440., 364.], [440., 441.], 0, "");
-    push(Diamond, [329., 460.], [550., 584.], 5, "Picnic?");
-    for (id, from, to) in [(2, 1, 3), (4, 3, 5), (6, 3, 7)] {
-        for (k, target) in [from, to].into_iter().enumerate() {
-            scene.bind(id, k, center(scene.items[target].bounds()));
-        }
-    }
-    scene.resolve();
-    scene
 }

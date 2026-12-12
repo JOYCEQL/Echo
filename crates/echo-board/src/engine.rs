@@ -1,9 +1,11 @@
 use super::*;
 mod arrangement;
+mod viewport;
 use crate::relations::remap_copies;
 pub use arrangement::Layout;
+use viewport::PanDrag;
 enum Action {
-    Pan(Point),
+    Pan(PanDrag),
     Marquee,
     Move,
     Resize(Bounds, usize),
@@ -144,7 +146,7 @@ impl Engine {
         &self.selected
     }
     pub fn zoom(&self, scene: &mut Scene, factor: f32) {
-        scene.zoom_at(scale(self.viewport, 0.5), factor);
+        self.zoom_at(scene, scale(self.viewport, 0.5), factor);
     }
     pub fn edit_selected(&mut self, scene: &Scene) {
         if let &[i] = self.selected.as_slice() {
@@ -292,34 +294,6 @@ impl Engine {
             }
         });
     }
-    pub fn request_fit(&mut self) {
-        self.auto_fit = true;
-    }
-    pub fn layout(&mut self, scene: &mut Scene, size: Point) -> bool {
-        self.viewport = size;
-        if size[0] > 0. && size[1] > 0. && std::mem::take(&mut self.auto_fit) {
-            self.fit(scene);
-            true
-        } else {
-            false
-        }
-    }
-    pub fn fit(&self, scene: &mut Scene) {
-        if scene.items.is_empty() {
-            scene.pan = [0.; 2];
-            scene.zoom = 1.;
-            return;
-        }
-        let [l, t, r, b] = bounds(scene.items.iter().flat_map(|i| corners(i.extent())));
-        let [w, h] = self.viewport;
-        scene.zoom = ((w - 90.) / (r - l).max(1.))
-            .min((h - 226.) / (b - t).max(1.))
-            .clamp(0.15, 2.);
-        scene.pan = sub(
-            [w / 2., h / 2. + 25.],
-            scale([l + r, t + b], scene.zoom / 2.),
-        );
-    }
     fn begin_text(&mut self, index: usize, before: Vec<Item>) {
         self.selected = vec![index];
         if !self.pin_tool || self.tool != Draw(Text) {
@@ -401,7 +375,7 @@ impl Engine {
                 }
                 return;
             }
-            Hand => Action::Pan(scene.pan),
+            Hand => Action::Pan(PanDrag::new(scene, self.viewport)),
             Eraser => {
                 self.selected.clear();
                 if let Some(i) = scene.hit(p)
@@ -541,7 +515,7 @@ impl Engine {
                 g.last = p;
                 return;
             }
-            Action::Pan(origin) => scene.pan = add(origin, delta),
+            Action::Pan(ref mut pan) => scene.pan = pan.motion(scene.pan, delta),
             Action::Marquee => {
                 if length(sub(g.start, p)) * scene.zoom < 3. {
                     self.selected.clear();
@@ -712,9 +686,9 @@ impl Engine {
             }
             return;
         }
-        if let Action::Pan(old) = g.action {
+        if let Action::Pan(pan) = g.action {
             if cancel {
-                scene.pan = old;
+                scene.pan = pan.origin;
             }
             return;
         }

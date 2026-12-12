@@ -12,7 +12,7 @@ fn report(label: &str, mut samples: Vec<f64>) {
 fn isolated_library(count: usize) -> (Fixture, State) {
     let f = Fixture(std::env::temp_dir().join(format!("echo-perf-audit-{}", uid())));
     let mut store = crate::storage::Store::open(f.0.clone()).unwrap();
-    let mut notes = crate::welcome::notes().unwrap();
+    let mut notes = crate::welcome::notes(crate::i18n::Language::English).unwrap();
     notes[0].doc.as_mut().unwrap().blocks.retain(|b| matches!(b.kind, DocBlockKind::Text));
     for i in 2..count {
         let mut n = notes[0].clone();

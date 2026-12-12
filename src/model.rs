@@ -205,8 +205,10 @@ impl State {
             eprintln!("Cannot read Echo data: {e}");
             std::process::exit(1)
         });
+        let language =
+            crate::i18n::Language::from_preference(store.preference("ui_language").as_deref());
         if notes.is_empty() && store.preference("book_order").is_none() {
-            notes = crate::welcome::initialize(&mut store).expect("initialize welcome examples");
+            notes = crate::welcome::initialize(&mut store, language).expect("initialize welcome examples");
         }
         let current = store
             .selected()
@@ -269,8 +271,6 @@ impl State {
             Some(raw) => serde_json::from_str(&raw).expect("stored pane widths must be valid JSON"),
             None => crate::panes::Widths::default(),
         };
-        let language =
-            crate::i18n::Language::from_preference(store.preference("ui_language").as_deref());
         let empty_book = if store.selected().as_deref() == Some("") {
             store.preference("selected_book")
         } else {
@@ -1084,6 +1084,12 @@ impl State {
     pub fn rebuild_editors(&mut self) {
         self.editor.clear();
         self.board = Default::default();
+        if self.current == crate::welcome::BOARD_ID
+            && let Some(scene) = self.note().and_then(|n| n.board.as_ref())
+            && scene.pan == [0., 0.] && scene.zoom == 1.
+        {
+            self.board.request_fit();
+        }
         self.board_text = Default::default();
         self.board_query = Default::default();
         self.board_images.get_mut().clear();

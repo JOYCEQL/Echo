@@ -1,18 +1,16 @@
 <p align="center">
-  <img src="docs/images/echo-icon.png" width="160" height="160" alt="Echo 橙黄笑脸图标">
+  <img src="docs/images/echo-icon.png" width="112" height="112" alt="Echo">
 </p>
 
 <h1 align="center">Echo</h1>
 
 <p align="center">
-  <b>在同一个空间写长文，用白板画出想法。</b><br>
-  Echo 是一款离线优先的原生桌面笔记应用，笔记以 Markdown 保存在本机。
+  <strong>简体中文</strong> · <a href="./README.en.md" lang="en">English</a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey" height="20" alt="支持 macOS 和 Windows">
-  <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20Rune-dea584?logo=rust" height="20" alt="使用 Rust 和 Rune 构建">
-  <img src="https://img.shields.io/badge/storage-Local%20Markdown-green" height="20" alt="本地 Markdown 存储">
+  <strong>把 Markdown 笔记和手绘白板放在同一个空间里。</strong><br>
+  Echo 是一款适用于 macOS 和 Windows 的原生桌面应用。文件保存在本机，无需注册，断网也能编辑。
 </p>
 
 <p align="center">
@@ -21,100 +19,102 @@
 </p>
 
 <p align="center">
-  <a href="#主要功能">主要功能</a> ·
+  <a href="https://echo-downloads.magicv.art/latest/Echo-macos-x86_64.dmg">下载 Intel Mac 版</a> ·
   <a href="#安装说明">安装说明</a> ·
   <a href="#快速上手">快速上手</a> ·
+  <a href="#文件与备份">文件与备份</a> ·
   <a href="#从源码运行">从源码运行</a>
 </p>
 
 <p align="center">
-  <img src="docs/images/whiteboard.png" width="96%" alt="Echo 白板中的周末散步路线图">
+  <a href="docs/images/whiteboard.png"><img src="docs/images/whiteboard.png" width="100%" alt="Echo 白板《坐慢车去看海》，四个站点用箭头相连，下方是三张手绘便签"></a>
 </p>
 
 <p align="center">
-  查看原图 · <a href="docs/images/document.png">文档模式</a> · <a href="docs/images/whiteboard.png">白板模式</a>
+  <a href="docs/images/document.png">查看行程笔记《海边半日手记》</a> ·
+  <a href="docs/images/whiteboard.png">查看路线白板《坐慢车去看海》</a>
 </p>
 
 ## 主要功能
 
-- **文档写作**　输入 Markdown 标记即时排版，输入 `/` 可用中文、英文或拼音查找并插入表格、代码块、Mermaid 图表和 LaTeX 公式。长文自动生成大纲，图片可等比缩放和对齐。
-- **白板**　用手绘线条、图形和跟随图形移动的箭头画流程图。可添加便签、图片和画框，支持编组、旋转、图层排序、Excalidraw 文件导入导出和 SVG 导出。文档和白板共用页面树、全局搜索与回收站。
-- **本地存储**　无需账号，断网也能编辑。文档保存为 Markdown，白板的图形、文字和视角保存在 `.board.json` 文件中。导入的图片保留原件。支持单篇导出和整库备份。
-- **原生渲染**　Echo 使用 Rust 和 Rune 绘制界面，在 macOS 上使用 Metal，在 Windows 上使用 DX12 或 Vulkan，笔记图片按需加载。
+- **整理页面。** 把行程笔记和路线图放进同一个空间。侧栏可以把空间和笔记上下排列，也可以分成两列。拖动页面即可调整顺序或移到其他空间。
+- **用 Markdown 写长文。** 输入 `/`，用中文、英文或拼音查找表格、待办、代码块、Mermaid 图表和 LaTeX 公式。在大纲中点击标题跳转到对应章节，也可以折叠暂时不用的章节。
+- **绘制白板。** 用画笔勾勒草图，添加图形、便签和图片。移动站点时，连接的箭头会跟着走。选中对象后，可在左侧调整笔触、填充纹理和手绘程度，也可以编组、对齐或等距分布。
+- **查找与恢复。** 全局搜索可以查找页面标题和正文。在白板里按 `⌘ F` 或 `Ctrl + F` 定位文字。误删的页面可在「设置 → 回收站」中恢复。
 
 ## 安装说明
 
+> **从 0.0.5 或更早版本升级前，请先备份整个资料库。** 新白板不读取旧版自由画布。原来的 `Canvas/` 文件会保留在磁盘上，升级后不会出现在页面列表中。[查看备份步骤](#文件与备份)
+
 | 平台 | 系统要求 | 安装方式 |
 | --- | --- | --- |
-| macOS | macOS 13 或更新版本 | 按芯片下载 [Apple Silicon 版](https://echo-downloads.magicv.art/latest/Echo-macos-arm64.dmg) 或 [Intel 版](https://echo-downloads.magicv.art/latest/Echo-macos-x86_64.dmg)，打开 DMG 后将 `Echo.app` 拖入「应用程序」。 |
-| Windows | Windows 10 1809 或更新版本、Windows 11，x64，显卡驱动支持 DX12 或 Vulkan | 下载并运行 [Windows 安装程序](https://echo-downloads.magicv.art/latest/Echo-windows-x64-setup.exe)。 |
+| macOS | macOS 13 或更高版本 | 按芯片下载 [Apple Silicon 版](https://echo-downloads.magicv.art/latest/Echo-macos-arm64.dmg) 或 [Intel 版](https://echo-downloads.magicv.art/latest/Echo-macos-x86_64.dmg)，打开 DMG，将 `Echo.app` 拖入「应用程序」。 |
+| Windows | Windows 10 1809 或更高版本、Windows 11，x64，显卡驱动支持 DX12 或 Vulkan | 下载并运行 [Windows 安装程序](https://echo-downloads.magicv.art/latest/Echo-windows-x64-setup.exe)。 |
 
-发行版默认自动检查更新。有新版时，点击侧栏的下载按钮，校验完成后确认重启即可升级。在「Settings → Software updates」中也可以手动检查或关闭自动检查。
+发行版默认自动检查更新。点击侧栏的下载按钮，等校验完成后重启即可升级。在「设置 → 软件更新」中可以手动检查更新，或关闭常规自动检查。
 
 <details>
-<summary>首次安装遇到系统安全提示</summary>
+<summary>首次打开时遇到系统安全提示</summary>
 
-v0.0.1 的 macOS 包使用 ad-hoc 签名，尚未经过 Apple 公证，首次打开从网上下载的应用时可能被 Gatekeeper 拦截；Windows 包尚未使用 Authenticode 签名，可能出现 SmartScreen「Windows 已保护你的电脑」提示。
+请先确认安装包来自本项目的正式下载地址，且文件未被篡改。如果系统提示检测到恶意软件或文件已损坏，请停止安装。
 
-请先确认安装包来自本项目的正式发布渠道，再按对应系统的步骤操作。
+**macOS**　如果系统无法验证开发者，先尝试打开一次 Echo，关闭提示后前往「系统设置 → 隐私与安全性」，找到 Echo 并选择「仍要打开」。详见 [Apple 的安全打开说明](https://support.apple.com/zh-cn/102445)。
 
-**macOS**
-
-1. 将 `Echo.app` 移入「应用程序」，尝试打开一次；若被系统拦截，关闭提示。
-2. 打开「系统设置 → 隐私与安全性」，向下找到有关 Echo 被阻止打开的提示，点击「仍要打开」。
-3. 按系统提示验证身份并确认打开。按钮名称可能随系统版本略有不同，详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。
-
-也可以在确认安装包来源可信后，打开「终端」，针对已移入「应用程序」的 Echo 执行：
-
-```sh
-xattr -dr com.apple.quarantine "/Applications/Echo.app"
-open "/Applications/Echo.app"
-```
-
-这会移除 Echo 及其内部文件的下载隔离属性，然后打开应用；如果安装位置不同，请替换为实际路径。该方式仅处理下载隔离属性，不修复安装包损坏或无效签名。关于隔离属性，参见 [Apple 开发者技术支持说明](https://developer.apple.com/forums/thread/813858)。
-
-如果执行 `xattr` 时提示权限不足（`Permission denied`），可改用以下命令，并按提示输入 Mac 管理员账户的登录密码（输入时终端不会显示字符）：
-
-```sh
-sudo xattr -dr com.apple.quarantine "/Applications/Echo.app"
-open "/Applications/Echo.app"
-```
-
-**Windows**
-
-1. 运行下载的安装程序；如果出现 SmartScreen 提示，点击「更多信息」。
-2. 确认文件是你下载的 Echo 安装程序后，点击「仍要运行」，继续安装。
-3. 如果没有「仍要运行」选项，设备的管理策略或 Windows 的智能应用控制可能禁止运行，请联系设备管理员；详见 [Microsoft 官方说明](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)。
-
-以上操作无需关闭 Gatekeeper、SmartScreen 或杀毒软件。应用内更新使用的 Minisign 校验不替代系统代码签名或 Apple 公证。
+**Windows**　如果 SmartScreen 提示应用无法识别，可点「更多信息」核对安装程序。确认来源可信后，按系统提示选择「仍要运行」。受管理的设备可能不提供此选项，请联系设备管理员。详见 [Microsoft 的 SmartScreen 说明](https://learn.microsoft.com/zh-cn/windows/apps/package-and-deploy/smartscreen-reputation)。
 
 </details>
 
 ## 快速上手
 
-1. **打开示例。** 首次启动默认为英文，可在「Settings → Appearance → Language」切换为简体中文。打开 Work 空间里的《Welcome to Echo》试写一段文字，再到《Weekend Walk》白板上拖动图形或双击修改文字。
-2. **新建页面。** 点击「New page」（macOS 按 `⌘ N`，Windows 按 `Ctrl + N`），选择文档或白板。在文档输入 `/` 查看可插入的内容块。
-3. **导入和备份。** 将 `.md` 文件拖入窗口或点击文件夹图标导入。整库备份时，先在「Settings → Local data」打开数据目录，再退出 Echo 并复制整个目录。
+首次启动默认使用英文。在 **Settings → Appearance → Language** 选择 **简体中文** 即可切换界面。切换语言会保留已有页面的标题和内容。上图展示的是当前源码中的中文示例，已发布版本的示例可能有所不同。
 
-快捷键、数据目录结构和旧版 SQLite 迁移步骤见[使用与备份指南](./docs/guide.md)。
+1. **试写一段行程。** 在新资料库的 **Work** 空间打开《Welcome to Echo》，改写周六的计划。在空行输入 `[]` 后按空格，添加一项出门前的待办。
+2. **调整路线。** 打开《Weekend Walk》白板，按 `V` 选择并拖动一个站点，双击文字改名。按 `H` 拖动画面，捏合触控板缩放。点击右下角的「适应内容」即可看完整张图。
+3. **新建自己的页面。** 点击「新建页面」，或在 macOS 按 `⌘ N`、Windows 按 `Ctrl + N`，选择「结构化文档」或「白板」。
+
+<details>
+<summary>查看文档示例 · 海边半日手记</summary>
+
+![Echo 文档中的海边电车插画、四站行程表和出门前的待办清单](docs/images/document.png)
+
+</details>
+
+## 文件与备份
+
+| 用途 | 操作 |
+| --- | --- |
+| 导入 | 选中目标空间，把 `.md`、`.markdown` 或 `.excalidraw` 文件拖入窗口，也可以点击「新建页面」旁的文件夹图标。 |
+| 分享文档 | 在页面菜单中导出 Markdown。如果生成了同名的 `.assets` 文件夹，请一起发送。 |
+| 分享白板 | 导出可编辑的 `.excalidraw` 文件，或导出 PNG、SVG 图片。只需要局部时，选中对象后右键导出。 |
+
+Echo 支持 Excalidraw 的常用图形、文字、图片、画框和箭头连接。便签会导出为带文字的彩色矩形。字体、笔触和连接点在不同编辑器里可能略有差异。
+
+**备份整个资料库**时，在「设置 → 本地数据」中打开数据目录，退出 Echo，再复制整个目录，包括隐藏的 `.echo/`。文档位于 `Documents/`，图片位于 `images/`。每张白板在 `Boards/` 下都有一个 `.md` 文件和一个同名的 `.board.json` 文件，请保留这两个文件。
+
+默认数据目录为 macOS 的 `~/Library/Application Support/Echo/` 或 Windows 的 `%LOCALAPPDATA%\Echo\`。更多快捷键和旧版 SQLite 文档迁移步骤见[使用与备份指南](./docs/guide.md)。
 
 ## 从源码运行
 
-Echo 使用 Rust 和 [Rune](https://github.com/anomalyco/rune) 构建，通过 [`rust-toolchain.toml`](./rust-toolchain.toml) 固定工具链。安装 [rustup](https://rustup.rs/) 及平台依赖（macOS 需 Xcode 命令行工具，Windows 需 Visual Studio Build Tools 的「使用 C++ 的桌面开发」与 Windows SDK）后运行：
+Echo 使用 Rust 和 [Rune](https://github.com/anomalyco/rune) 构建，工具链版本由 [rust-toolchain.toml](./rust-toolchain.toml) 指定。安装 [rustup](https://rustup.rs/) 后，按平台准备编译工具。
+
+- **macOS** 需要 Xcode 命令行工具。
+- **Windows** 需要 Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载和 Windows SDK。
+
+在仓库根目录运行以下命令，启动本地编译的 Echo。
 
 ```sh
-cargo run --locked
+cargo run --release --locked
 ```
 
-运行测试使用 `cargo test --locked`。
+源码版默认与安装版共用本地资料库。若要单独试用新版本，请在启动前将环境变量 `ECHO_DATA_DIR` 设为一个空目录。
 
-发版时，在 GitHub Actions 中运行 **Prepare release**（分支选择 `main`），默认自动递增补丁号，例如 `0.0.1 → 0.0.2`，同步各平台版本，并提交、创建版本 tag。Mac 与 Windows 使用同一个 tag 打包。详见[自动递增发版版本](./packaging/UPDATES.md#自动递增发版版本)。
+运行测试可用 `cargo test --locked`。维护者可在 GitHub Actions 的 `main` 分支运行 **Prepare release**，选择版本递增方式并创建发布标签。详见[从标签自动发版](./packaging/UPDATES.md#从标签自动发版)。
 
 ---
 
 <p align="center">
-  <a href="./docs/guide.md">使用与备份指南</a> ·
+  <a href="./LICENSE">AGPL-3.0-only</a> ·
+  <a href="./THIRD_PARTY.md">第三方组件</a> ·
   <a href="./packaging/UPDATES.md">打包与应用内更新</a> ·
-  <a href="./THIRD_PARTY.md">第三方组件说明</a> ·
-  <a href="https://echo-downloads.magicv.art/latest/Echo-source.tar.gz">当前版本对应源码</a>
+  <a href="https://echo-downloads.magicv.art/latest/Echo-source.tar.gz">最新发行版源码</a>
 </p>
