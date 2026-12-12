@@ -2,6 +2,7 @@
 macro_rules! platform_text {
     ($mac:literal, $windows:literal) => { if cfg!(target_os = "windows") { $windows } else { $mac } };
 }
+pub(crate) use platform_text;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Language { Chinese, #[default] English }
 impl Language {

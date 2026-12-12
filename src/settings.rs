@@ -209,26 +209,17 @@ fn shortcut_badge(s: &State, keys: &str, is_keycap: bool) -> El {
     }
 }
 fn shortcuts(s: &State) -> El {
-    let shortcut = |value: &'static str| -> &'static str {
-        #[cfg(target_os = "windows")]
-        { return match value {
-            "⌘ N" => "Ctrl+N", "⌘ K" => "Ctrl+K", "⌘ \\" => "Ctrl+\\", "⌘ ," => "Ctrl+,",
-            "⌘ B / ⌘ I" => "Ctrl+B / Ctrl+I", "⌘ Return" => "Ctrl+Enter",
-            "⌘ Z / ⇧ ⌘ Z" => "Ctrl+Z / Ctrl+Shift+Z", "⌘ D" => "Ctrl+D", "⌘ 0" => "Ctrl+0",
-            _ => unreachable!("unregistered shortcut"),
-        }; }
-        #[cfg(target_os = "macos")]
-        { value }
-    };
+    use crate::i18n::platform_text;
+
     let groups: &[(&str, &'static rune::Icon, &[(&str, &str, bool)])] = &[
         (
             s.tr("笔记与导航"),
             &COMMAND,
             &[
-                (s.tr("新建笔记"), shortcut("⌘ N"), true),
-                (s.tr("搜索笔记"), shortcut("⌘ K"), true),
-                (s.tr("收起 / 展开侧边栏"), shortcut("⌘ \\"), true),
-                (s.tr("打开设置"), shortcut("⌘ ,"), true),
+                (s.tr("新建笔记"), platform_text!("⌘ N", "Ctrl+N"), true),
+                (s.tr("搜索笔记"), platform_text!("⌘ K", "Ctrl+K"), true),
+                (s.tr("收起 / 展开侧边栏"), platform_text!("⌘ \\", "Ctrl+\\"), true),
+                (s.tr("打开设置"), platform_text!("⌘ ,", "Ctrl+,"), true),
                 (s.tr("返回笔记"), "Esc", true),
             ],
         ),
@@ -239,9 +230,9 @@ fn shortcuts(s: &State) -> El {
                 (s.tr("选择文字"), s.tr("在正文中拖动"), false),
                 (s.tr("二级标题"), s.tr("## 再按空格"), false),
                 (s.tr("插入块或格式"), "/", true),
-                (s.tr("粗体 / 斜体"), shortcut("⌘ B / ⌘ I"), true),
-                (s.tr("勾选当前待办"), shortcut("⌘ Return"), true),
-                (s.tr("撤销 / 重做"), shortcut("⌘ Z / ⇧ ⌘ Z"), true),
+                (s.tr("粗体 / 斜体"), platform_text!("⌘ B / ⌘ I", "Ctrl+B / Ctrl+I"), true),
+                (s.tr("勾选当前待办"), platform_text!("⌘ Return", "Ctrl+Enter"), true),
+                (s.tr("撤销 / 重做"), platform_text!("⌘ Z / ⇧ ⌘ Z", "Ctrl+Z / Ctrl+Shift+Z"), true),
                 (s.tr("结束编辑"), "Esc", true),
             ],
         ),
@@ -254,9 +245,9 @@ fn shortcuts(s: &State) -> El {
                 (s.tr("箭头 / 线段 / 画笔"), "A / L / P", true),
                 (s.tr("文字 / 橡皮擦"), "T / E", true),
                 (s.tr("便签 / 画框 / 图片"), "S / F / I", true),
-                (s.tr("编组 / 取消编组"), shortcut("⌘ G / ⇧ ⌘ G"), true),
-                (s.tr("置底 / 置顶"), shortcut("⌘ [ / ⌘ ]"), true),
-                (s.tr("重置视图"), shortcut("⌘ 0"), true),
+                (s.tr("编组 / 取消编组"), platform_text!("⌘ G / ⇧ ⌘ G", "Ctrl+G / Ctrl+Shift+G"), true),
+                (s.tr("置底 / 置顶"), platform_text!("⇧ ⌘ [ / ⇧ ⌘ ]", "Ctrl+Shift+[ / Ctrl+Shift+]"), true),
+                (s.tr("重置视图"), platform_text!("⌘ 0", "Ctrl+0"), true),
             ],
         ),
     ];
