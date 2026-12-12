@@ -34,43 +34,18 @@ pub fn theme_muted(t: Theme) -> u32 {
 pub fn theme_subtle(t: Theme) -> u32 {
     t.choose(0x8b8f97, 0xa3a39f)
 }
-// The first Look stop is the interaction hue. Changing the other gradient stops
-// must not make controls drift between colours. Fixed perceptual lightness keeps
-// custom pale/dark colours legible; low chroma keeps the editor quiet.
-fn interaction_tone(s: &State, dark: bool) -> Color {
-    let tint = s.sidebar_material.colors[0];
-    let hue = (tint.hue as f32).to_radians();
-    let tint_l = tint.lightness as f32 / 100.;
-    let source_chroma = crate::material::Tint::gamut(tint_l, hue) * tint.saturation as f32 / 100.;
-    // Neutral white/gray surfaces resolve to crisp graphite (light) or silver (dark)
-    // instead of a washed-out mid-gray, blending smoothly into colored themes.
-    let t = ((source_chroma - 0.008) / 0.020).clamp(0., 1.);
-    let color_weight = t * t * (3. - 2. * t);
-    let lightness = if dark {
-        0.85 + (0.78 - 0.85) * color_weight
-    } else {
-        0.24 + (0.48 - 0.24) * color_weight
-    };
-    let chroma = crate::material::Tint::gamut(lightness, hue)
-        .min(0.12) * tint.saturation as f32 / 100.;
-    let [r, g, b] = crate::material::Tint::linear(lightness, chroma, hue);
-    Color { r, g, b, a: 1. }
-}
 fn rgb(color: Color) -> u32 {
     let byte = |v: f32| (rune::color::srgb_encode(v.clamp(0., 1.)) * 255.).round() as u32;
     (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b)
 }
 pub fn accent(s: &State) -> u32 {
-    rgb(interaction_tone(s, s.theme().is_dark()))
+    s.theme().choose(0x24272d, 0xd1d4da)
 }
 pub fn accent_soft(s: &State) -> u32 {
     // Mix in OKLab to avoid the milky, overbright selection of linear-light alpha.
     let base = c(editor_colors(s.theme()).raised).to_oklab();
     let tint = c(accent(s)).to_oklab();
     rgb(Color::from_oklab(std::array::from_fn(|i| base[i] + (tint[i] - base[i]) * 0.16)))
-}
-pub fn accent_on_dark(s: &State) -> u32 {
-    rgb(interaction_tone(s, true))
 }
 pub fn kit(s: &State) -> rune_kit::Kit {
     rune_kit::Kit::from_palette_focus(rune_kit::PaletteSeed {
@@ -97,101 +72,82 @@ pub fn editor_colors(t: Theme) -> EditorColors {
     }
 }
 pub fn page_surface(s: &State) -> u32 {
-    if s.sidebar_material.is_dawn() && !s.theme().is_dark() { 0xf8f7fc }
-    else { editor_colors(s.theme()).page }
+    editor_colors(s.theme()).page
 }
-pub fn sidebar_tint(t: Theme) -> Color {
-    c(t.choose(0xf4f4f6, 0x24262b))
+/// One translucent sheet behind the content keeps text and controls fully opaque.
+pub fn content_sheet(s: &State) -> Color {
+    c(page_surface(s)).alpha(s.sidebar_material.sheet_opacity(s.system_dark.get()))
 }
-pub(crate) fn sidebar_surface(s: &State) -> Color {
-    s.sidebar_material.colors[0].color().alpha(s.sidebar_material.opacity())
+
+/// One continuous paper surface behind both columns. Keep the fibres at a
+/// fixed scale while the sidebar resizes and the lists scroll independently.
+pub fn sidebar_paper(s: &State, w: f32, h: f32) -> Option<El> {
+    if s.theme().is_dark() {
+        return None;
+    }
+    const TILE: f32 = 256.;
+    let mut paper = el().key("sidebar-paper").absolute(0., 0.).size(w, h)
+        .clip_rounded(0.).inert().fill(c(0xfff9ed).alpha(0.42));
+    for y in 0..(h / TILE).ceil() as usize {
+        for x in 0..(w / TILE).ceil() as usize {
+            paper = paper.child(el().absolute(x as f32 * TILE, y as f32 * TILE)
+                .size(TILE, TILE).pixels(&s.page_icons.sidebar_paper).opacity(0.20).inert());
+        }
+    }
+    Some(paper)
 }
+
+/// Fixed edge tints stay in place when the navigation slides or resizes.
+fn window_glow(w: f32, h: f32) -> El {
+    let width = w.min(490.);
+    let wash = |y: f32, radius: [f32; 2], rgb, alpha: f32| {
+        let tint = c(rgb);
+        el().absolute(0., 0.).size(width, h).inert()
+            .radial_gradient([0., y], radius, [
+                (0., tint.alpha(alpha)),
+                (0.35, tint.alpha(alpha * 0.62)),
+                (0.70, tint.alpha(alpha * 0.19)),
+                (1., tint.alpha(0.)),
+            ])
+    };
+    el().key("window-glow").absolute(0., 0.).size(width, h).inert()
+        .child(wash(0., [490., 455.], 0xbacffa, 0.125))
+        .child(wash(0.73, [420., 480.], 0xfab6c9, 0.09))
+}
+
 pub fn nav_dark(s: &State) -> bool {
-    let colors=&s.sidebar_material.colors;
-    let luminance=(0..colors.len()).map(|i| {let c=s.sidebar_material.color(i,s.system_dark.get());0.2126*c.r+0.7152*c.g+0.0722*c.b}).sum::<f32>()/colors.len() as f32;
-    // The tint is composited over the system material. A dark tint with high
-    // transparency can still produce a light surface in the light system theme.
-    let opacity = s.sidebar_material.opacity();
-    let material_luminance = if s.theme().is_dark() { 0.04 } else { 0.9 };
-    luminance * opacity + material_luminance * (1. - opacity) < 0.27
+    s.theme().is_dark()
 }
 pub fn nav_ink(s: &State) -> u32 {
-    if nav_dark(s) {
-        0xf4f4f5
-    } else if s.sidebar_material.is_dawn() {
-        0x292c47
-    } else if s.sidebar_material.is_porcelain() {
-        0x18191c
-    } else if s.sidebar_material.is_warm_white() {
-        0x262522
-    } else {
-        0x202124
-    }
+    s.theme().choose(0x1f2225, 0xf4f4f5)
 }
 pub fn nav_muted(s: &State) -> u32 {
-    if nav_dark(s) {
-        0xc4c8cf
-    } else if s.sidebar_material.is_porcelain() {
-        0x636770
-    } else if s.sidebar_material.is_warm_white() {
-        0x6c6962
-    } else {
-        0x62666e
-    }
+    s.theme().choose(0x626873, 0xc4c8cf)
 }
 pub fn nav_subtle(s: &State) -> u32 {
-    if nav_dark(s) {
-        0xaeb4bf
-    } else if s.sidebar_material.is_porcelain() {
-        0x8c9098
-    } else if s.sidebar_material.is_warm_white() {
-        0x8e8c86
-    } else {
-        0x8b8f97
-    }
+    s.theme().choose(0x7d8490, 0xaeb4bf)
+}
+pub fn nav_icon(theme: Theme) -> u32 {
+    theme.choose(0x191919, 0xd1d4da)
+}
+pub fn nav_label(s: &State, active: bool) -> u32 {
+    if active { nav_ink(s) } else { s.theme().choose(0x383b3d, 0xd1d4da) }
 }
 pub fn nav_selection(s: &State) -> Color {
-    if nav_dark(s) {
-        c(0xf4f4f5).alpha(0.10)
-    } else if s.sidebar_material.is_dawn() {
-        c(0xffffff).alpha(0.58)
-    } else if s.sidebar_material.is_porcelain() {
-        c(0xffffff)
-    } else if s.sidebar_material.is_warm_white() {
-        c(0xfcfbf9)
-    } else {
-        c(0x202124).alpha(0.065)
-    }
-}
-pub fn nav_selection_border(s: &State) -> Option<Color> {
-    if nav_dark(s) {
-        None
-    } else if s.sidebar_material.is_porcelain() {
-        Some(c(0xe6e8ec))
-    } else if s.sidebar_material.is_warm_white() {
-        Some(c(0xe6e4dd))
-    } else {
-        None
-    }
+    if nav_dark(s) { c(0xffffff).alpha(0.11) } else { c(0x000000).alpha(0.072) }
 }
 pub fn page_surface_border(s: &State) -> Option<Color> {
-    if s.theme().is_dark() {
-        None
-    } else if s.sidebar_material.is_porcelain() {
-        Some(c(0xe8eaee))
-    } else if s.sidebar_material.is_warm_white() {
-        Some(c(0xe7e5de))
-    } else {
-        None
-    }
+    (!nav_dark(s)).then(|| c(0xffffff).alpha(0.82))
 }
-pub fn nav_hover(s:&State)->Color {c(nav_ink(s)).alpha(0.055)}
+pub fn nav_hover(s: &State) -> Color {
+    if nav_dark(s) { c(0xffffff).alpha(0.06) } else { c(0x000000).alpha(0.045) }
+}
 // Native macOS buttons are 14 pt tall, placed at y=10: all chrome shares y=17.
 pub const TRAFFIC_LIGHT_Y: f32 = 10.;
 pub const CHROME_CENTER_Y: f32 = TRAFFIC_LIGHT_Y + rune::Chrome::TRAFFIC_LIGHT / 2.;
 pub const CHROME_HEIGHT: f32 = CHROME_CENTER_Y * 2.;
 pub const WINDOW_INSET: f32 = 8.;
-// Editor controls keep their own in-page inset; sidebar actions end at the page surface edge.
+// Controls keep their own padding inside the window.
 pub const BOTTOM_CONTROL_INSET: f32 = 16.;
 pub const BOTTOM_CONTROL_HEIGHT: f32 = 36.;
 pub const EDITOR_TOOLBAR_HEIGHT: f32 = 40.;
@@ -199,17 +155,48 @@ pub fn window_content_top(s: &State) -> f32 {
     let chrome = s.window_chrome.get();
     if chrome.trailing > 0. { EDITOR_TOOLBAR_HEIGHT.max(chrome.height) } else { WINDOW_INSET }
 }
-pub fn editor_top(s: &State) -> f32 {
+/// Content origin below the window controls. The editor background starts at y = 0.
+pub fn editor_content_top(s: &State) -> f32 {
     if s.sidebar_collapsed { EDITOR_TOOLBAR_HEIGHT.max(window_content_top(s)) } else { window_content_top(s) }
 }
 pub fn chrome_muted(s: &State) -> u32 { nav_muted(s) }
 fn window_chrome(s: &State, _w: f32) -> El {
-    let width = if s.sidebar_collapsed { crate::platform::CHROME_LEADING } else { crate::navigation::RAIL_WIDTH };
+    let width = if s.sidebar_collapsed || s.pane_widths.stacked { crate::platform::CHROME_LEADING } else { crate::navigation::RAIL_WIDTH };
     el().key("window-chrome").absolute(0., 0.)
         .size(width, CHROME_HEIGHT).window_drag()
 }
 
-/// Controls sit on the shared window backdrop, above the independent page surface.
+fn editor_breadcrumbs(s: &State, note: &crate::model::Note, width: f32) -> El {
+    let book = s.book_name(&note.notebook);
+    let title = if note.title.trim().is_empty() { s.tr("未命名页面") } else { &note.title };
+    let muted = nav_muted(s);
+    let crumb = |key: &str, name: &str| row().key(key).h(26.).px(5.).gap(6.).center_y()
+        .radius(6.).hover(nav_hover(s)).cursor(rune::Cursor::Pointer)
+        .role("button").focusable(true).label(name).help(name).keeps_text_selection();
+    let space = crumb("breadcrumb-space", book).max_w(width * 0.40)
+        .children((width >= 180.).then(|| crate::notebook_icons::space(s.theme()).color(c(muted))))
+        .child(label(book, 13., 430., muted).shrink().truncate())
+        .on_press_tx(|s: &mut State, tx| {
+            if s.sidebar_collapsed { s.toggle_sidebar(); }
+            if let Some(i) = s.book_order.iter().position(|book| book == &s.book) {
+                tx.scroll_into_view(format!("book-{i}"));
+                tx.focus(format!("book-{i}"), false);
+            }
+            tx.animated();
+        });
+    let page = crumb("breadcrumb-page", title).shrink()
+        .child(label(title, 13., 510., nav_label(s, false)).shrink().truncate())
+        .on_press_tx(|s: &mut State, tx| {
+            let id = s.current.clone();
+            s.reveal_page(&id, tx);
+        });
+    row().key("editor-breadcrumbs").size(width, CHROME_HEIGHT).gap(3.).center_y()
+        .window_drag().child(space)
+        .child(label("/", 13., 400., nav_subtle(s)).inert())
+        .child(page)
+}
+
+/// Controls and scrollable content share the same full-height editor surface.
 pub fn editor_toolbar(s: &State, width: f32) -> El {
     let muted = nav_muted(s);
     let caption = s.window_chrome.get();
@@ -222,7 +209,6 @@ pub fn editor_toolbar(s: &State, width: f32) -> El {
             .child(crate::navigation::sidebar_toggle(s).absolute(crate::platform::CHROME_LEADING, control_y))
             .child(crate::navigation::search_button(s).absolute(crate::platform::CHROME_LEADING + 36., control_y));
     }
-    let options_y = if s.sidebar_collapsed || caption.trailing > 0. { control_y } else { WINDOW_INSET + 4. };
     if s.book_order.contains(&s.book) {
         let create = el().key("editor-new-page").size(24., 24.).radius(7.).center()
             .role("button").label(s.tr("新建页面")).help(s.tr("新建页面 · ⌘N"))
@@ -237,19 +223,24 @@ pub fn editor_toolbar(s: &State, width: f32) -> El {
             .focusable(true).cursor(rune::Cursor::Pointer).hover(nav_hover(s))
             .child(crate::icons::ico(&crate::icons::FOLDER_OPEN, 17.).color(c(muted)))
             .on_press_tx(crate::import::choose_file);
-        bar = bar.child(el().absolute(controls_width - 104., options_y).size(28., 28.).center().child(import));
-        bar = bar.child(el().absolute(controls_width - 72., options_y).size(28., 28.).center().child(create));
+        bar = bar.child(el().absolute(controls_width - 104., control_y).size(28., 28.).center().child(import));
+        bar = bar.child(el().absolute(controls_width - 72., control_y).size(28., 28.).center().child(create));
     }
     if let Some(note) = s.note() {
+        let start = if s.sidebar_collapsed { crate::platform::CHROME_LEADING + 76. } else { 14. };
+        let available = controls_width - start - 128.;
+        if available >= 88. {
+            bar = bar.child(editor_breadcrumbs(s, note, available).absolute(start, 0.));
+        }
         let options = match s.mode {
             WorkspaceMode::Document => crate::doc_mode::document_options(s, note),
             WorkspaceMode::Canvas => crate::canvas::canvas_options(s, width),
         };
-        bar = bar.child(el().absolute(controls_width - 40., options_y).size(28., 28.).center().child(options));
+        bar = bar.child(el().absolute(controls_width - 40., control_y).size(28., 28.).center().child(options));
     }
     if s.document_save_failed || s.pending_document_save.is_some() {
         let status = s.tr(if s.document_save_failed { "保存失败" } else { "正在保存…" });
-        bar = bar.child(el().key("save-status").absolute(controls_width - 122., options_y)
+        bar = bar.child(el().key("save-status").absolute(controls_width - 122., control_y)
             .size(12., 28.).center().label(status).help(status)
             .child(el().size(5., 5.).radius(2.5)
                 .fill(c(if s.document_save_failed { if nav_dark(s) { 0xffbdb8 } else { 0xa94740 } } else { muted }))));
@@ -276,14 +267,10 @@ pub(crate) fn code_spans(language: &str, source: &str, dark: bool) -> Vec<rune::
 pub(crate) fn navigation_selection(t: Theme) -> Color {
     c(theme_ink(t)).alpha(if t.is_dark() {0.10} else {0.065})
 }
-pub(crate) fn navigation_hover(_: Theme) -> Color {
-    c(0x202124).alpha(0.04)
-}
-pub(crate) fn selection_plate(s: &State, key: &str, rect: [f32; 4], radius: f32) -> El {
+pub(crate) fn selection_plate(s: &State, key: &str, rect: [f32; 4]) -> El {
     let [x, y, width, height] = rect;
-    let border = nav_selection_border(s);
-    el().key(key).absolute(x, y).size(width, height).radius(radius)
-        .fill(nav_selection(s)).border(if border.is_some() { 0.75 } else { 0. }, border.unwrap_or(Color::TRANSPARENT))
+    el().key(key).absolute(x,y).size(width,height).radius(crate::navigation::ROW_RADIUS)
+        .fill(nav_selection(s))
         .animated_changes().token_motion(rune::tok::motion::SNAPPY)
         .transition(rune::Transition::none()).inert().a11y_hidden()
 }
@@ -326,15 +313,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.focus_ring(2., 1., c(accent(s)));
     let scale = 1.;
     s.ui_scale.set(scale);
-    let body_w = w - WINDOW_INSET;
-    let body_h = h - WINDOW_INSET;
     let content = match s.settings {
-        Some(page) => crate::settings::view(s, page, body_w, body_h),
-        None => workspace(s, cx, body_w, body_h),
+        Some(page) => crate::settings::view(s, page, w, h),
+        None => workspace(s, cx, w, h),
     };
-    let mut app = el().key("window-content").size(w, h)
-        .child(material_grain(s, "window-material-grain", w, h))
-        .child(el().key("workspace-frame").absolute(0., 0.).size(body_w, body_h).child(content))
+    let mut app = el().key("window-content").size(w, h);
+    if !s.theme().is_dark() {
+        app = app.child(window_glow(w, h));
+    }
+    app = app.child(material_grain(s, "window-material-grain", w, h))
+        .child(el().key("workspace-frame").absolute(0., 0.).size(w, h).child(content))
         .child(window_chrome(s, w));
     if let Some(ghost) = crate::page_tree::render_nav_drag_ghost(s, w, h, theme_ink(s.theme()), theme_muted(s.theme())) {
         app = app.child(ghost);
@@ -367,9 +355,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             app = app.child(popover);
         }
     }
-    if s.look.open && s.settings == Some(crate::model::SettingsPage::Appearance) {
-        app = app.child(crate::look::popover(s, cx, w, h));
-    }
     for overlay in crate::library_ui::layers(s, w, h) { app = app.child(overlay); }
     if let Some(notice) = crate::update::policy_notice(s, w, h) { app = app.child(notice); }
     let mut window = el().key("window").w_full().h_full()
@@ -384,7 +369,7 @@ fn workspace(s: &State, cx: &mut Cx<State>, w: f32, h: f32) -> El {
         return crate::doc_mode::view(s, cx, w, h);
     }
     let nav_width = crate::panes::visible_navigation_width(s, w);
-    crate::panes::workspace_shell(s, crate::canvas::view(s, cx, w - nav_width, h - editor_top(s)), w, h, crate::panes::Boundary::Notes)
+    crate::panes::workspace_shell(s, crate::canvas::view(s, cx, w - nav_width, h - editor_content_top(s)), w, h, crate::panes::Boundary::Notes)
 }
 
 pub(crate) fn rename_input(s: &State) -> El {

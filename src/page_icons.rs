@@ -1,15 +1,19 @@
-//! Shared, embedded hand-drawn page artwork. Decode once using the app's image cache.
+//! Embedded page and navigation artwork. Decode once using the app's image cache.
 use rune::{El, ImageCache, Pixels, el};
 
 #[derive(Default)]
 pub struct PageIcons {
     document: Pixels,
     canvas: Pixels,
+    pub sidebar_paper: Pixels,
     app: std::cell::OnceCell<Pixels>,
 }
 
 impl PageIcons {
     pub fn load(&mut self, cache: &ImageCache) {
+        self.sidebar_paper = cache
+            .load(include_bytes!("../assets/navigation/paper.png").as_slice())
+            .pixels().clone();
         self.document = cache
             .load(include_bytes!("../assets/pages/document.png").as_slice())
             .pixels().clone();

@@ -13,7 +13,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>, w: f32, h: f32) -> El {
     let nav_width = crate::panes::visible_navigation_width(s, w);
     crate::panes::workspace_shell(
         s,
-        editor_pane(s, w - nav_width, h - crate::ui::editor_top(s)),
+        editor_pane(s, w - nav_width, h - crate::ui::editor_content_top(s)),
         w,
         h,
         crate::panes::Boundary::Documents,
@@ -21,13 +21,11 @@ pub fn view(s: &State, _cx: &mut Cx<State>, w: f32, h: f32) -> El {
 }
 
 fn editor_pane(s: &State, width: f32, height: f32) -> El {
-    let page_bg = crate::ui::page_surface(s);
     let Some(note) = s.note() else {
         return col()
             .key("canvas-pane")
             .size(width, height)
-            .fill(c(page_bg))
-            .clip_rounded(10.)
+            .clip_rounded(0.)
             .child(
                 col()
                     .w_full()
@@ -84,8 +82,7 @@ fn editor_pane(s: &State, width: f32, height: f32) -> El {
     let mut pane = col()
         .key("canvas-pane")
         .size(width, height)
-        .fill(c(page_bg))
-        .clip_rounded(10.)
+        .clip_rounded(0.)
         .motion(spring)
         .child(editor);
     if has_headings {

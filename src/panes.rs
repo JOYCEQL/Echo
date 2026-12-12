@@ -7,6 +7,9 @@ pub struct Widths {
     pub folders: Option<f32>,
     pub notes: Option<f32>,
     pub documents: Option<f32>,
+    #[serde(default)]
+    pub stacked: bool,
+    pub stacked_width: Option<f32>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Boundary {
@@ -17,26 +20,29 @@ pub enum Boundary {
 pub struct Resize {
     pub boundary: Boundary,
     pub before: Widths,
-    pub widths: [f32; 2],
+    pub width: f32,
 }
 pub fn canvas_widths(s: &State, w: f32) -> [f32; 2] {
-    let folders = crate::navigation::RAIL_WIDTH;
+    let folders = if s.pane_widths.stacked { 0. } else { crate::navigation::RAIL_WIDTH };
     let notes = document_width(s, w) - folders;
     [folders, notes]
 }
+fn navigation_bounds(stacked: bool, value: f32, w: f32) -> f32 {
+    let (min, max) = if stacked { (232., 400_f32) } else { (crate::navigation::RAIL_WIDTH + 192., 540.) };
+    value.clamp(min, max.min((w - 380.).max(min)))
+}
 pub fn document_width(s: &State, w: f32) -> f32 {
-    s.pane_widths
-        .documents
-        .unwrap_or(318.)
-        .clamp(284., 484_f32.min((w - 380.).max(284.)))
+    let panes = s.pane_widths;
+    let width = if panes.stacked { panes.stacked_width.unwrap_or(268.) }
+        else { panes.documents.unwrap_or(crate::navigation::RAIL_WIDTH + 240.) };
+    navigation_bounds(panes.stacked, width, w)
 }
 /// Keep the workspace and settings attached to the same content edge.
 pub fn navigation_width(s: &State, w: f32) -> f32 {
     document_width(s, w)
 }
-/// A collapsed sidebar gives its edge back to the same window inset as the other sides.
 pub fn visible_navigation_width(s: &State, w: f32) -> f32 {
-    if s.sidebar_collapsed { crate::ui::WINDOW_INSET } else { navigation_width(s, w) }
+    if s.sidebar_collapsed { 0. } else { navigation_width(s, w) }
 }
 fn save(s: &mut State) {
     let json = serde_json::to_string(&s.pane_widths).expect("finite pane widths");
@@ -44,15 +50,18 @@ fn save(s: &mut State) {
         s.message = Some(format!("{}: {err}", s.tr("无法保存分栏宽度")));
     }
 }
-fn set(s: &mut State, b: Boundary, value: f32, w: f32) {
-    match b {
-        Boundary::Notes => {
-            s.pane_widths.documents = Some((value + crate::navigation::RAIL_WIDTH).clamp(284., 484_f32.min((w - 380.).max(284.))));
-        }
-        Boundary::Documents => {
-            s.pane_widths.documents = Some(value.clamp(284., 484_f32.min((w - 380.).max(284.))))
-        }
+pub fn toggle_layout(s: &mut State, tx: &mut rune::Tx) {
+    s.pane_widths.stacked = !s.pane_widths.stacked;
+    save(s);
+    if let Some(i) = s.book_order.iter().position(|book| book == &s.book) {
+        tx.scroll_into_view(format!("book-{i}"));
     }
+    tx.instant();
+}
+fn set_width(s: &mut State, value: Option<f32>, w: f32) {
+    let panes = &mut s.pane_widths;
+    let width = value.map(|v| navigation_bounds(panes.stacked, v, w));
+    if panes.stacked { panes.stacked_width = width; } else { panes.documents = width; }
 }
 pub fn divider(s: &State, b: Boundary, x: f32, h: f32, w: f32) -> El {
     let (key, name) = match b {
@@ -77,10 +86,7 @@ pub fn divider(s: &State, b: Boundary, x: f32, h: f32, w: f32) -> El {
             }
         })
         .on_double_press_tx(move |s: &mut State, tx| {
-            match b {
-                Boundary::Notes => s.pane_widths.documents = None,
-                Boundary::Documents => s.pane_widths.documents = None,
-            };
+            set_width(s, None, w);
             save(s);
             tx.instant();
         })
@@ -90,21 +96,12 @@ pub fn divider(s: &State, b: Boundary, x: f32, h: f32, w: f32) -> El {
                     s.pane_resize = Some(Resize {
                         boundary: b,
                         before: s.pane_widths,
-                        widths: if b == Boundary::Documents {
-                            [document_width(s, w), 0.]
-                        } else {
-                            canvas_widths(s, w)
-                        },
+                        width: navigation_width(s, w),
                     });
                 }
                 Phase::Move => {
                     if let Some(start) = s.pane_resize {
-                        let initial = if b == Boundary::Notes {
-                            start.widths[1]
-                        } else {
-                            start.widths[0]
-                        };
-                        set(s, b, initial + d.dx, w);
+                        set_width(s, Some(start.width + d.dx), w);
                     }
                 }
                 Phase::Up => {
@@ -125,11 +122,8 @@ pub fn divider(s: &State, b: Boundary, x: f32, h: f32, w: f32) -> El {
                 Key::Right => 16.,
                 _ => return false,
             };
-            let initial = match b {
-                Boundary::Notes => canvas_widths(s, w)[1],
-                Boundary::Documents => document_width(s, w),
-            };
-            set(s, b, initial + delta, w);
+            let initial = navigation_width(s, w);
+            set_width(s, Some(initial + delta), w);
             save(s);
             tx.instant();
             true
@@ -151,46 +145,47 @@ pub fn divider(s: &State, b: Boundary, x: f32, h: f32, w: f32) -> El {
 /// Keep navigation mounted so reversing a toggle continues from its drawn position.
 /// One clipped, fixed-width strip prevents notebook labels from reflowing during travel.
 pub fn workspace_shell(s: &State, editor: El, w: f32, h: f32, boundary: Boundary) -> El {
-    let full = navigation_width(s, w);
-    let visible = visible_navigation_width(s, w);
+    let [rail_width, list_width] = canvas_widths(s, w);
+    let full = rail_width + list_width;
+    let visible = if s.sidebar_collapsed { 0. } else { full };
     let spring = rune::Spring::new(0.26, 0.);
-    let strip = rune::row().key("navigation-strip").size(full, h)
+    let nav_height = h - crate::ui::WINDOW_INSET;
+    let strip = if s.pane_widths.stacked {
+        crate::navigation::stacked(s, full, nav_height)
+    } else {
+        rune::row()
+            .child(crate::navigation::rail(s, rail_width, nav_height))
+            .child(crate::navigation::pages(s, list_width, nav_height))
+    }.key("navigation-strip").size(full, nav_height)
         .offset(if s.sidebar_collapsed { -full } else { 0. }, 0.)
-        .offset_motion(spring)
-        .child(crate::navigation::rail(s, crate::navigation::RAIL_WIDTH, h))
-        .child(crate::navigation::pages(s, full - crate::navigation::RAIL_WIDTH, h));
+        .offset_motion(spring);
     let mut navigation = el().key("navigation-viewport").size(visible, h)
-        .clip_rounded(0.).child(strip);
+        .clip_rounded(0.)
+        .children(crate::ui::sidebar_paper(s, full, h))
+        .child(strip);
     if s.sidebar_collapsed { navigation = navigation.inert().a11y_hidden(); }
     let mut shell = rune::row().key("app").size(w, h).absolute(0., 0.)
         .motion(spring)
         .child(navigation)
         .child(rune::col().key("editor-column").size(w - visible, h)
             .child({
-                let mut surface = el().key("editor-surface").size(w - visible, h - crate::ui::editor_top(s)).mt(crate::ui::editor_top(s))
-                    .fill(c(crate::ui::page_surface(s))).clip_rounded(10.);
-                if let Some(edge) = crate::ui::page_surface_border(s) {
-                    surface = surface.border(0.75, edge);
-                }
-                surface = surface.child(crate::navigation::switch_surface(format!("page-content-{}", s.current),
-                    editor.hold_landing_width()).h_full());
-                if !s.sidebar_collapsed && s.window_chrome.get().trailing == 0. {
-                    let bg = c(crate::ui::page_surface(s));
-                    surface = surface
-                        .child(
-                            el().key("editor-top-bar")
-                                .absolute(0., 0.)
-                                .size(w - visible, 36.)
-                                .fill(bg)
-                                .window_drag(),
-                        )
-                        .child(
-                            el().key("editor-top-fade")
-                                .absolute(0., 36.)
-                                .size(w - visible, 10.)
-                                .gradient(bg, bg.alpha(0.))
-                                .inert(),
-                        );
+                // Only content is inset. The window clips the outer corners of the sheet.
+                let top = crate::ui::editor_content_top(s);
+                let mut surface = el().key("editor-surface").size(w - visible, h)
+                    .fill(crate::ui::content_sheet(s)).clip_rounded(0.);
+                let overlay = !s.sidebar_collapsed && s.window_chrome.get().trailing == 0.;
+                let header = if overlay { 36. } else { 0. };
+                let viewport_top = top + header;
+                let content = crate::navigation::switch_surface(
+                    format!("page-content-{}", s.current), editor.hold_landing_width(),
+                ).absolute(0., -header).h(h - top);
+                surface = surface.child(el().key("editor-viewport")
+                    .absolute(0., viewport_top).size(w - visible, h - viewport_top)
+                    .clip_fade(0., if overlay { 10. } else { 0. }, 0., 0.)
+                    .child(content));
+                if overlay {
+                    surface = surface.child(el().key("editor-top-bar")
+                        .absolute(0., 0.).size(w - visible, viewport_top).window_drag());
                 }
                 surface
             })

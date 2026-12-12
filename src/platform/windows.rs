@@ -66,14 +66,9 @@ pub fn window_options() -> rune::WindowOptions {
     rune::WindowOptions { transparent: false, ..Default::default() }
 }
 pub fn backdrop(s: &crate::model::State, element: rune::El) -> rune::El {
-    // Composite the saved tint over a solid material so the transparency slider
-    // can lighten or darken it without exposing the desktop behind the window.
-    let base = crate::ui::sidebar_tint(s.theme());
-    let mut stops = s.sidebar_material.surface_stops(s.system_dark.get());
-    for (_, tint) in &mut stops {
-        *tint = base.mix(tint.alpha(1.0), tint.a);
-    }
-    element.linear_gradient(std::f32::consts::FRAC_PI_2, &stops)
+    let base = crate::ui::c(s.theme().choose(0xf4f4f6, 0x24262b));
+    let tint = s.sidebar_material.tint(s.system_dark.get());
+    element.fill(base.mix(tint, s.sidebar_material.coating_opacity(s.system_dark.get())))
 }
 pub fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
     let from = wide(from.as_os_str());

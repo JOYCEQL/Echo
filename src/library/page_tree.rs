@@ -40,7 +40,7 @@ pub(crate) fn render_nav_drag_ghost(
             (
                 *pointer,
                 s.book_name(book).to_owned(),
-                crate::notebook_icons::render(s, book, 20., s.book == book, muted),
+                crate::notebook_icons::space(s.theme()),
                 s.tr("松开以调整顺序").to_owned(),
             )
         }
@@ -52,6 +52,7 @@ pub(crate) fn render_nav_drag_ghost(
             ..
         } => {
             let note = s.notes.iter().find(|n| &n.id == note_id)?;
+            let has_children = s.notes.iter().any(|n| n.notebook == note.notebook && n.parent_id.as_ref() == Some(note_id));
             let title = if note.title.trim().is_empty() {
                 s.tr("无标题文档").to_owned()
             } else {
@@ -67,7 +68,7 @@ pub(crate) fn render_nav_drag_ghost(
             (
                 *pointer,
                 title,
-                crate::navigation::page_marker(s, note.format),
+                crate::navigation::page_marker(s, note, has_children),
                 hint,
             )
         }
@@ -175,7 +176,7 @@ pub(crate) fn page_tree(s: &State, width: f32) -> El {
     if let Some((i, row)) = rows.iter().enumerate().find(|(_, row)| s.notes[row.index].id == s.current) {
         let inset = note_inset(row.depth);
         list = list.child(crate::ui::selection_plate(s, "page-selection",
-            [inset, i as f32 * crate::navigation::PAGE_ROW_PITCH, width - inset, crate::navigation::PAGE_ROW_HEIGHT], 7.));
+            [inset, i as f32 * crate::navigation::PAGE_ROW_PITCH, width - inset, crate::navigation::PAGE_ROW_HEIGHT]));
     }
     list.child(col()
         .key("book-items")
@@ -232,7 +233,6 @@ fn render_page_row(s: &State, note: &Note, meta: &PageRow, width: f32) -> El {
     let parent_id = note.parent_id.as_deref();
     let depth = meta.depth;
     let sib_idx = meta.sibling_index;
-    let ink = crate::ui::nav_ink(s);
     let muted = crate::ui::nav_muted(s);
     let subtle = crate::ui::nav_subtle(s);
     let insert_before = matches!(&s.nav_drag,
@@ -245,12 +245,15 @@ fn render_page_row(s: &State, note: &Note, meta: &PageRow, width: f32) -> El {
     let id = note.id.clone();
     let row_key = format!("note-{id}");
     let active = s.current == id;
+    let ink = crate::ui::nav_label(s, active);
     let is_dragging_note = matches!(
         &s.nav_drag,
         Some(NavDrag::Note { note_id, .. }) if note_id == &id
     );
     let has_children = meta.has_children;
     let expanded = s.tree_expanded.contains(&id);
+    let marker = crate::navigation::page_marker(s, note, has_children)
+        .key(format!("page-marker-{id}"));
     let target = RenameTarget::Note(id.clone());
     let editing = s.renaming.as_ref() == Some(&target);
 
@@ -304,7 +307,7 @@ fn render_page_row(s: &State, note: &Note, meta: &PageRow, width: f32) -> El {
         .pl(crate::navigation::PAGE_ROW_PADDING)
         .pr(4.)
         .gap(crate::navigation::PAGE_GAP)
-        .radius(7.)
+        .radius(crate::navigation::ROW_RADIUS)
         .center_y()
         .hover_group()
         .opacity(if is_dragging_note { 0.35 } else { 1. })
@@ -324,9 +327,7 @@ fn render_page_row(s: &State, note: &Note, meta: &PageRow, width: f32) -> El {
                 .min_w(0.)
                 .gap(crate::navigation::PAGE_TITLE_GAP)
                 .center_y()
-                .child(
-                    crate::navigation::page_marker(s, note.format).key(format!("page-marker-{id}")),
-                )
+                .child(marker)
                 .child(rename_input(s).grow(1.).min_w(0.)),
         );
     } else {
@@ -347,7 +348,7 @@ fn render_page_row(s: &State, note: &Note, meta: &PageRow, width: f32) -> El {
             .focusable(true)
             .role("button")
             .label(&note.title)
-            .child(crate::navigation::page_marker(s, note.format).key(format!("page-marker-{id}")))
+            .child(marker)
             .child(
                 label(
                     if note.title.trim().is_empty() {
@@ -356,11 +357,7 @@ fn render_page_row(s: &State, note: &Note, meta: &PageRow, width: f32) -> El {
                         &note.title
                     },
                     13.,
-                    if depth == 0 && has_children {
-                        550.
-                    } else {
-                        450.
-                    },
+                    if active { 500. } else { 430. },
                     ink,
                 )
                 .truncate()

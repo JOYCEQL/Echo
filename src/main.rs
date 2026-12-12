@@ -100,10 +100,6 @@ pub(crate) fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if s.settings.is_some() {
-        if s.look.open && e.key == Key::Escape {
-            crate::look::close(s, tx);
-            return true;
-        }
         if s.settings == Some(model::SettingsPage::Trash) && e.is_command('z') {
             s.undo(e.mods.shift);
             tx.instant();

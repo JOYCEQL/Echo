@@ -74,7 +74,7 @@ pub(crate) fn options_popover(s: &State, w: f32, h: f32) -> Option<El> {
     const PANEL_W: f32 = 212.;
     let id = note.id.clone();
     let can_arrange = note.blocks.iter().any(|b| s.draft.as_deref() != Some(&b.id));
-    let canvas_width = (w - crate::ui::WINDOW_INSET) - crate::panes::visible_navigation_width(s, w - crate::ui::WINDOW_INSET);
+    let canvas_width = w - crate::panes::visible_navigation_width(s, w);
 
     let rename = {
         let id = id.clone();
@@ -168,8 +168,7 @@ pub fn view(s: &State, cx: &rune::Cx<State>, width: f32, height: f32) -> El {
             tx.live_only();
         })
         .size(width, height)
-        .fill(c(crate::ui::page_surface(s)))
-        .clip_rounded(10.);
+        .clip_rounded(0.);
     if let Some(n) = s.note() {
         let zoom = n.zoom;
         let [pw, ph] = page_size(s, cx, width, height);

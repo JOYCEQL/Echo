@@ -358,11 +358,7 @@ const CARD_RADIUS: f32 = 10.;
 fn chrome(s: &State, b: &Block, textual: bool, focused: bool, bounds: [f32; 4]) -> El {
     let hovered = s.hovered.as_deref() == Some(&b.id);
     let selected = s.selected.as_deref() == Some(&b.id);
-    let accent = if s.sidebar_material.is_dawn() {
-        c(s.theme().choose(0x967bdf, 0xb39beb))
-    } else {
-        c(crate::ui::accent(s))
-    };
+    let accent = c(crate::ui::accent(s));
     let border_color = if selected || focused { accent } else { accent.alpha(0.52) };
     let radius = match b.kind {
         Kind::Image => 10.,

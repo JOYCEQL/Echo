@@ -23,21 +23,18 @@ fn rule(s: &State) -> El {
 fn rail(s: &State, page: SettingsPage, width: f32, height: f32) -> El {
     let ink = crate::ui::nav_ink(s);
     let muted = crate::ui::nav_muted(s);
-    let mut nav = col().w_full().px(12.).gap(4.);
+    let mut nav = col().w_full().px(crate::navigation::RAIL_INSET).gap(crate::navigation::ROW_GAP);
     for section in [SettingsPage::Appearance, SettingsPage::Shortcuts, SettingsPage::Data, SettingsPage::Trash, SettingsPage::Updates] {
         let active = section == page;
         let glyph = match section { SettingsPage::Appearance => &PALETTE, SettingsPage::Shortcuts => &COMMAND, SettingsPage::Data => &FOLDER, SettingsPage::Trash => &TRASH_2, SettingsPage::Updates => &ROTATE_CCW };
-        let mut item = row().key(format!("settings-tab-{}", section.key()))
-            .w_full().h(40.).px(12.).gap(10.).radius(9.).center_y().instant_changes()
+        let mut item = crate::navigation::rail_row(&format!("settings-tab-{}", section.key()))
+            .instant_changes()
             .fill(if active { crate::ui::nav_selection(s) } else { rune::Color::TRANSPARENT })
-            .border(
-                if active && crate::ui::nav_selection_border(s).is_some() { 0.75 } else { 0. },
-                crate::ui::nav_selection_border(s).unwrap_or(rune::Color::TRANSPARENT),
-            )
-            .hover(crate::ui::nav_hover(s)).cursor(Cursor::Pointer).focusable(true).role("button")
+            .hover(if active { rune::Color::TRANSPARENT } else { crate::ui::nav_hover(s) })
+            .cursor(Cursor::Pointer).focusable(true).role("button")
             .label(s.tr(section.title()))
-            .child(ico(glyph, 20.).color(c(if active && s.sidebar_material.is_minimal_white() { ink } else { muted })))
-            .child(label(s.tr(section.title()), 14., if active { 550. } else { 450. }, ink))
+            .child(ico(glyph, crate::navigation::RAIL_GLYPH_SIZE).color(c(crate::ui::nav_icon(s.theme()))))
+            .child(label(s.tr(section.title()), 13., if active { 500. } else { 430. }, crate::ui::nav_label(s, active)))
             .on_press_tx(move |s: &mut State, tx| { s.settings = Some(section); tx.instant(); });
         if section == SettingsPage::Trash {
             let count = s.notes.iter().filter(|n| n.notebook == "回收站").count();
@@ -78,29 +75,15 @@ fn appearance(s: &State,width:f32)->El {
                 Some("zh-CN")=>s.set_language(crate::i18n::Language::Chinese),Some("en")=>s.set_language(crate::i18n::Language::English),_=>return,
             }tx.instant();});
         });
-    let icons=preference_menu(s,"notebook-style-select",s.tr("空间图标"),s.tr(s.notebook_icon_style.name()))
-        .on_press_tx(|s:&mut State,tx|{
-            use crate::notebook_icons::Style;
-            let mut menu = rune::PopupMenu::new();
-            for style in [Style::Pals, Style::Color, Style::Ink, Style::Journal, Style::Monochrome] {
-                menu = menu.item(rune::PopupItem::new(style.key(), s.tr(style.name()))
-                    .checked(s.notebook_icon_style == style));
-            }
-            tx.popup_menu(menu, "notebook-style-select", |s: &mut State, id, tx| {
-                if id.is_some() {
-                    s.set_notebook_icon_style(Style::from_preference(id));
-                    tx.instant();
-                }
-            });
-        });
     let line=|title:&str,control:El| {
         let layout=if width<320.{col().w_full().gap(12.)}else{row().w_full().gap(16.).center_y()};
         layout.child(label(title,14.,450.,theme_ink(s.theme())).grow(1.)).child(control)
     };
-    col().w_full().gap(28.).child(crate::look::studio(s,width))
-        .child(line(s.tr("语言"),language))
-        .child(line(s.tr("空间图标"),row().gap(8.).center_y()
-            .child(crate::notebook_icons::render(s, "产品", 20., true, theme_muted(s.theme()))).child(icons)))
+    col().w_full().gap(24.)
+        .child(line(s.tr("语言"), language))
+        .child(line(s.tr("显示模式"), crate::look::mode_picker(s)))
+        .child(rule(s))
+        .child(crate::look::controls(s, width))
 }
 fn translucent_surface(s: &State) -> (rune::Color, rune::Color) {
     if s.theme().is_dark() {
@@ -341,7 +324,7 @@ fn trash(s: &State, width: f32) -> El {
         let icon_badge = el().size(36., 36.).min_w(36.).min_h(36.).radius(9.).center()
             .fill(pill_fill)
             .border(0.75, pill_border)
-            .child(s.page_icons.render(note.format, 22.));
+            .child(crate::notebook_icons::page_icon(note.format, 18., theme_muted(s.theme())));
         let details = row().grow(1.).min_w(0.).gap(12.).center_y()
             .child(icon_badge)
             .child(col().grow(1.).min_w(0.).gap(3.)
@@ -583,6 +566,9 @@ fn updates(s: &State, width: f32) -> El {
 }
 pub fn view(s: &State, page: SettingsPage, w: f32, h: f32) -> El {
     let rail_w = crate::panes::navigation_width(s, w);
+    let paper = crate::ui::sidebar_paper(s, rail_w, h);
+    let w = w - crate::ui::WINDOW_INSET;
+    let h = h - crate::ui::WINDOW_INSET;
     let gutter = if w < 900. { 28. } else { 48. };
     let width = (w - rail_w - gutter * 2.).min(760.).max(120.);
     let margin = (w - rail_w - width) / 2.;
@@ -595,9 +581,10 @@ pub fn view(s: &State, page: SettingsPage, w: f32, h: f32) -> El {
     };
     let top = crate::ui::window_content_top(s);
     row().key("settings-page").size(w, h).absolute(0., 0.)
+        .children(paper)
         .child(rail(s, page, rail_w, h))
         .child({
-            let mut body_panel = col().key("settings-body").size(w - rail_w, h - top).mt(top).fill(c(crate::ui::page_surface(s))).clip_rounded(10.);
+            let mut body_panel = col().key("settings-body").size(w - rail_w, h - top).mt(top).fill(crate::ui::content_sheet(s)).clip_rounded(10.);
             if let Some(edge) = crate::ui::page_surface_border(s) {
                 body_panel = body_panel.border(0.75, edge);
             }

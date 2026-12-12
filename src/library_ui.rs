@@ -347,7 +347,7 @@ fn search_panel(s: &State, w: f32, h: f32, layers: &mut Vec<El>) {
             .hover(c(ink).alpha(0.045)).role("button").focusable(true).label(&note.title)
             .cursor(rune::Cursor::Pointer)
             .child(el().size(30., 34.).center()
-                .child(s.notebook_icon_style.page_icon(&s.page_icons, note.format, 19., muted)))
+                .child(crate::notebook_icons::page_icon(note.format, 19., muted)))
             .child(col().grow(1.).min_w(0.).gap(2.)
                 .child(label(&note.title, 14., 500., ink).truncate())
                 .child(label(path.join(" / "), 11.5, 400., muted).truncate()))

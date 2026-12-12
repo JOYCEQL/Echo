@@ -245,11 +245,9 @@ fn slash_popovers_fade_without_moving_in_both_workspaces() {
 
 #[test]
 fn structured_interaction_colours_follow_theme_and_do_not_persist_command_marks() {
-    for color in [0xece7df, 0xdce8f3, 0xe1eae1, 0xe8e4f2, 0xff694f, 0x808080] {
     for theme in [Theme::Light, Theme::Dark] {
         let f = Fixture::new();
         let mut s = State::from_root(f.0.clone());
-        s.sidebar_material.colors = vec![crate::material::Tint::from_hex(color)];
         s.choose_mode(WorkspaceMode::Document);
         s.create_doc_note("工作", None);
         s.sidebar_material.mode = if theme.is_dark() { crate::material::LookMode::Dark } else { crate::material::LookMode::Light };
@@ -269,7 +267,7 @@ fn structured_interaction_colours_follow_theme_and_do_not_persist_command_marks(
         let before = rt.state.editor.active.core.doc.clone();
         let old_accent = crate::ui::accent(&rt.state);
         rt.update(|s, tx| {
-            s.sidebar_material.colors[0] = crate::material::Tint::from_hex(0xf1d1ec);
+            s.set_look_mode(if theme.is_dark() { crate::material::LookMode::Light } else { crate::material::LookMode::Dark });
             tx.instant();
         });
         rt.frame(0.5);
@@ -283,7 +281,6 @@ fn structured_interaction_colours_follow_theme_and_do_not_persist_command_marks(
         rt.frame(0.5);
         assert!(rt.state.editor.active.text_layout(id).unwrap().spans.is_empty());
     }
-}
 }
 #[test]
 fn structured_code_highlighting_tracks_language_unicode_and_composition() {
@@ -1956,43 +1953,43 @@ fn unified_appearance_ignores_old_themes_and_preserves_notes() {
 }
 
 #[test]
-fn sidebar_material_settings_preview_persist_and_keep_text_opaque() {
+fn grain_settings_preview_persist_and_keep_text_opaque() {
     let f = Fixture::new();
     let mut rt = runtime(State::from_root(f.0.clone()), (1280., 943.));
     let before = rt.state.notes.clone();
     assert_eq!(rt.state.sidebar_material, crate::material::Settings::default());
     tap(&mut rt, "settings");
     rt.frame(1.);
-    let [x, y, w, h] = rect(&rt, "sidebar-transparency");
+    let [x, y, w, h] = rect(&rt, "sidebar-grain");
     let px = x + 8. + (w - 16.) * 0.7;
     rt.pointer_down(px, y + h / 2.); rt.frame(0.02);
-    assert_eq!(rt.state.sidebar_material.transparency, 70);
+    assert_eq!(rt.state.sidebar_material.grain, 70);
     assert!(rt.state.store.preference("sidebar_material_light").is_none(), "drag previews without disk writes");
-    assert!((crate::ui::sidebar_surface(&rt.state).a - 0.412).abs() < 0.001);
+    assert!(rt.find("sidebar-transparency").is_none());
     rt.pointer_up(px, y + h / 2.); rt.frame(0.02);
-    assert_eq!(State::from_root(f.0.clone()).sidebar_material.transparency, 70);
+    assert_eq!(State::from_root(f.0.clone()).sidebar_material.grain, 70);
     // Grabbing the edge of the thumb must not reposition its centre.
     rt.frame(1.);
     rt.pointer_down(px + 5., y + h / 2.); rt.frame(0.02);
-    assert_eq!(rt.state.sidebar_material.transparency, 70);
+    assert_eq!(rt.state.sidebar_material.grain, 70);
     rt.pointer_move(px + 5. - (w - 16.) * 0.2, y + h / 2.); rt.frame(0.02);
-    assert_eq!(rt.state.sidebar_material.transparency, 50);
+    assert_eq!(rt.state.sidebar_material.grain, 50);
     press(&mut rt, Key::Escape);
-    assert_eq!(rt.state.sidebar_material.transparency, 70, "Escape cancels the preview");
-    assert_eq!(State::from_root(f.0.clone()).sidebar_material.transparency, 70);
+    assert_eq!(rt.state.sidebar_material.grain, 70, "Escape cancels the preview");
+    assert_eq!(State::from_root(f.0.clone()).sidebar_material.grain, 70);
     let elements = rt.elements();
     assert_eq!(elements.iter().find(|e| e.key.as_deref() == Some("settings-page")).unwrap().fill.a, 0.);
-    assert_eq!(elements.iter().find(|e| e.key.as_deref() == Some("settings-body")).unwrap().fill.a, 1.);
+    assert_eq!(elements.iter().find(|e| e.key.as_deref() == Some("settings-body")).unwrap().fill, crate::ui::content_sheet(&rt.state));
     assert_eq!(elements.iter().find(|e| e.key.as_deref() == Some("settings-rail")).unwrap().opacity, 1.);
-    rt.update(|_, tx| tx.focus("sidebar-transparency", false));
+    rt.update(|_, tx| tx.focus("sidebar-grain", false));
     press(&mut rt, Key::End); press(&mut rt, Key::Right);
-    assert_eq!(rt.state.sidebar_material.transparency, 100);
+    assert_eq!(rt.state.sidebar_material.grain, 100);
     press(&mut rt, Key::Home); press(&mut rt, Key::Left);
-    assert_eq!(rt.state.sidebar_material.transparency, 0);
+    assert_eq!(rt.state.sidebar_material.grain, 0);
     press(&mut rt, Key::PageUp);
-    assert_eq!(rt.state.sidebar_material.transparency, 10);
+    assert_eq!(rt.state.sidebar_material.grain, 10);
     press(&mut rt, Key::PageDown);
-    assert_eq!(rt.state.sidebar_material.transparency, 0);
+    assert_eq!(rt.state.sidebar_material.grain, 0);
     rt.update(|_, tx| tx.focus("sidebar-grain", false));
     press(&mut rt, Key::Left);
     assert_eq!(rt.state.sidebar_material.grain, 0);
@@ -2632,7 +2629,7 @@ fn sidebar_collapses_and_expands_in_both_modes_and_persists() {
     assert!(rt.state.sidebar_collapsed);
     assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("sidebar") && e.inert && e.visible[2] < 0.1));
     assert!(rt.find("toggle-sidebar").is_some());
-    assert_eq!(rect(&rt, "canvas-pane")[2], 1280. - 2. * crate::ui::WINDOW_INSET);
+    assert_eq!(rect(&rt, "canvas-pane")[2], 1280.);
 
     // Reopen from disk and confirm collapsed state persists
     drop(rt);
@@ -2654,7 +2651,7 @@ fn sidebar_collapses_and_expands_in_both_modes_and_persists() {
     rt.frame(1.);
     assert!(rt.state.sidebar_collapsed);
     assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("sidebar") && e.inert && e.visible[2] < 0.1));
-    assert_eq!(rect(&rt, "canvas")[2], 1280. - 2. * crate::ui::WINDOW_INSET);
+    assert_eq!(rect(&rt, "canvas")[2], 1280.);
     tap(&mut rt, "toggle-sidebar");
     rt.frame(1.);
     assert!(!rt.state.sidebar_collapsed);
@@ -3522,7 +3519,7 @@ fn settings_cards_fit_compact_and_wide_windows() {
         tap(&mut rt, "settings");
         let content = rect(&rt, "settings-content");
         let rail = rect(&rt, "settings-rail");
-        for key in ["notebook-style-select", "language-select", "look-color-field"] {
+        for key in ["look-mode-auto", "language-select", "sidebar-grain"] {
             let r = rect(&rt, key);
             assert!(r[0] >= content[0] - 1. && r[0] + r[2] <= content[0] + content[2] + 1., "{key} overflows at {w}");
             assert!(r[0] >= rail[2] && r[0] + r[2] < w);
@@ -3685,47 +3682,128 @@ fn structured_rename_updates_markdown_title_and_file_path() {
 }
 
 #[test]
-fn window_gradient_previews_persists_and_preserves_document_content() {
-    let f = Fixture::new();
-    let mut rt = runtime(State::from_root(f.0.clone()), (1280., 943.));
-    let before = rt.state.notes.clone();
-    tap(&mut rt, "settings");
-    tap(&mut rt, "look-open");
-    tap(&mut rt, "look-next");
-    tap(&mut rt, "look-preset-1");
-    let chosen = rt.state.sidebar_material.clone();
-    assert_ne!(chosen.colors[0], chosen.colors[1]);
-    assert_eq!(State::from_root(f.0.clone()).sidebar_material, chosen);
-    press(&mut rt, Key::Escape);
-    let [x, y, w, h] = rect(&rt, "look-color-0");
-    rt.pointer_down(x + w/2., y + h/2.);
-    rt.pointer_move(x + w/2. + 20., y + h/2. + 12.);
-    rt.frame(0.02);
-    assert_ne!(rt.state.sidebar_material.colors[0], chosen.colors[0]);
-    assert_eq!(State::from_root(f.0.clone()).sidebar_material, chosen, "drag stays a preview until release");
-    rt.pointer_up(x + w/2. + 20., y + h/2. + 12.);
-    rt.frame(0.02);
-    assert_eq!(State::from_root(f.0.clone()).sidebar_material, rt.state.sidebar_material);
-    assert_eq!(rt.state.notes, before);
-    assert_eq!(rt.elements().iter().find(|e|e.key.as_deref()==Some("settings-body")).unwrap().fill.a, 1.);
-    rt.update(|_,tx|tx.focus("look-color-1",false));
-    let old = rt.state.sidebar_material.colors[1];
-    press(&mut rt, Key::Right);
-    assert_eq!(rt.state.sidebar_material.colors[1].hue, old.hue + 3);
-    tap(&mut rt, "look-open");
-    tap(&mut rt, "look-next");
-    tap(&mut rt, "look-preset-0");
-    assert_eq!(rt.state.sidebar_material.colors, crate::material::reference_colors());
+fn stacked_navigation_keeps_the_editor_and_remembers_each_layout_width() {
     for mode in [WorkspaceMode::Canvas, WorkspaceMode::Document] {
-        rt.update(|s, _| s.mode = mode);
-        assert_eq!(rt.state.sidebar_material.colors, crate::material::reference_colors());
+        let f = Fixture::new();
+        let mut state = State::from_root(f.0.clone());
+        state.choose_mode(mode);
+        state.pane_widths.documents = Some(420.);
+        let current = state.current.clone();
+        let mut rt = runtime(state, (860., 660.));
+        tap(&mut rt, "toggle-layout");
+        rt.frame(1.);
+        assert!(rt.state.pane_widths.stacked);
+        assert_eq!(rt.state.current, current);
+        let first = rect(&rt, "book-0");
+        let second = rect(&rt, "book-1");
+        assert_eq!(first[0], second[0]);
+        assert_eq!(second[1] - first[1], crate::navigation::PAGE_ROW_PITCH);
+        let spaces = rect(&rt, "notebook-scroll");
+        let notes = rect(&rt, "note-list");
+        assert_eq!(first[2], spaces[2]);
+        assert!(spaces[1] + spaces[3] < notes[1]);
+        assert_eq!(notes[2], rect(&rt, "editor-surface")[0]);
+        assert_eq!(rect(&rt, "book-icon-0")[0], rect(&rt, &format!("page-marker-{current}"))[0]);
+        let split = if mode == WorkspaceMode::Canvas { "split-notes" } else { "split-documents" };
+        drag_key(&mut rt, split, 40., 0.);
+        assert_eq!(rect(&rt, "editor-surface")[0], notes[2] + 40.);
+        tap(&mut rt, "toggle-layout");
+        rt.frame(1.);
+        assert_eq!(rect(&rt, "editor-surface")[0], 420.);
+        tap(&mut rt, "toggle-layout");
+        rt.frame(1.);
+        assert_eq!(rect(&rt, "editor-surface")[0], notes[2] + 40.);
+        assert_eq!(State::from_root(f.0.clone()).pane_widths, rt.state.pane_widths);
+        tap(&mut rt, "toggle-sidebar");
+        rt.frame(1.);
+        assert_eq!(rect(&rt, "editor-surface")[0], 0.);
+        tap(&mut rt, "toggle-sidebar");
+        rt.frame(1.);
+        tap(&mut rt, "book-1");
+        rt.frame(1.);
+        assert_navigation_selected(&rt, "book-1");
+        tap(&mut rt, "sidebar-new-note");
+        assert_eq!(rt.state.library_dialogs.new_page.as_ref().unwrap().book, rt.state.book_order[1]);
     }
-    assert_eq!(State::from_root(f.0.clone()).sidebar_material.colors, crate::material::reference_colors());
-    assert_eq!(rt.state.notes, before);
 }
 
 #[test]
-fn unified_window_keeps_editor_inset_and_reserves_navigation_traffic_lights() {
+fn stacked_navigation_scrolls_folders_separately_and_accepts_drops() {
+    let f = Fixture::new();
+    let mut state = State::from_root(f.0.clone());
+    state.pane_widths.stacked = true;
+    state.sidebar_material.mode = crate::material::LookMode::Dark;
+    for i in 0..21 { state.book_order.push(format!("book-extra-{i}")); }
+    let last = format!("book-{}", state.book_order.len() - 1);
+    let mut rt = runtime(state, (800., 600.));
+    let notes = rect(&rt, "notes-scroll");
+    let footer = rect(&rt, "settings");
+    let first = rt.state.book_at(0).to_owned();
+    drag_key(&mut rt, "book-0", 0., crate::navigation::PAGE_ROW_PITCH + 8.);
+    assert_eq!(rt.state.book_at(1), first);
+    rt.update(|_, tx| tx.scroll_into_view(&last));
+    rt.frame(1.);
+    rt.frame(0.02);
+    assert_eq!(rect(&rt, "notes-scroll"), notes);
+    assert_eq!(rect(&rt, "settings"), footer);
+    let [x, y, w, h] = rect(&rt, &last);
+    assert!(y + h <= notes[1]);
+    let id = rt.state.current.clone();
+    let [nx, ny, nw, nh] = rect(&rt, &format!("note-{id}"));
+    rt.pointer_down(nx + nw / 2., ny + nh / 2.);
+    rt.pointer_move(x + w / 2., y + h / 2.);
+    rt.frame(0.02);
+    rt.pointer_up(x + w / 2., y + h / 2.);
+    rt.frame(0.02);
+    assert_eq!(rt.state.notes.iter().find(|n| n.id == id).unwrap().notebook, "book-extra-20");
+    tap(&mut rt, "new-notebook");
+    assert!(rt.state.library_dialogs.new_book_open);
+}
+
+#[test]
+fn unified_sidebar_places_labels_next_to_icons_and_notes_in_the_second_column() {
+    for mode in [WorkspaceMode::Canvas, WorkspaceMode::Document] {
+        for width in [860., 1280.] {
+            let f = Fixture::new();
+            let mut state = State::from_root(f.0.clone());
+            state.choose_mode(mode);
+            let current = state.current.clone();
+            let other = state.book_order[1].clone();
+            let expected = state.create_doc_note(&other, None);
+            state.select_note(&current);
+            state.book_names.insert("工作".into(), "一个很长的空间名称".repeat(10));
+            let mut rt = runtime(state, (width, 736.));
+            let space = rect(&rt, "book-0");
+            let icon = rect(&rt, "book-icon-0");
+            let name = rect(&rt, "book-label-0");
+            assert_eq!(space[3], 30.);
+            assert_eq!(rect(&rt, "book-1")[1] - space[1], 31.);
+            assert_eq!(&icon[2..], &[18., 18.]);
+            assert_eq!(name[0] - icon[0] - icon[2], 10.);
+            assert_eq!(crate::ui::nav_selection(&rt.state), crate::ui::c(0).alpha(0.072));
+            let list = rect(&rt, "note-list");
+            let center = |r: [f32; 4]| r[1] + r[3] * 0.5;
+            assert!((center(icon) - center(name)).abs() < 1.);
+            assert!(icon[0] + icon[2] < name[0]);
+            assert!(name[0] + name[2] <= space[0] + space[2]);
+            assert!(space[0] + space[2] < list[0]);
+            assert_eq!(list[0] + list[2], rect(&rt, "editor-surface")[0]);
+            assert!(list[2] >= 192.);
+            assert!(rt.state.book_order.len() > 1);
+            tap(&mut rt, "book-1");
+            rt.frame(1.);
+            assert_eq!(rt.state.book, rt.state.book_order[1]);
+            assert_navigation_selected(&rt, "book-1");
+            assert!(rt.state.notes.iter().any(|n| n.id == rt.state.current && n.notebook == other));
+            let note = rect(&rt, &format!("note-{expected}"));
+            assert!(note[0] >= list[0] && note[0] + note[2] <= list[0] + list[2]);
+            assert_eq!(rect(&rt, &format!("note-{}", rt.state.current))[1], space[1]);
+        }
+    }
+}
+
+#[test]
+fn editor_reaches_window_edges_and_reserves_navigation_traffic_lights() {
     for mode in [WorkspaceMode::Canvas, WorkspaceMode::Document] {
         for dark in [false, true] {
             for width in [860., 1280.] {
@@ -3740,14 +3818,22 @@ fn unified_window_keeps_editor_inset_and_reserves_navigation_traffic_lights() {
                     let toolbar = rect(&rt, "editor-toolbar");
                     let pane = rect(&rt, "editor-surface");
                     let body = rect(&rt, if mode == WorkspaceMode::Canvas { "canvas" } else { "canvas-pane" });
-                    assert_eq!(body[1], pane[1]);
+                    assert_eq!(pane[1], 0.);
+                    assert_eq!(pane[0] + pane[2], width);
+                    assert_eq!(pane[3], 660.);
+                    assert_eq!(body[1], crate::ui::editor_content_top(&rt.state));
+                    assert_eq!(body[0] + body[2], width);
+                    assert_eq!(body[1] + body[3], 660.);
                     assert_eq!(toolbar[1], 0.);
-                    assert_eq!(pane[1], crate::ui::editor_top(&rt.state));
                     let search = rect(&rt, "open-search");
                     let more = rect(&rt, if mode == WorkspaceMode::Canvas { "canvas-more" } else { "doc-more" });
                     let native = rune::Chrome { traffic_lights: Some((14., crate::ui::TRAFFIC_LIGHT_Y)), ..Default::default() }.traffic_light_rects().unwrap()[0];
                     let center = native[1] + native[3] / 2.;
-                    for r in [toggle, search] {
+                    let space = rect(&rt, "breadcrumb-space");
+                    let page = rect(&rt, "breadcrumb-page");
+                    let import = rect(&rt, "editor-import-markdown");
+                    let create = rect(&rt, "editor-new-page");
+                    for r in [toggle, search, space, page, import, create, more] {
                         assert!((r[1] + r[3] / 2. - center).abs() < 0.1, "chrome must align with native lights: {r:?}");
                         assert!(r[1] + r[3] <= crate::ui::CHROME_HEIGHT);
                     }
@@ -3758,12 +3844,10 @@ fn unified_window_keeps_editor_inset_and_reserves_navigation_traffic_lights() {
                     } else {
                         assert!(search[0] + search[2] < toggle[0]);
                         assert!(toggle[0] + toggle[2] < pane[0]);
-                        assert_eq!(pane[1], crate::ui::WINDOW_INSET);
+                        assert_eq!(rect(&rt, "editor-viewport")[1], 44.);
                     }
-                    assert_eq!(660. - pane[1] - pane[3], crate::ui::WINDOW_INSET);
-                    assert_eq!(width - pane[0] - pane[2], crate::ui::WINDOW_INSET);
                     if collapsed {
-                        assert_eq!(pane[0], crate::ui::WINDOW_INSET);
+                        assert_eq!(pane[0], 0.);
                         assert!(toggle[0] >= crate::platform::CHROME_LEADING);
                     } else {
                         let header = rect(&rt, "pages-header");
@@ -3775,11 +3859,42 @@ fn unified_window_keeps_editor_inset_and_reserves_navigation_traffic_lights() {
                     for key in ["editor-column", "editor-toolbar", "note-list", "sidebar"] {
                         assert_eq!(rt.elements().iter().find(|e| e.key.as_deref() == Some(key)).unwrap().fill.a, 0.);
                     }
-                    assert!(rt.find("canvas-breadcrumbs").is_none());
+                    assert!(space[0] > search[0] + search[2]);
+                    assert!(space[0] + space[2] < page[0]);
+                    assert!(page[0] + page[2] < import[0]);
                     assert!(rt.find("arrange-blocks").is_none());
                 }
             }
         }
+    }
+}
+
+#[test]
+fn editor_breadcrumbs_reveal_the_current_space_and_page_without_switching_notes() {
+    for stacked in [false, true] {
+        let f = Fixture::new();
+        let mut state = State::from_root(f.0.clone());
+        state.pane_widths.stacked = stacked;
+        let book = state.book.clone();
+        let parent = state.current.clone();
+        let child = state.create_doc_note(&book, Some(parent.clone()));
+        state.tree_expanded.remove(&parent);
+        state.sidebar_collapsed = true;
+        state.book_names.insert(book, "长空间名".repeat(40));
+        state.note_mut().unwrap().title = "长文件名".repeat(60);
+        let mut rt = runtime(state, (800., 600.));
+        tap(&mut rt, "breadcrumb-space");
+        rt.frame(1.);
+        assert!(!rt.state.sidebar_collapsed);
+        assert_eq!(rt.state.current, child);
+        let page = rect(&rt, "breadcrumb-page");
+        assert!(page[2] > 40. && page[0] + page[2] < rect(&rt, "editor-import-markdown")[0]);
+        assert!(rt.find(&format!("note-{child}")).is_none());
+        tap(&mut rt, "breadcrumb-page");
+        rt.frame(1.);
+        assert!(rt.state.tree_expanded.contains(&parent));
+        assert!(rt.find(&format!("note-{child}")).is_some());
+        assert_eq!(rt.state.current, child);
     }
 }
 
@@ -3800,7 +3915,7 @@ fn navigation_settings_and_collapse_preserve_content_edge_and_actions() {
             tap(&mut rt, "settings");
             let settings = rect(&rt, "settings-body");
             assert_eq!(settings[0], before[0], "settings must keep the workspace edge");
-            assert_eq!(settings[1], before[1]);
+            assert_eq!(settings[1], crate::ui::WINDOW_INSET);
             tap(&mut rt, "settings-back");
             assert_eq!(rect(&rt, pane_key), before);
             tap(&mut rt, "toggle-sidebar");
@@ -3820,33 +3935,33 @@ fn navigation_settings_and_collapse_preserve_content_edge_and_actions() {
 }
 
 #[test]
-fn look_popover_add_remove_modes_and_keyboard_dismiss() {
-    let f=Fixture::new();
-    let mut rt=runtime(State::from_root(f.0.clone()),(1280.,943.));
-    tap(&mut rt,"settings");
-    tap(&mut rt,"look-open");
-    assert!(rt.find("look-popover").is_some());
-    assert!(rt.find("look-glass").is_none());
-    let [x,y,w,h]=rect(&rt,"look-popover");
-    assert!(x>=0. && y>=32. && x+w<=1280. && y+h<=943.);
-    tap(&mut rt,"look-preset-7");
-    assert_eq!(rt.state.sidebar_material.colors.len(),1);
-    press(&mut rt,Key::Escape);
-    tap(&mut rt,"look-add");tap(&mut rt,"look-add");
-    assert_eq!(rt.state.sidebar_material.colors.len(),3);
-    let main=rt.state.sidebar_material.colors[0];
-    rt.update(|s,_|s.look.chosen=1);
-    tap(&mut rt,"look-remove");
-    assert_eq!(rt.state.sidebar_material.colors.len(),2);
-    assert_eq!(rt.state.sidebar_material.colors[0],main);
-    tap(&mut rt,"look-mode-dark");
-    assert!(crate::ui::nav_dark(&rt.state));
-    assert_eq!(crate::ui::nav_ink(&rt.state),0xf4f4f5);
-    let expected=rt.state.sidebar_material.clone();
-    assert_eq!(State::from_root(f.0.clone()).sidebar_material,expected);
-    assert!(!rt.state.look.open && rt.state.settings.is_some());
-    press(&mut rt,Key::Escape);
+fn single_palette_keeps_mode_and_texture_preferences_without_changing_spaces() {
+    let f = Fixture::new();
+    let state = State::from_root(f.0.clone());
+    let order = state.book_order.clone();
+    state.store.set_preference("notebook_icon_style", "journal").unwrap();
+    state.store.set_preference("sidebar_material_light",
+        r#"{"transparency":29,"grain":5,"mode":"Dark","colors":[{"hue":211,"saturation":58}]}"#).unwrap();
+    drop(state);
+    let mut rt = runtime(State::from_root(f.0.clone()), (1000., 736.));
+    let notes = rt.state.notes.clone();
+    assert!(rt.state.theme().is_dark());
+    assert_eq!(rt.state.sidebar_material.tint(false), crate::ui::c(0x1f2022));
+    tap(&mut rt, "settings");
+    for key in ["notebook-style-select", "look-open", "material-gallery", "look-color-field"] {
+        assert!(rt.find(key).is_none());
+    }
+    tap(&mut rt, "look-mode-light");
+    assert_eq!(rt.state.sidebar_material.tint(false), crate::ui::c(0xfffeff));
+    press(&mut rt, Key::Escape);
     assert!(rt.state.settings.is_none());
+    drop(rt);
+    let restored = State::from_root(f.0.clone());
+    assert!(!restored.store.preference("sidebar_material_light").unwrap().contains("transparency"));
+    assert_eq!(restored.sidebar_material.grain, 5);
+    assert!(!restored.theme().is_dark());
+    assert_eq!(restored.notes, notes);
+    assert_eq!(restored.book_order, order);
 }
 
 #[cfg(target_os = "windows")]
@@ -3881,31 +3996,16 @@ fn windows_welcome_frame_with_saved_grain_can_draw_before_the_gpu() {
 }
 
 #[test]
-fn legacy_glass_setting_respects_the_saved_transparency() {
+fn legacy_transparency_does_not_override_window_material() {
     let old = r#"{"transparency":75,"grain":3,"glass":true}"#;
     let material: crate::material::Settings = serde_json::from_str(old).unwrap();
-    assert!((material.opacity() - 0.37).abs() < 0.001);
-    assert!(serde_json::to_value(&material).unwrap().get("glass").is_none());
+    assert_eq!(material.grain, 3);
+    assert_eq!(material.coating_opacity(false), 0.38);
+    assert_eq!(material.sheet_opacity(false), 0.75);
+    let saved = serde_json::to_value(&material).unwrap();
+    assert!(saved.get("glass").is_none() && saved.get("transparency").is_none());
     assert_eq!(crate::platform::window_options().transparent, cfg!(target_os = "macos"));
-    assert_eq!(crate::i18n::Language::Chinese.text("透明度"), "透明度");
 }
-
-#[test]
-fn legacy_two_color_preferences_migrate_and_keep_their_rgb() {
-    let value:crate::material::Settings=serde_json::from_str(r#"{"transparency":7,"grain":7,"colors":[{"hue":211,"saturation":58},{"hue":185,"saturation":58}]}"#).unwrap();
-    assert_eq!(value.colors.len(),2);
-    for (tint,hue) in value.colors.into_iter().zip([211_f32,185.]) {
-        let c=tint.color(); let h=hue/60.;let chroma=0.58*0.28; let x=chroma*(1.-(h%2.-1.).abs());
-        let expected=[0.96-chroma,0.96-chroma+x,0.96].map(rune::color::srgb_decode);
-        for (actual,expected) in [c.r,c.g,c.b].into_iter().zip(expected) {assert!((actual-expected).abs()<0.035,"legacy color drift");}
-    }
-    assert!(serde_json::from_str::<crate::material::Tint>(r#"{"hue":500,"saturation":50}"#).is_err());
-    let white=crate::material::Tint::from_hex(0xffffff).color();
-    assert!(white.r>0.99 && white.g>0.99 && white.b>0.99);
-    let black=crate::material::Tint::from_hex(0).color();
-    assert!(black.r<0.001 && black.g<0.001 && black.b<0.001);
-}
-
 
 fn assert_dark_surfaces(rt: &Runtime<State>) {
     for e in rt.elements() {
@@ -3940,7 +4040,7 @@ fn rich_task_palette_tracks_appearance_and_keeps_check_contrast() {
 }
 
 #[test]
-fn dark_mode_covers_canvas_cards_settings_and_look() {
+fn dark_mode_covers_canvas_cards_and_settings() {
     for kind in [Kind::Text, Kind::Tasks, Kind::Code, Kind::Callout, Kind::Table, Kind::Shape] {
         let (_f, mut rt, _id) = isolated_block(kind, 1.);
         let before = rt.state.notes.clone();
@@ -3949,11 +4049,7 @@ fn dark_mode_covers_canvas_cards_settings_and_look() {
         assert_dark_surfaces(&rt);
         assert_eq!(rt.state.notes, before, "appearance must not mutate note data");
         tap(&mut rt, "settings");
-        tap(&mut rt, "look-open");
         assert_dark_surfaces(&rt);
-        let popover = rt.elements().into_iter().find(|e|e.key.as_deref()==Some("look-popover")).unwrap();
-        assert_eq!(popover.radius, 16.);
-        press(&mut rt, Key::Escape);
         for key in ["settings-tab-shortcuts", "settings-tab-data", "settings-tab-trash"] {
             tap(&mut rt, key);
             assert_dark_surfaces(&rt);
@@ -4005,20 +4101,6 @@ fn dark_document_formatting_and_popovers_keep_contrast() {
     }
 }
 
-
-#[test]
-fn dark_window_wash_preserves_pastel_chroma_instead_of_amplifying_it() {
-    let mut settings=crate::material::Settings::default();
-    settings.colors=vec![crate::material::Tint::from_hex(0xd7e8ff)];
-    settings.mode=crate::material::LookMode::Dark;
-    let tint=settings.colors[0];
-    let original_chroma=crate::material::Tint::gamut(tint.lightness as f32 / 100.,(tint.hue as f32).to_radians())*tint.saturation as f32/100.;
-    let c=settings.color(0,false);
-    let dark=crate::material::Tint::from_linear([c.r,c.g,c.b]);
-    let dark_chroma=crate::material::Tint::gamut(dark.lightness as f32 / 100.,(dark.hue as f32).to_radians())*dark.saturation as f32/100.;
-    assert!(dark.lightness<=35);
-    assert!((dark_chroma-original_chroma*0.6).abs()<0.004);
-}
 
 #[test]
 fn custom_notebook_dialog_validates_and_persists_empty_books_and_pages() {
@@ -4198,88 +4280,12 @@ fn notebook_deletion_save_conflict_keeps_notebook_and_content() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), "{\"external-change\":\"1\"}");
 }
 
-#[test]
-fn notebook_icon_style_switches_in_both_modes_and_persists_without_changing_notes() {
-    use crate::notebook_icons::Style;
-    let f = Fixture::new();
-    let mut state = State::from_root(f.0.clone());
-    assert_eq!(state.notebook_icon_style, Style::Pals);
-    assert_eq!(state.sidebar_material.colors, crate::material::PAPER_COLORS.map(crate::material::Tint::from_hex));
-    assert_eq!(crate::ui::page_surface(&state), 0xffffff);
-    state.choose_mode(WorkspaceMode::Document);
-    state.finish_edit();
-    let before = state.notes.clone();
-    let order = state.book_order.clone();
-    let mut rt = runtime(state,(1000.,800.));
-    tap(&mut rt,"settings");
-    rt.update(|_,tx|tx.scroll_into_view("notebook-style-select")); rt.frame(1.); tap(&mut rt,"notebook-style-select"); rt.resolve_popup(Some("color")).unwrap(); rt.frame(0.02);
-    assert_eq!(rt.state.notebook_icon_style,Style::Color);
-    tap(&mut rt,"notebook-style-select");
-    rt.resolve_popup(Some("ink")).unwrap(); rt.frame(0.02);
-    assert_eq!(rt.state.notebook_icon_style,Style::Ink);
-    tap(&mut rt,"notebook-style-select");
-    rt.resolve_popup(Some("journal")).unwrap(); rt.frame(0.02);
-    assert_eq!(rt.state.notebook_icon_style, Style::Journal);
-    tap(&mut rt, "notebook-style-select");
-    rt.resolve_popup(Some("monochrome")).unwrap();
-    rt.frame(0.02);
-    rt.update(|s,_| s.choose_mode(WorkspaceMode::Canvas));
-    assert_eq!(rt.state.notebook_icon_style,Style::Monochrome);
-    rt.update(|s,_| s.choose_mode(WorkspaceMode::Document));
-    assert_eq!(rt.state.notebook_icon_style,Style::Monochrome);
-    assert_eq!(rt.state.notes,before);
-    assert_eq!(rt.state.book_order,order);
-    drop(rt);
-    let state = State::from_root(f.0.clone());
-    assert_eq!(state.notebook_icon_style,Style::Monochrome);
-    let mut rt = runtime(state,(860.,660.));
-    tap(&mut rt,"settings");
-    // The setting can live below the fold in compact windows; selecting it still persists.
-    rt.update(|_, tx| tx.scroll_into_view("notebook-style-select"));
-    rt.frame(1.);
-    tap(&mut rt, "notebook-style-select");
-    rt.resolve_popup(Some("pals")).unwrap();
-    rt.frame(0.02);
-    assert_eq!(rt.state.store.preference("notebook_icon_style").as_deref(), Some("pals"));
-    drop(rt);
-    let state = State::from_root(f.0.clone());
-    assert_eq!(state.notebook_icon_style, Style::Pals);
-    for retired in ["paper", "solid"] {
-        state.store.set_preference("notebook_icon_style", retired).unwrap();
-        assert_eq!(State::from_root(f.0.clone()).notebook_icon_style, Style::Pals);
-    }
-}
-
-#[test]
-fn look_single_color_stays_solid_in_light_dark_and_transparency() {
-    use crate::material::{LookMode, Settings, Tint};
-    for rgb in [0xffffff, 0x000000, 0x808080, 0x74bfd6, 0xec8fbb] {
-        let mut material = Settings { colors: vec![Tint::from_hex(rgb)], ..Settings::default() };
-        for mode in [LookMode::Light, LookMode::Dark] {
-            material.mode = mode;
-            let opaque = material.surface_stops(false);
-            assert_eq!(opaque.len(), 2);
-            assert_eq!(opaque[0].1, opaque[1].1, "one color must not introduce artificial light and dark bands");
-            material.transparency = 70;
-            for ((_, before), (_, after)) in opaque.iter().zip(material.surface_stops(false)) {
-                assert_eq!([before.r, before.g, before.b], [after.r, after.g, after.b]);
-                assert!((after.a - 0.412).abs() < 0.001);
-            }
-            material.transparency = 0;
-        }
-        let dark = material.surface_stops(false);
-        material.mode = LookMode::Auto;
-        assert_eq!(material.surface_stops(true), dark);
-    }
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn native_window_material_follows_appearance_without_rewriting_saved_colors() {
     let f = Fixture::new();
     let mut state = State::from_root(f.0.clone());
     state.sidebar_material.mode = crate::material::LookMode::Auto;
-    state.sidebar_material.transparency = 38;
     let saved = state.sidebar_material.clone();
     let mut rt = runtime(state, (1280., 943.));
     let mut palettes = Vec::new();
@@ -4288,14 +4294,55 @@ fn native_window_material_follows_appearance_without_rewriting_saved_colors() {
         rt.frame(1.);
         let rune::SystemMaterial::WindowBackdrop(native) = rt.state.sidebar_material.native_backdrop(dark) else { panic!("native window material") };
         assert_eq!(native.is_dark(), dark);
-        assert!((native.opacity() - 0.62).abs() < 0.0001);
-        assert!(!native.is_glass());
+        assert_eq!(native.opacity(), if dark { 0.68 } else { 0.38 });
+        assert_eq!(native.is_glass(), !dark && objc2::runtime::AnyClass::get(c"NSGlassEffectView").is_some());
         palettes.push(native.colors());
         assert_eq!(rt.state.sidebar_material, saved);
         assert!(rt.find("window-material-veil").is_none(), "the veil belongs to AppKit, not Metal");
     }
     assert_eq!(palettes[0], palettes[2]);
     assert_ne!(palettes[0], palettes[1]);
+}
+
+#[test]
+fn window_glow_is_fixed_and_the_whole_workspace_uses_translucent_surfaces() {
+    for mode in [WorkspaceMode::Document, WorkspaceMode::Canvas] {
+        let f = Fixture::new();
+        let mut state = State::from_root(f.0.clone());
+        state.choose_mode(mode);
+        let mut rt = runtime(state, (1280., 943.));
+        let glow = rect(&rt, "window-glow");
+        let editor = rect(&rt, "editor-surface");
+        assert_eq!(rect(&rt, "sidebar-paper"), [0., 0., editor[0], editor[3]]);
+        assert!(glow[2] > editor[0] && glow[2] < 1280.);
+        assert!(rt.instances.iter().any(|i| i.params[1] == rune::render::KIND_RADIAL));
+        let elements = rt.elements();
+        let get = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+        let sheet = get("editor-surface");
+        let paper = get("sidebar-paper");
+        assert!(paper.inert && paper.fill.a > 0. && paper.fill.a < sheet.fill.a);
+        assert!(sheet.fill.a > 0.6 && sheet.fill.a < 1.);
+        assert_eq!(sheet.opacity, 1.);
+        let inner = if mode == WorkspaceMode::Canvas { "canvas" } else { "canvas-pane" };
+        for key in ["sidebar", "note-list", "editor-top-bar", inner] {
+            assert_eq!(get(key).fill.a, 0., "{key} must not cover the shared backdrop");
+        }
+        rt.update(|s, tx| { s.pane_widths.documents = Some(440.); tx.instant(); });
+        rt.frame(1.);
+        assert_eq!(rect(&rt, "sidebar-paper")[2], rect(&rt, "editor-surface")[0]);
+        tap(&mut rt, "toggle-sidebar");
+        rt.frame(1.);
+        assert_eq!(rect(&rt, "window-glow"), glow);
+        assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("sidebar-paper") && e.visible[2] < 0.1));
+        rt.update(|s, tx| {
+            s.set_look_mode(crate::material::LookMode::Dark);
+            tx.instant();
+        });
+        rt.frame(1.);
+        assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("window-glow")));
+        assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("sidebar-paper")));
+        assert_eq!(crate::ui::content_sheet(&rt.state).a, 0.73);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -4349,7 +4396,7 @@ fn sidebar_toggle_animates_and_reverses_without_remounting_the_editor() {
         assert!((rect(&rt, pane)[0] - before[0]).abs() < 0.1);
         tap(&mut rt, "toggle-sidebar");
         for _ in 0..30 { rt.frame(0.02); }
-        assert!((rect(&rt, pane)[0] - crate::ui::WINDOW_INSET).abs() < 0.1);
+        assert!(rect(&rt, pane)[0].abs() < 0.1);
         let hidden = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("settings")).unwrap();
         assert!(hidden.visible[2] < 0.1, "hidden controls must be clipped");
         rt.update(|_, tx| tx.focus("settings", false));
@@ -4567,7 +4614,7 @@ fn assert_overlay_exiting(rt: &mut Runtime<State>, key: &str) {
 }
 
 #[test]
-fn all_library_dialogs_and_look_animate_open_close_and_remain_keyboard_safe() {
+fn all_library_dialogs_animate_open_close_and_remain_keyboard_safe() {
     for dark in [false, true] {
         let f = Fixture::new(); let mut s = State::from_root(f.0.clone());
         s.sidebar_material.mode = if dark { crate::material::LookMode::Dark } else { crate::material::LookMode::Light };
@@ -4591,19 +4638,9 @@ fn all_library_dialogs_and_look_animate_open_close_and_remain_keyboard_safe() {
             assert_eq!(rt.state.notes,before,"cancelling overlays never mutates documents");
         }
         tap(&mut rt,"settings"); rt.frame(1.);
-        // The material studio is embedded; on compact windows its palette button is below the fold.
-        rt.update(|_, tx| tx.scroll_to_instant("settings-appearance-scroll", 0., 400.));
-        rt.frame(0.1);
-        tap(&mut rt,"look-open");
-        assert_overlay_entering(&mut rt,"look-popover");
-        press(&mut rt,Key::Escape); assert_overlay_exiting(&mut rt,"look-popover");
-        assert!(rt.state.settings.is_some());
-        rt.set_system_reduced_motion(true); tap(&mut rt,"look-open"); rt.frame(0.02);
-        let pop = rt.elements().into_iter().find(|e|e.key.as_deref()==Some("look-popover")).unwrap();
-        assert!(pop.opacity > 0. && pop.opacity < 1.);
-        let reduced_rect = pop.rect; rt.frame(0.5);
-        assert_eq!(rect(&rt,"look-popover"), reduced_rect, "reduced motion keeps the fade but removes travel");
-        press(&mut rt,Key::Escape); assert_overlay_exiting(&mut rt,"look-popover");
+        assert!(rt.find("look-open").is_none());
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.settings.is_none());
     }
 }
 
@@ -4639,79 +4676,21 @@ fn document_overlay_family_animates_and_stays_inside_editor() {
 
 
 #[test]
-fn material_studio_preserves_settings_and_validates_custom_colors() {
-    let f=Fixture::new(); let mut rt=runtime(State::from_root(f.0.clone()),(1280.,943.));
-    let notes=rt.state.notes.clone();
-    rt.update(|s,tx|{s.sidebar_material.grain=17;s.sidebar_material.transparency=24;s.set_look_mode(crate::material::LookMode::Dark);tx.instant();});
-    tap(&mut rt,"settings"); tap(&mut rt,"material-paper");
-    assert_eq!(rt.state.sidebar_material.grain,17);
-    assert_eq!(rt.state.sidebar_material.transparency,24);
-    assert_eq!(rt.state.sidebar_material.colors,[0xf4f5f5,0xfbfaf8].map(crate::material::Tint::from_hex));
-    assert_eq!(State::from_root(f.0.clone()).sidebar_material,rt.state.sidebar_material);
-    assert_dark_surfaces(&rt);
-    let original=rt.state.sidebar_material.clone();
-    tap(&mut rt,"look-chip-0");
-    rt.update(|s,tx|{s.look.color_input=rune::TextEdit::new("#bad-value");tx.focus("look-hex-0",false);});
-    press(&mut rt,Key::Enter);
-    assert!(rt.state.look.color_error);
-    assert_eq!(rt.state.sidebar_material,original,"invalid input cannot change persisted material");
-    assert!(rt.elements().iter().any(|e|e.key.as_deref()==Some("look-color-error")));
-    press(&mut rt,Key::Backspace);
-    assert!(!rt.state.look.color_error,"editing clears the stale validation message");
-    rt.update(|s,tx|{s.look.color_input=rune::TextEdit::new("#DCE8F3");tx.focus("look-hex-0",false);});
-    press(&mut rt,Key::Enter);
-    assert!(!rt.state.look.color_error);
-    assert_eq!(rt.state.sidebar_material.colors[0],crate::material::Tint::from_hex(0xdce8f3));
-    assert_eq!(State::from_root(f.0.clone()).sidebar_material,rt.state.sidebar_material);
-    tap(&mut rt,"look-chip-1"); press(&mut rt,Key::Escape);
-    assert!(rt.state.settings.is_some(),"Escape from hex editing only cancels that editor");
-    assert!(rt.state.look.editing_color.is_none());
-    tap(&mut rt,"look-add"); assert_eq!(rt.state.sidebar_material.colors.len(),3);
-    let colors=rt.state.sidebar_material.colors.clone();tap(&mut rt,"look-add");assert_eq!(rt.state.sidebar_material.colors,colors);
-    tap(&mut rt,"look-reset");
-    assert_eq!(rt.state.sidebar_material,crate::material::Settings{mode:crate::material::LookMode::Dark,..Default::default()});
-    assert_eq!(rt.state.notes,notes);
-}
-
-#[test]
-fn material_studio_controls_fit_both_languages_and_dark_light() {
-    for width in [640.,1000.,1280.,1440.] {
-        for english in [false,true] {
-            for dark in [false,true] {
-                let f=Fixture::new();let mut s=State::from_root(f.0.clone());
-                // Exercise all three color inputs even though the default uses two colors.
-                s.sidebar_material.colors=crate::material::reference_colors();
-                s.language=if english {crate::i18n::Language::English}else{crate::i18n::Language::Chinese};
-                s.sidebar_material.mode=if dark{crate::material::LookMode::Dark}else{crate::material::LookMode::Light};
-                let mut rt=runtime(s,(width,943.));tap(&mut rt,"settings");rt.frame(1.);
-                let content=rect(&rt,"settings-content");
-                for key in ["material-gallery","material-porcelain","material-warm-white","material-dawn","material-mist","material-custom","look-field-drag","look-chip-2","look-add","look-mode-auto","language-select","notebook-style-select"] {
-                    let r=rect(&rt,key);
-                    assert!(r[0]>=content[0]-1. && r[0]+r[2]<=content[0]+content[2]+1.,"{width}/{english}/{dark}: {key} {r:?} outside {content:?}");
+fn unified_appearance_controls_fit_both_languages_and_display_modes() {
+    for english in [true, false] {
+        for width in [860., 1280.] {
+            let f = Fixture::new();
+            let mut state = State::from_root(f.0.clone());
+            state.language = if english { crate::i18n::Language::English } else { crate::i18n::Language::Chinese };
+            let mut rt = runtime(state, (width, 736.));
+            tap(&mut rt, "settings");
+            for key in ["look-mode-dark", "look-mode-light", "look-mode-auto"] {
+                tap(&mut rt, key);
+                let content = rect(&rt, "settings-content");
+                for control in [key, "sidebar-grain", "language-select"] {
+                    let r = rect(&rt, control);
+                    assert!(r[0] >= content[0] && r[0] + r[2] <= content[0] + content[2] + 1.);
                 }
-                let studio=rect(&rt,"material-studio");
-                let more=rect(&rt,"look-open");
-                assert!((more[0]-studio[0]).abs()<1.,"More colors belongs at the left content edge");
-                for i in 0..3 {
-                    let chip_key=format!("look-chip-{i}");
-                    rt.update(|_,tx|tx.scroll_into_view(chip_key.clone()));rt.frame(1.);
-                    let before=rect(&rt,&chip_key);
-                    let value=rt.state.sidebar_material.colors[i].color().hex()[..7].to_uppercase();
-                    tap(&mut rt,&chip_key);rt.frame(0.2);
-                    let input=rt.elements().into_iter().find(|e|e.key.as_deref()==Some(&format!("look-hex-{i}"))).unwrap_or_else(||panic!("missing editor: {width}/{english}/{dark}/{i}"));
-                    assert_eq!(input.text.as_deref(),Some(value.as_str()));
-                    assert_eq!(input.text_color,Some(crate::ui::c(crate::ui::theme_ink(rt.state.theme()))),"HEX text must remain readable after entering edit mode");
-                    assert_eq!(rect(&rt,&chip_key),before,"editing must not resize the color chip");
-                    assert!(input.rect[0]>=before[0] && input.rect[0]+input.rect[2]<=before[0]+before[2]);
-                    assert!(input.rect[2]>=55.,"six hex digits and # must fit: {width}/{english}/{dark}/{i}: {:?}",input.rect);
-                    press(&mut rt,Key::Escape);
-                }
-                rt.update(|_,tx|tx.scroll_into_view("look-open"));rt.frame(1.);
-                let more=rect(&rt,"look-open");
-                tap(&mut rt,"look-open");rt.frame(0.5);
-                assert!((rect(&rt,"look-popover")[0]-more[0]).abs()<1.,"palette popover aligns with its left trigger");
-                press(&mut rt,Key::Escape);rt.frame(0.5);
-                if dark{assert_dark_surfaces(&rt);}
             }
         }
     }
@@ -4733,87 +4712,10 @@ fn native_window_palette_is_independent_of_window_and_sidebar_size() {
     }
 }
 
-
 #[test]
-fn dark_gradient_keeps_equally_pale_color_and_neutral_stops_at_one_lightness() {
-    use crate::material::{LookMode, Settings, Tint};
-    fn lightness(c: rune::Color) -> f32 {
-        let l = (0.41222147*c.r+0.53633255*c.g+0.051445995*c.b).cbrt();
-        let m = (0.2119035*c.r+0.6806995*c.g+0.10739696*c.b).cbrt();
-        let s = (0.08830246*c.r+0.28171885*c.g+0.6299787*c.b).cbrt();
-        0.21045426*l+0.7936178*m-0.004072047*s
-    }
-    let green = Tint { hue:115, saturation:50, lightness:93 };
-    let pink = Tint { hue:26, saturation:54, lightness:95 };
-    for colors in [vec![green,pink],vec![pink,green],vec![green,pink,Tint::default()]] {
-        let settings = Settings {colors, mode:LookMode::Dark, ..Settings::default()};
-        let saved = settings.clone();
-        let stops: Vec<_> = (0..settings.colors.len()).map(|i|lightness(settings.color(i,false))).collect();
-        assert!(stops.iter().all(|l|(l-0.35).abs()<0.001),"one dark tone across the palette: {stops:?}");
-        for (i,tint) in settings.colors.iter().enumerate() {
-            let light = Settings {mode:LookMode::Light, ..settings.clone()};
-            assert_eq!(light.color(i,true),tint.color(),"day colors remain untouched");
-        }
-        assert_eq!(settings,saved,"derived colors must not rewrite saved colors");
-    }
-    let mut gray = Settings {colors:vec![Tint::default()], mode:LookMode::Dark, ..Settings::default()};
-    assert!((lightness(gray.color(0,false))-0.24).abs()<0.001);
-    gray.colors[0] = Tint {hue:26,saturation:0,lightness:95};
-    let mut previous=lightness(gray.color(0,false));
-    for saturation in 1..=100 {
-        gray.colors[0].saturation=saturation;
-        let next=lightness(gray.color(0,false));
-        assert!((next-previous).abs()<0.005,"adjacent picker values must not jump brightness at {saturation}: {previous}->{next}");
-        previous=next;
-    }
-}
-
-
-#[cfg(target_os = "macos")]
-#[test]
-fn look_drag_crosses_neutral_without_jumping_the_window_coating() {
-    use crate::material::{LookMode, Settings, Tint};
-    for transparency in [0, 75] {
-        for chosen in [0,1] {
-            let f=Fixture::new();
-            let mut state=State::from_root(f.0.clone());
-            state.sidebar_material=Settings {colors:vec![
-                Tint{hue:115,saturation:50,lightness:93},
-                Tint{hue:26,saturation:54,lightness:95},
-            ],mode:LookMode::Dark,transparency,..Settings::default()};
-            let mut rt=runtime(state,(1280.,943.));tap(&mut rt,"settings");rt.frame(1.);
-            let original=rt.state.sidebar_material.clone();
-            let [x,y,w,h]=rect(&rt,&format!("look-color-{chosen}"));
-            let start=[x+w/2.,y+h/2.];
-            let field=rect(&rt,"look-field-drag");
-            let center=[field[0]+field[2]/2.,field[1]+field[3]/2.];
-            let end=[center[0]*2.-start[0],center[1]*2.-start[1]];
-            let mut previous=rt.state.sidebar_material.native_backdrop(false);
-            let mut largest=0.0f32;
-            rt.pointer_down(start[0],start[1]);rt.frame(0.016);
-            for step in 1..=400 {
-                let t=step as f32/400.;
-                rt.pointer_move(start[0]+(end[0]-start[0])*t,start[1]+(end[1]-start[1])*t);
-                rt.frame(0.016);
-                let next=rt.state.sidebar_material.native_backdrop(false);
-                let (rune::SystemMaterial::WindowBackdrop(a),rune::SystemMaterial::WindowBackdrop(b))=(previous,next) else {panic!("native backdrop")};
-                let jump=a.colors().iter().flatten().zip(b.colors().iter().flatten()).map(|(a,b)|(a-b).abs()).fold((a.opacity()-b.opacity()).abs(),f32::max);
-                largest=largest.max(jump);
-                assert!(jump<0.035,"subpixel drag must stay continuous: transparency={transparency}, chosen={chosen}, step={step}, jump={jump}, colors={:?}",rt.state.sidebar_material.colors);
-                previous=next;
-            }
-            rt.pointer_up(end[0],end[1]);rt.frame(0.1);
-            assert_ne!(rt.state.sidebar_material.colors,original.colors);
-            assert_eq!(State::from_root(f.0.clone()).sidebar_material,rt.state.sidebar_material);
-            println!("transparency={transparency}, chosen={chosen}, maximum channel/opacity step={largest}");
-        }
-    }
-}
-
-#[test]
-fn appearance_accents_keep_contrast_for_custom_hues_and_both_modes() {
-    use crate::ui::{accent, accent_soft, accent_on_dark, c, editor_colors, theme_ink};
-    use crate::material::{Tint, LookMode};
+fn appearance_accents_keep_contrast_in_both_modes() {
+    use crate::ui::{accent, accent_soft, c, editor_colors, theme_ink};
+    use crate::material::LookMode;
     let f = Fixture::new();
     let mut s = State::from_root(f.0.clone());
     let contrast = |a: rune::Color, b: rune::Color| {
@@ -4822,37 +4724,20 @@ fn appearance_accents_keep_contrast_for_custom_hues_and_both_modes() {
     };
     for mode in [LookMode::Light, LookMode::Dark] {
         s.sidebar_material.mode = mode;
-        for hue in (0..360).step_by(15) {
-            for saturation in [0, 30, 100] {
-                s.sidebar_material.colors = vec![Tint { hue, saturation, lightness: 95 }];
-                let a = c(accent(&s));
-                for surface in [editor_colors(s.theme()).page, editor_colors(s.theme()).raised, editor_colors(s.theme()).inset] {
-                    assert!(contrast(a,c(surface)) >= 4.5, "accent {hue}/{saturation} on {surface:x}");
-                }
-                assert!(contrast(a, c(accent_soft(&s))) >= 4.5, "selected menu text {hue}/{saturation}");
-                assert!(contrast(c(theme_ink(s.theme())),c(accent_soft(&s))) >= 4.5);
-                assert!(contrast(c(accent_on_dark(&s)), c(0x1b1f2a)) >= 4.5);
-                let kit = crate::ui::kit(&s);
-                assert_eq!(kit.c.border_focus, a);
-                assert_eq!(kit.c.bg_accent, a);
-                assert_eq!(kit.c.text_accent, a);
-                let stable = accent(&s);
-                s.sidebar_material.colors.push(Tint::from_hex(0xee44aa));
-                assert_eq!(accent(&s),stable,"secondary gradient stops do not alter the interaction hue");
-            }
+        let a = c(accent(&s));
+        for surface in [editor_colors(s.theme()).page, editor_colors(s.theme()).raised, editor_colors(s.theme()).inset] {
+            assert!(contrast(a,c(surface)) >= 4.5, "accent on {surface:x}");
         }
+        assert!(contrast(a, c(accent_soft(&s))) >= 4.5, "selected menu text");
+        assert!(contrast(c(theme_ink(s.theme())),c(accent_soft(&s))) >= 4.5);
+        let kit = crate::ui::kit(&s);
+        assert_eq!(kit.c.border_focus, a);
+        assert_eq!(kit.c.bg_accent, a);
+        assert_eq!(kit.c.text_accent, a);
+        let surface = s.sidebar_material.tint(false);
+        assert!(contrast(c(crate::ui::nav_ink(&s)), surface) >= 4.5);
+        assert!(contrast(c(crate::ui::nav_muted(&s)), surface) >= 4.5);
     }
-    s.sidebar_material.colors = crate::material::SAND_COLORS.map(Tint::from_hex).to_vec();
-    let warm = c(accent(&s));
-    assert!(warm.r > warm.b, "apricot must not inherit a blue interaction accent");
-    s.sidebar_material.mode = LookMode::Light;
-    s.sidebar_material.colors = crate::material::PORCELAIN_COLORS.map(Tint::from_hex).to_vec();
-    assert!(contrast(c(accent(&s)), c(0xffffff)) >= 12.0, "porcelain white uses crisp graphite accent");
-    s.sidebar_material.colors = crate::material::WARM_WHITE_COLORS.map(Tint::from_hex).to_vec();
-    assert!(s.sidebar_material.is_warm_white());
-    assert!(crate::ui::nav_selection_border(&s).is_some());
-    assert!(crate::ui::page_surface_border(&s).is_some());
-    assert!(contrast(c(accent(&s)), c(0xffffff)) >= 12.0, "warm white uses crisp graphite accent");
 }
 
 
@@ -4881,7 +4766,11 @@ fn page_creation_toolbar_and_tree_disclosure_geometry() {
             let create = rect(&rt, "editor-new-page");
             let marker = rect(&rt, &format!("page-marker-{root}"));
             let nested = rect(&rt, &format!("page-marker-{child}"));
-            assert!((center(search) - center(marker)).abs() < 0.1, "search aligns with the page-icon column");
+            let heading = rect(&rt, "notes-heading");
+            assert_eq!(heading[0], marker[0]);
+            assert_eq!(&marker[2..], &[18., 18.]);
+            assert_eq!(nested[1] - marker[1], 31.);
+            assert!(heading[0] + heading[2] <= search[0]);
             assert!(rt.find("new-page-inline").is_none());
             let more = rect(&rt, if mode == WorkspaceMode::Canvas { "canvas-more" } else { "doc-more" });
             assert!(create[0] + create[2] < more[0]);
@@ -4961,7 +4850,7 @@ fn new_page_notebook_select_routes_creation_and_preserves_cancel() {
 }
 
 #[test]
-fn sidebar_footer_and_settings_return_align_to_content_bottom_edge() {
+fn sidebar_footer_and_settings_return_keep_bottom_padding() {
     for size in [(800., 600.), (1420., 1046.)] {
         let f = Fixture::new();
         let mut s = State::from_root(f.0.clone());
@@ -4972,16 +4861,15 @@ fn sidebar_footer_and_settings_return_align_to_content_bottom_edge() {
             rt.update(|s,_|s.select_note(note));
             rt.frame(0.5);
             let edge = bottom(rect(&rt, "editor-surface"));
-            assert!((bottom(rect(&rt,"settings"))-edge).abs() < 0.1);
+            assert_eq!(bottom(rect(&rt, "settings")), edge - crate::ui::WINDOW_INSET);
             for key in ["settings", "new-notebook"] {
                 let button = rect(&rt, key);
                 let glyph = rect(&rt, &format!("{key}-glyph"));
-                for axis in 0..2 {
-                    assert!((button[axis] + button[axis + 2] / 2. - glyph[axis] - glyph[axis + 2] / 2.).abs() < 0.1,
-                        "footer glyph must remain centered inside its button on both axes");
-                }
+                let caption = rect(&rt, &format!("{key}-label"));
+                assert!(glyph[0] + glyph[2] < caption[0]);
+                assert!((button[1] + button[3] / 2. - glyph[1] - glyph[3] / 2.).abs() < 0.1);
             }
-            assert_eq!(edge, size.1 - crate::ui::WINDOW_INSET);
+            assert_eq!(edge, size.1);
         }
         tap(&mut rt,"settings");
         rt.frame(0.5);
@@ -6140,7 +6028,10 @@ fn integrated_windows_chrome_reserves_caption_space_and_keeps_toolbar_actions() 
                     rt.update(|s, tx| { s.sidebar_collapsed = collapsed; tx.instant(); });
                     rt.frame(1.);
                     let page = rect(&rt, "editor-surface");
-                    assert!(page[1] >= chrome.height);
+                    assert_eq!(page[1], 0.);
+                    assert_eq!(page[0] + page[2], width);
+                    assert_eq!(page[3], 736.);
+                    assert!(rect(&rt, "editor-viewport")[1] >= chrome.height);
                     for key in ["editor-new-page", if mode == WorkspaceMode::Document { "doc-more" } else { "canvas-more" }] {
                         let r = rect(&rt, key);
                         assert!(r[0] + r[2] < width - chrome.trailing, "{key}: {r:?}");

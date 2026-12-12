@@ -109,7 +109,6 @@ pub struct State {
     pub updater: crate::update::Updater,
     pub editor: crate::editor_sessions::Sessions,
     pub language: crate::i18n::Language,
-    pub notebook_icon_style: crate::notebook_icons::Style,
     pub pending_document_save: Option<(std::time::Instant, std::time::Instant)>,
     pub document_save_failed: bool,
     pub nav_focus: Option<String>,
@@ -152,7 +151,6 @@ pub struct State {
     #[cfg(target_os = "windows")]
     pub gpu_presented: bool,
     pub sidebar_material: crate::material::Settings,
-    pub look: crate::look::Editor,
     pub doc_options_open: bool,
     pub doc_options_anchor: [f32; 4],
     pub page_menu: Option<PageMenu>,
@@ -186,10 +184,7 @@ impl Drop for State {
 
 impl State {
     pub fn theme(&self) -> Theme {
-        if self.sidebar_material.mode == crate::material::LookMode::Dark
-            || (self.sidebar_material.mode == crate::material::LookMode::Auto
-                && self.system_dark.get())
-        {
+        if self.sidebar_material.is_dark(self.system_dark.get()) {
             Theme::Dark
         } else {
             Theme::Light
@@ -240,14 +235,8 @@ impl State {
                 let value: crate::material::Settings = serde_json::from_str(&raw)
                     .expect("sidebar_material must contain valid saved appearance settings");
                 assert!(
-                    value.transparency <= 100
-                        && value.grain <= 100
-                        && (1..=3).contains(&value.colors.len())
-                        && value
-                            .colors
-                            .iter()
-                            .all(|c| c.hue <= 360 && c.saturation <= 100 && c.lightness <= 100),
-                    "saved sidebar percentages must be in 0..=100"
+                    value.grain <= 100,
+                    "saved grain must be in 0..=100"
                 );
                 value
             }
@@ -305,13 +294,9 @@ impl State {
             }
             None => std::collections::BTreeSet::new(),
         };
-        let notebook_icon_style = crate::notebook_icons::Style::from_preference(
-            store.preference("notebook_icon_style").as_deref(),
-        );
         let mut state = Self {
             editor: Default::default(),
             language,
-            notebook_icon_style,
             pane_widths,
             pane_resize: None,
             pane_hover: None,
@@ -352,7 +337,6 @@ impl State {
             #[cfg(target_os = "windows")]
             gpu_presented: false,
             sidebar_material,
-            look: crate::look::Editor::default(),
             doc_options_open: false,
             doc_options_anchor: [0.; 4],
             page_menu: None,
@@ -960,15 +944,11 @@ impl State {
                 .map(|key| SettingsReturnFocus::Native(key.to_owned()))
         };
         self.finish_edit();
-        self.look.editing_color = None;
-        self.look.color_error = false;
-        self.look.opened_transparency = self.sidebar_material.transparency;
         self.settings = Some(SettingsPage::Appearance);
         tx.focus("settings-back", false);
     }
     pub fn close_settings(&mut self, tx: &mut rune::Tx) {
         self.settings = None;
-        self.look.open = false;
         if let Some(n) = self.note() {
             self.pending_scroll = Some(n.pan);
         }
@@ -1340,18 +1320,6 @@ impl State {
             Err(error) => self.message = Some(format!("{}: {error}", self.tr("保存失败"))),
         }
     }
-    pub fn set_notebook_icon_style(&mut self, style: crate::notebook_icons::Style) {
-        if self.notebook_icon_style == style {
-            return;
-        }
-        match self
-            .store
-            .set_preference("notebook_icon_style", style.key())
-        {
-            Ok(()) => self.notebook_icon_style = style,
-            Err(error) => self.message = Some(format!("{}: {error}", self.tr("保存失败"))),
-        }
-    }
     pub fn set_language(&mut self, language: crate::i18n::Language) {
         match self.store.set_preference("ui_language", language.key()) {
             Ok(()) => self.language = language,
@@ -1367,7 +1335,7 @@ impl State {
         }
         crate::library_data::english_space_name(key)
     }
-    pub fn focus_page_rename(&mut self, id: &str, tx: &mut rune::Tx) {
+    pub fn reveal_page(&mut self, id: &str, tx: &mut rune::Tx) {
         if self.sidebar_collapsed {
             self.toggle_sidebar();
         }
@@ -1375,8 +1343,11 @@ impl State {
             self.tree_expanded.insert(ancestor);
         }
         tx.scroll_into_view(format!("page-row-{id}"));
-        tx.focus("rename-field", false);
         tx.animated();
+    }
+    pub fn focus_page_rename(&mut self, id: &str, tx: &mut rune::Tx) {
+        self.reveal_page(id, tx);
+        tx.focus("rename-field", false);
     }
     pub fn begin_rename(&mut self, target: RenameTarget) {
         self.finish_edit();

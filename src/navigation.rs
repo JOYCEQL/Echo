@@ -6,60 +6,76 @@ use crate::{
 };
 use rune::{Cursor, El, Phase, PopupItem, PopupMenu, ScrollSpec, Transition, Tx, col, el, row};
 
-// AppKit keeps its native button pitch: the three controls need a full 84 pt rail.
-pub const RAIL_WIDTH: f32 = 84.;
+pub const RAIL_WIDTH: f32 = 168.;
+pub(crate) const RAIL_INSET: f32 = 14.;
+pub(crate) const ROW_GAP: f32 = 1.;
+pub(crate) const ROW_RADIUS: f32 = 9.;
+const LIST_TOP: f32 = 6.;
 // Shared page-navigation grid: disclosure gutter, marker and title stay aligned.
-pub const PAGE_GUTTER: f32 = 4.;
+pub const PAGE_GUTTER: f32 = 10.;
 pub const PAGE_ROW_PADDING: f32 = 16.;
 pub const PAGE_DISCLOSURE: f32 = 12.;
 pub const PAGE_GAP: f32 = 2.;
 pub const PAGE_MARKER: f32 = 18.;
-pub const PAGE_TITLE_GAP: f32 = 6.;
-pub const PAGE_ROW_HEIGHT: f32 = 34.;
-pub const PAGE_ROW_PITCH: f32 = PAGE_ROW_HEIGHT + 2.;
-// Center the 28pt search target on the page-icon column.
-const PAGE_HEADER_LEFT: f32 = PAGE_GUTTER + PAGE_ROW_PADDING + PAGE_MARKER / 2. - 14.;
-const PAGE_HEADER_RIGHT: f32 = 8.;
-
-
-pub fn page_marker(s: &State, format: crate::doc_core::NoteFormat) -> El {
+pub const PAGE_TITLE_GAP: f32 = 10.;
+pub const PAGE_ROW_HEIGHT: f32 = 30.;
+pub const PAGE_ROW_PITCH: f32 = PAGE_ROW_HEIGHT + ROW_GAP;
+pub fn page_marker(s: &State, note: &crate::model::Note, has_children: bool) -> El {
+    let format = note.format;
     let document = format == crate::doc_core::NoteFormat::Document;
-    let marker = match s.notebook_icon_style {
-        crate::notebook_icons::Style::Monochrome => {
-            el().size(PAGE_MARKER, PAGE_MARKER).min_w(PAGE_MARKER).min_h(PAGE_MARKER).center().inert()
-                .child(s.notebook_icon_style.page_icon(&s.page_icons, format, 17., crate::ui::nav_muted(s)))
-        }
-        _ => s.page_icons.render(format, PAGE_MARKER),
+    let ink = crate::ui::nav_icon(s.theme());
+    let marker = if has_children {
+        let folder = if s.tree_expanded.contains(&note.id) { &FOLDER_OPEN } else { &FOLDER };
+        ico(folder, PAGE_MARKER).color(c(ink))
+    } else {
+        crate::notebook_icons::page_icon(format, PAGE_MARKER, ink)
     };
-    marker.help(s.tr(if document { "结构化文档" } else { "自由画布" }))
+    el().size(PAGE_MARKER, PAGE_MARKER).center().inert().child(marker)
+        .help(s.tr(if document { "结构化文档" } else { "自由画布" }))
 }
-const RAIL_ACTION_SIZE: f32 = crate::ui::BOTTOM_CONTROL_HEIGHT;
-pub(crate) const RAIL_GLYPH_SIZE: f32 = 16.;
+
+pub(crate) const RAIL_GLYPH_SIZE: f32 = 18.;
+
+pub(crate) fn rail_row(key: &str) -> El {
+    row().key(key).w_full().h(PAGE_ROW_HEIGHT)
+        .px(7.).gap(PAGE_TITLE_GAP).radius(ROW_RADIUS).center_y()
+}
 
 pub(crate) fn rail_action(key: &str, title: &str) -> El {
-    el().key(key).size(RAIL_ACTION_SIZE, RAIL_ACTION_SIZE)
-        .radius(8.).center().label(title).help(title)
+    rail_row(key).label(title).help(title)
 }
-fn icon_button(s: &State, key: &str, title: &str, glyph: &'static rune::Icon) -> El {
+fn rail_button(s: &State, key: &str, title: &str, glyph: &'static rune::Icon) -> El {
     rail_action(key, title).cursor(Cursor::Pointer).focusable(true).role("button")
         .hover(crate::ui::nav_hover(s))
-        .child(ico(glyph, RAIL_GLYPH_SIZE).key(format!("{key}-glyph")).color(c(crate::ui::nav_muted(s))))
+        .child(ico(glyph, RAIL_GLYPH_SIZE).key(format!("{key}-glyph")).color(c(crate::ui::nav_icon(s.theme()))))
+        .child(label(title, 13., 430., crate::ui::nav_label(s, false)).key(format!("{key}-label")).truncate())
 }
 pub fn search_button(s: &State) -> El {
-    icon_button(s, "open-search", s.tr("搜索笔记 · ⌘K"), &SEARCH)
-        .size(28., 28.)
+    el().key("open-search").size(28., 28.).radius(7.).center()
+        .cursor(Cursor::Pointer).focusable(true).role("button")
+        .label(s.tr("搜索笔记 · ⌘K")).hover(crate::ui::nav_hover(s))
+        .child(ico(&SEARCH, RAIL_GLYPH_SIZE).color(c(crate::ui::nav_icon(s.theme()))))
         .help(s.tr("搜索标题或正文…"))
         .on_press_tx(crate::library_ui::open_search)
 }
 fn pages_header(s: &State) -> El {
     let mut header = row().key("pages-header").w_full().h(crate::ui::CHROME_HEIGHT)
-        .pl(PAGE_HEADER_LEFT).pr(PAGE_HEADER_RIGHT).gap(6.).center_y().window_drag();
+        .pl(PAGE_GUTTER + PAGE_ROW_PADDING).pr(PAGE_GUTTER).gap(4.).center_y().window_drag();
     if !s.sidebar_collapsed {
-        header = header.child(search_button(s));
-        header = header.child(if matches!(s.renaming, Some(RenameTarget::Book(_))) {
-            crate::ui::rename_input(s).grow(1.).min_w(0.)
-        } else { el().grow(1.) });
-        header = header.child(sidebar_toggle(s));
+        let stacked = s.pane_widths.stacked;
+        let tip = s.tr(if stacked { "切换到三栏布局" } else { "切换到两栏布局" });
+        header = header
+            .child(if stacked { el().grow(1.) } else {
+                label(s.tr("笔记"), 13., 570., crate::ui::nav_ink(s))
+                    .key("notes-heading").grow(1.).min_w(0.).truncate()
+            })
+            .child(search_button(s))
+            .child(el().key("toggle-layout").size(28., 28.).radius(7.).center()
+                .cursor(Cursor::Pointer).focusable(true).role("button")
+                .label(tip).help(tip).hover(crate::ui::nav_hover(s))
+                .child(crate::notebook_icons::layout_switch(s.theme(), stacked))
+                .keeps_text_selection().on_press_tx(crate::panes::toggle_layout))
+            .child(sidebar_toggle(s));
     }
     header
 }
@@ -68,7 +84,7 @@ pub fn sidebar_toggle(s: &State) -> El {
         .cursor(Cursor::Pointer).focusable(true).role("button")
         .label(if s.sidebar_collapsed { s.tr("展开侧边栏 · ⌘\\") } else { s.tr("收起侧边栏 · ⌘\\") })
         .hover(crate::ui::nav_hover(s))
-        .child(ico(&SIDEBAR_LEFT, 19.).color(c(crate::ui::nav_muted(s))))
+        .child(ico(&SIDEBAR_LEFT, RAIL_GLYPH_SIZE).color(c(crate::ui::nav_icon(s.theme()))))
         .keeps_text_selection()
         .on_press_tx(|s: &mut State, tx| { s.toggle_sidebar(); tx.animated(); })
 }
@@ -82,185 +98,219 @@ pub(crate) fn switch_surface(key: String, content: El) -> El {
             rune::Spring::new(0.18, 0.), rune::Spring::new(0.10, 0.))))
         .child(content)
 }
-pub fn rail(s: &State, width: f32, height: f32) -> El {
-    const BOOK_HEIGHT: f32 = 58.;
-    const BOOK_GAP: f32 = 6.;
-    let mut books = col().key("notebook-items").w_full().gap(BOOK_GAP);
-    if let Some(i) = s.book_order.iter().position(|book| book == &s.book) {
-        books = books.child(crate::ui::selection_plate(s, "space-selection",
-            [0., i as f32 * (BOOK_HEIGHT + BOOK_GAP), width - 20., BOOK_HEIGHT], 10.));
+fn space_item(s: &State, i: usize, item_width: f32) -> El {
+    let book = s.book_at(i).to_owned();
+    let active = s.book == book;
+    let select = book.clone();
+    let menu_book = book.clone();
+    let layout_book = book.clone();
+    let drop_target = matches!(&s.nav_drag, Some(NavDrag::Note { drop_into_book: Some(b), .. }) if b == &book);
+    let dragging =
+        matches!(&s.nav_drag, Some(NavDrag::Book { source_idx, .. }) if *source_idx == i);
+    if s.renaming == Some(RenameTarget::Book(i)) {
+        return row().key(format!("book-{i}")).w(item_width).h(PAGE_ROW_HEIGHT)
+            .center_y().child(crate::ui::rename_input(s));
     }
-    for i in 0..s.book_order.len() {
-        let book = s.book_at(i).to_owned();
-        let active = s.book == book;
-        let select = book.clone();
-        let menu_book = book.clone();
-        let layout_book = book.clone();
-        let drop_target = matches!(&s.nav_drag, Some(NavDrag::Note { drop_into_book: Some(b), .. }) if b == &book);
-        let dragging =
-            matches!(&s.nav_drag, Some(NavDrag::Book { source_idx, .. }) if *source_idx == i);
-        let mut item = col()
-            .key(format!("book-{i}"))
-            .w_full()
-            .h(BOOK_HEIGHT)
-            .gap(3.)
-            .center()
-            .radius(10.)
-            .instant_changes()
-            .motion(rune::Spring::NONE)
-            .cursor(Cursor::Pointer)
-            .role("button")
-            .focusable(true)
-            .label(s.book_name(&book))
-            .help(if s.language.is_english() { format!("{} · Right-click to manage", s.book_name(&book)) } else { format!("{} · 右键管理空间", s.book_name(&book)) })
-            .border(if drop_target { 1.5 } else { 0. }, c(crate::ui::accent(s)).alpha(0.65))
-            .fill(if drop_target { c(crate::ui::accent(s)).alpha(0.13) } else { rune::Color::TRANSPARENT })
-            .hover(if active { rune::Color::TRANSPARENT } else { crate::ui::nav_hover(s) })
-            .opacity(if dragging { 0.4 } else { 1. })
-            .child(crate::notebook_icons::render(s, &book, 30., active, crate::ui::nav_muted(s)))
-            .child(
-                label(s.book_name(&book), 11.5, 450., crate::ui::nav_ink(s))
-                    .w_full()
-                    .align(rune::Align::Center)
-                    .truncate(),
-            )
-            .on_layout_tx(move |s: &mut State, r, tx| {
-                s.nav_row_rects.insert(format!("book:{layout_book}"), r);
-                s.nav_row_rects.insert(format!("book-{i}"), r);
-                tx.live_only();
-            })
-            .on_press_tx(move |s: &mut State, tx| {
-                if std::mem::take(&mut s.just_dragged_nav) {
-                    return;
-                }
-                s.select_book(&select);
-                s.search_open = false;
-                tx.focus(format!("book-{i}"), false);
-                tx.animated();
-            })
-            .on_key(move |s: &mut State, e, tx| {
-                if e.key == rune::Key::Enter {
+    let ink = crate::ui::nav_label(s, active);
+    let mut item = rail_row(&format!("book-{i}")).w(item_width)
+        .pl(if s.pane_widths.stacked { PAGE_ROW_PADDING } else { 7. })
+        .instant_changes()
+        .motion(rune::Spring::NONE)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .focusable(true)
+        .label(s.book_name(&book))
+        .help(if s.language.is_english() { format!("{} · Right-click to manage", s.book_name(&book)) } else { format!("{} · 右键管理空间", s.book_name(&book)) })
+        .border(if drop_target { 1.5 } else { 0. }, c(crate::ui::accent(s)).alpha(0.65))
+        .fill(if drop_target { c(crate::ui::accent(s)).alpha(0.13) } else { rune::Color::TRANSPARENT })
+        .hover(if active { rune::Color::TRANSPARENT } else { crate::ui::nav_hover(s) })
+        .opacity(if dragging { 0.4 } else { 1. })
+        .child(crate::notebook_icons::space(s.theme()).key(format!("book-icon-{i}")))
+        .child(label(s.book_name(&book), 13., if active { 500. } else { 430. }, ink)
+            .key(format!("book-label-{i}")).grow(1.).min_w(0.).truncate())
+        .on_drawn_layout_tx(move |s: &mut State, r, tx| {
+            s.nav_row_rects.insert(format!("book:{layout_book}"), r);
+            s.nav_row_rects.insert(format!("book-{i}"), r);
+            tx.live_only();
+        })
+        .on_press_tx(move |s: &mut State, tx| {
+            if std::mem::take(&mut s.just_dragged_nav) {
+                return;
+            }
+            s.select_book(&select);
+            s.search_open = false;
+            tx.focus(format!("book-{i}"), false);
+            tx.animated();
+        })
+        .on_key(move |s: &mut State, e, tx| {
+            if e.key == rune::Key::Enter {
+                s.begin_rename(RenameTarget::Book(i));
+                tx.focus("rename-field", false);
+                true
+            } else {
+                false
+            }
+        })
+        .on_secondary_press(move |s: &mut State, press, tx| {
+            let b = menu_book.clone();
+            let menu = PopupMenu::new()
+                .item(PopupItem::new("new", s.tr("新建页面")))
+                .item(PopupItem::new("rename", s.tr("重命名空间")))
+                .separator()
+                .item(PopupItem::new("up", s.tr("上移空间")).enabled(i > 0))
+                .item(PopupItem::new("down", s.tr("下移空间")).enabled(i + 1 < s.book_order.len()))
+                .separator().item(PopupItem::new("delete", s.tr("删除空间")));
+            tx.popup_menu(menu, press, move |s: &mut State, picked, tx| match picked {
+                Some("new") => new_page(s, &b, None, tx),
+                Some("rename") => {
+                    s.select_book(&b);
                     s.begin_rename(RenameTarget::Book(i));
                     tx.focus("rename-field", false);
-                    true
-                } else {
-                    false
                 }
-            })
-            .on_secondary_press(move |s: &mut State, press, tx| {
-                let b = menu_book.clone();
-                let menu = PopupMenu::new()
-                    .item(PopupItem::new("new", s.tr("新建页面")))
-                    .item(PopupItem::new("rename", s.tr("重命名空间")))
-                    .separator()
-                    .item(PopupItem::new("up", s.tr("上移空间")).enabled(i > 0))
-                    .item(PopupItem::new("down", s.tr("下移空间")).enabled(i + 1 < s.book_order.len()))
-                    .separator().item(PopupItem::new("delete", s.tr("删除空间")));
-                tx.popup_menu(menu, press, move |s: &mut State, picked, tx| match picked {
-                    Some("new") => new_page(s, &b, None, tx),
-                    Some("rename") => {
-                        s.select_book(&b);
-                        s.begin_rename(RenameTarget::Book(i));
-                        tx.focus("rename-field", false);
-                    }
-                    Some("delete") => crate::library_ui::open_delete_notebook(s, &b, tx),
-                    Some("up") => {
-                        s.move_book(i, i - 1);
-                    }
-                    Some("down") => {
-                        s.move_book(i, i + 2);
-                    }
-                    _ => {}
-                });
-            })
-            .on_drag(move |s: &mut State, d, tx| {
-                match d.phase {
-                    Phase::Down => {
-                        s.nav_drag = None;
-                        s.just_dragged_nav = false;
-                    }
-                    Phase::Move if d.dy.abs() > 5. => {
-                        let pt = d.window_point();
-                        let target_idx = (0..s.book_order.len())
-                            .filter(|j| {
-                                s.nav_row_rects
-                                    .get(&format!("book-{j}"))
-                                    .is_some_and(|r| pt[1] > r[1] + r[3] / 2.)
-                            })
-                            .count();
-                        s.nav_drag = Some(NavDrag::Book {
-                            source_idx: i,
-                            target_idx,
-                            pointer: pt,
-                        });
-                    }
-                    Phase::Up => {
-                        if let Some(NavDrag::Book {
-                            source_idx,
-                            target_idx,
-                            ..
-                        }) = s.nav_drag.take()
-                        {
-                            s.just_dragged_nav = true;
-                            if !d.cancelled() {
-                                s.move_book(source_idx, target_idx);
-                            }
+                Some("delete") => crate::library_ui::open_delete_notebook(s, &b, tx),
+                Some("up") => {
+                    s.move_book(i, i - 1);
+                }
+                Some("down") => {
+                    s.move_book(i, i + 2);
+                }
+                _ => {}
+            });
+        })
+        .on_drag(move |s: &mut State, d, tx| {
+            match d.phase {
+                Phase::Down => {
+                    s.nav_drag = None;
+                    s.just_dragged_nav = false;
+                }
+                Phase::Move if d.dy.abs() > 5. => {
+                    let pt = d.window_point();
+                    let target_idx = (0..s.book_order.len())
+                        .filter(|j| {
+                            s.nav_row_rects
+                                .get(&format!("book-{j}"))
+                                .is_some_and(|r| pt[1] > r[1] + r[3] / 2.)
+                        })
+                        .count();
+                    s.nav_drag = Some(NavDrag::Book {
+                        source_idx: i,
+                        target_idx,
+                        pointer: pt,
+                    });
+                }
+                Phase::Up => {
+                    if let Some(NavDrag::Book {
+                        source_idx,
+                        target_idx,
+                        ..
+                    }) = s.nav_drag.take()
+                    {
+                        s.just_dragged_nav = true;
+                        if !d.cancelled() {
+                            s.move_book(source_idx, target_idx);
                         }
                     }
-                    _ => {}
                 }
-                if s.nav_drag.is_some() || s.just_dragged_nav { tx.instant(); }
-                else { tx.animated(); }
-            });
-        if let Some(NavDrag::Book {
-            target_idx,
-            source_idx,
-            ..
-        }) = &s.nav_drag
-        {
-            if *target_idx == i && *target_idx != *source_idx && *target_idx != source_idx + 1 {
-                item = item.child(
-                    el().key("nav-drop-indicator")
-                        .absolute(0., 0.)
-                        .size(width - 20., 2.)
-                        .fill(c(crate::ui::accent(s)))
-                        .inert(),
-                );
+                _ => {}
             }
+            if s.nav_drag.is_some() || s.just_dragged_nav { tx.instant(); }
+            else { tx.animated(); }
+        });
+    if let Some(NavDrag::Book {
+        target_idx,
+        source_idx,
+        ..
+    }) = &s.nav_drag
+    {
+        if *target_idx == i && *target_idx != *source_idx && *target_idx != source_idx + 1 {
+            item = item.child(
+                el().key("nav-drop-indicator").absolute(0., 0.).size(item_width, 2.)
+                    .fill(c(crate::ui::accent(s)))
+                    .inert(),
+            );
         }
-        books = books.child(item);
     }
-    let action_left = (width - 20. - RAIL_ACTION_SIZE) / 2.;
-    books = books.child(icon_button(s, "new-notebook", s.tr("新建空间"), &PLUS)
-        .ml(action_left)
-        .on_press_tx(crate::library_ui::open_new_notebook));
+    item
+}
+
+fn spaces(s: &State, width: f32) -> El {
+    let mut books = col().key("notebook-items").w_full().gap(ROW_GAP);
+    if let Some(i) = s.book_order.iter().position(|book| book == &s.book) {
+        books = books.child(crate::ui::selection_plate(s, "space-selection",
+            [0., i as f32 * PAGE_ROW_PITCH, width, PAGE_ROW_HEIGHT]));
+    }
+    books = books.children((0..s.book_order.len()).map(|i| space_item(s, i, width)));
+    if !s.pane_widths.stacked {
+        books = books.child(rail_button(s, "new-notebook", s.tr("新建空间"), &PLUS).mt(6. - ROW_GAP)
+            .on_press_tx(crate::library_ui::open_new_notebook));
+    }
+    col().key("notebook-scroll").w_full().min_h(0.)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .on_layout_tx(|s: &mut State, rect, tx| {
+            s.nav_row_rects.insert("notebooks-viewport".into(), rect);
+            tx.live_only();
+        })
+        .child(books)
+}
+
+fn footer(s: &State) -> El {
+    col().w_full().mt(8.).gap(2.)
+        .children(s.updater.status.visible_in_sidebar().then(|| crate::update::update_button(s)))
+        .child(rail_button(s, "settings", s.tr("设置"), &SETTINGS).help(s.tr("设置 · ⌘,"))
+            .keeps_text_selection()
+            .on_press_tx(State::open_settings))
+}
+
+fn section_header(s: &State, key: &str, title: &str, action: El) -> El {
+    row().w_full().h(28.).pl(PAGE_GUTTER + PAGE_ROW_PADDING).pr(12.).center_y()
+        .child(label(title, 12., 560., crate::ui::nav_muted(s)).key(key).grow(1.))
+        .child(action)
+}
+
+/// Reserve whole rows for spaces. Long lists scroll above the divider.
+pub fn stacked(s: &State, width: f32, height: f32) -> El {
+    let add = |key: &str, tip: &str| el().key(key).size(24., 24.).center().radius(6.)
+        .cursor(Cursor::Pointer).role("button").focusable(true).label(tip).help(tip)
+        .hover(crate::ui::nav_hover(s))
+        .child(ico(&PLUS, 16.).color(c(crate::ui::nav_muted(s))));
+    let mut sidebar = col().key("sidebar").size(width, height)
+        .child(pages_header(s))
+        .child(section_header(s, "spaces-heading", s.tr("空间"),
+            add("new-notebook", s.tr("新建空间")).on_press_tx(crate::library_ui::open_new_notebook)).mt(8.));
+    if s.book_order.is_empty() {
+        sidebar = sidebar.child(label(s.tr("创建空间，开始记录"), 13., 400., crate::ui::nav_muted(s))
+            .ml(PAGE_GUTTER + PAGE_ROW_PADDING).mt(8.).grow(1.));
+    } else {
+        let max_rows = ((height * 0.36 + ROW_GAP) / PAGE_ROW_PITCH).floor().max(1.);
+        let spaces_height = (s.book_order.len() as f32).min(max_rows) * PAGE_ROW_PITCH - ROW_GAP;
+        sidebar = sidebar
+            .child(col().w_full().px(PAGE_GUTTER).mt(3.)
+                .child(spaces(s, width - 2. * PAGE_GUTTER).h(spaces_height)))
+            .child(el().key("spaces-divider").w(width - 36.).ml(18.).h(1.).mt(14.).mb(8.)
+                .fill(c(crate::ui::nav_ink(s)).alpha(0.08)).inert())
+            .child(col().key("note-list").w_full().grow(1.).min_h(0.)
+                .child(section_header(s, "notes-heading", s.tr("笔记"),
+                    add("sidebar-new-note", s.tr("新建笔记")).on_press_tx(|s: &mut State, tx| {
+                        let book = s.book.clone();
+                        new_page(s, &book, None, tx);
+                    })))
+                .child(notes(s, width, height)));
+    }
+    col().child(sidebar.child(col().w_full().px(PAGE_GUTTER + PAGE_ROW_PADDING - 7.).child(footer(s))))
+}
+pub fn rail(s: &State, width: f32, height: f32) -> El {
     col()
         .key("sidebar")
         .size(width, height)
-        .px(10.)
-        .pb(0.)
+        .px(RAIL_INSET)
+        .child(el().key("spaces-divider").absolute(width - 1., crate::ui::WINDOW_INSET)
+            .size(1., height - crate::ui::WINDOW_INSET)
+            .fill(c(crate::ui::nav_ink(s)).alpha(0.06)).inert())
         .child(el().w_full().h(crate::ui::CHROME_HEIGHT).window_drag())
-        .child(
-            col()
-                .key("notebook-scroll")
-                .w_full()
-                .grow(1.)
-                .min_h(0.)
-                .mt(6.)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .on_layout_tx(|s: &mut State, rect, tx| {
-                    s.nav_row_rects.insert("notebooks-viewport".into(), rect); tx.live_only();
-                })
-                .child(books),
-        )
-        .child(col().w(RAIL_ACTION_SIZE).ml(action_left).mt(8.).gap(2.)
-            .children(s.updater.status.visible_in_sidebar().then(|| crate::update::update_button(s)))
-            .child(icon_button(s, "settings", s.tr("设置 · ⌘,"), &SETTINGS)
-                .keeps_text_selection()
-                .on_press_tx(State::open_settings)))
+        .child(spaces(s, width - 2. * RAIL_INSET).grow(1.).mt(LIST_TOP))
+        .child(footer(s))
 }
+
 pub fn pages(s: &State, width: f32, height: f32) -> El {
     if s.book_order.is_empty() {
         return col().key("note-list").size(width,height).gap(16.)
@@ -272,12 +322,18 @@ pub fn pages(s: &State, width: f32, height: f32) -> El {
                 .child(label(s.tr("新建空间"),13.,500.,crate::ui::nav_ink(s)))
                 .on_press_tx(crate::library_ui::open_new_notebook));
     }
+    col().key("note-list").size(width, height)
+        .child(pages_header(s))
+        .child(notes(s, width, height))
+}
+
+fn notes(s: &State, width: f32, height: f32) -> El {
     use std::hash::{Hash, Hasher};
     // Only navigation metadata contributes; typing in a page's body must not rebuild
     // the page tree. A compact key also catches external file renames/reordering.
     let mut version = std::collections::hash_map::DefaultHasher::new();
     (width.to_bits(), height.to_bits(), &s.book, &s.current, &s.book_order,
-        s.language.is_english(), s.theme().is_dark(), s.notebook_icon_style.key()).hash(&mut version);
+        s.language.is_english(), s.theme().is_dark()).hash(&mut version);
     s.sidebar_collapsed.hash(&mut version);
     for note in &s.notes {
         (&note.id, &note.title, &note.notebook, &note.parent_id, std::mem::discriminant(&note.format)).hash(&mut version);
@@ -286,7 +342,6 @@ pub fn pages(s: &State, width: f32, height: f32) -> El {
     expanded.sort(); expanded.hash(&mut version);
     format!("{:?}{:?}", s.nav_drag, s.renaming).hash(&mut version);
     (&s.name_input.text, s.name_input.focused).hash(&mut version);
-    serde_json::to_string(&s.sidebar_material).expect("appearance serializes").hash(&mut version);
     let tree_key = format!("notebook-content-{}", s.book);
     let content = rune::memo(&tree_key, version.finish(), || {
         crate::page_tree::page_tree(s, width - PAGE_GUTTER * 2.).key(&tree_key).instant_changes()
@@ -294,17 +349,14 @@ pub fn pages(s: &State, width: f32, height: f32) -> El {
                 rune::Spring::new(0.18, 0.), rune::Spring::new(0.10, 0.))))
     });
     let offset = s.list_offset.clone();
-    let tree = col().key("notes-scroll")
-        .w_full().grow(1.).min_h(0.).px(PAGE_GUTTER).pt(4.).pb(12.)
+    col().key("notes-scroll")
+        .w_full().grow(1.).min_h(0.).px(PAGE_GUTTER).pt(LIST_TOP).pb(12.)
         .scroll(ScrollSpec { stick_bottom: false })
         .on_layout_tx(|s: &mut State, rect, tx| {
             s.nav_row_rects.insert("notes-viewport".into(), rect); tx.live_only();
         })
         .on_scroll_offset(move |p| offset.set(p.offset))
-        .child(content);
-    col().key("note-list").size(width, height)
-        .child(pages_header(s))
-        .child(tree)
+        .child(content)
 }
 
 pub fn close_page_menu(s: &mut State, tx: &mut Tx) {

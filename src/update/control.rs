@@ -52,6 +52,7 @@ pub fn update_button(s: &State) -> El {
         accent
     };
     let mut button = rail_action("editor-updates", &tip);
+    let caption = label(s.tr("软件更新"), 13., 450., crate::ui::nav_muted(s)).truncate();
     let glyph = match status {
         Status::Downloading(_) | Status::Verifying => {
             let (percent, role) = match status {
@@ -72,7 +73,7 @@ pub fn update_button(s: &State) -> El {
                 9.5,
                 600.,
                 0xffffff,
-            )));
+            ))).child(caption);
         }
         Status::Checking | Status::Preparing | Status::Installing => {
             button = button.role("status");
@@ -113,7 +114,7 @@ pub fn update_button(s: &State) -> El {
                 .key("editor-updates-glyph")
                 .color(Color::WHITE),
         ),
-    )
+    ).child(caption)
 }
 
 pub fn policy_notice(s: &State, width: f32, height: f32) -> Option<El> {
