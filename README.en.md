@@ -44,8 +44,6 @@
 
 ## Installation
 
-> **Back up your library before upgrading from 0.0.5 or earlier.** The new whiteboard does not read legacy canvases. Your files in `Canvas/` stay on disk, but those pages will no longer appear in Echo. [How to back up](#files-and-backups)
-
 | Platform | Requirements | Installation |
 | --- | --- | --- |
 | macOS | macOS 13 or later | Download the DMG for [Apple Silicon](https://echo-downloads.magicv.art/latest/Echo-macos-arm64.dmg) or [Intel](https://echo-downloads.magicv.art/latest/Echo-macos-x86_64.dmg). Open it and drag `Echo.app` into Applications. |

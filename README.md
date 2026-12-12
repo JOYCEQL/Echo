@@ -44,8 +44,6 @@
 
 ## 安装说明
 
-> **从 0.0.5 或更早版本升级前，请先备份整个资料库。** 新白板不读取旧版自由画布。原来的 `Canvas/` 文件会保留在磁盘上，升级后不会出现在页面列表中。[查看备份步骤](#文件与备份)
-
 | 平台 | 系统要求 | 安装方式 |
 | --- | --- | --- |
 | macOS | macOS 13 或更高版本 | 按芯片下载 [Apple Silicon 版](https://echo-downloads.magicv.art/latest/Echo-macos-arm64.dmg) 或 [Intel 版](https://echo-downloads.magicv.art/latest/Echo-macos-x86_64.dmg)，打开 DMG，将 `Echo.app` 拖入「应用程序」。 |
