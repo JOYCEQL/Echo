@@ -166,7 +166,7 @@ def release(bucket, version, platforms, directory, secret, work):
   sha256 arm: "{checks[manifests['macos-arm64']]}", intel: "{checks[manifests['macos-x86_64']]}"
   url "{ORIGIN}/v#{{version}}/Echo-#{{version}}-macos-#{{arch}}.zip"
   name "Echo"
-  desc "Local-first document and canvas editor"
+  desc "Local-first document and whiteboard editor"
   homepage "https://github.com/JOYCEQL/Echo"
   auto_updates true
   depends_on macos: ">= :ventura"

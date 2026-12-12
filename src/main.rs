@@ -1,7 +1,5 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
-mod canvas;
-mod canvas_document;
-mod containers;
+mod board;
 #[path = "domain/document.rs"]
 mod doc_core;
 #[path = "editor/view.rs"]
@@ -55,6 +53,7 @@ mod storage;
 mod table_data;
 #[path = "persistence/table_markdown.rs"]
 mod table_markdown;
+mod tokens;
 mod ui;
 mod update;
 mod welcome;
@@ -125,7 +124,7 @@ pub(crate) fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         crate::navigation::new_page(s, &book, None, tx);
         true
     } else if e.is_command('k')
-        && crate::canvas_document::enabled(s)
+        && s.mode == model::WorkspaceMode::Document
         && s.editor.active.focused
         && !s.editor.active.core.sel.is_collapsed()
     {
@@ -136,15 +135,21 @@ pub(crate) fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         true
     } else if e.is_command('s') {
         s.end_rename(true);
-        s.editor.active.flush_cell_edit();
-        doc_editor::sync_to_state(s);
+        if s.mode == model::WorkspaceMode::Whiteboard {
+            board::finish(s);
+            tx.blur();
+        } else {
+            s.editor.active.flush_cell_edit();
+            doc_editor::sync_to_state(s);
+        }
         s.save();
+        true
+    } else if s.mode == model::WorkspaceMode::Whiteboard && s.renaming.is_none() && board::key(s, e, tx) {
         true
     } else if doc_editor::key(s, e, tx) {
         true
     } else if e.key == Key::Escape {
         s.finish_edit();
-        s.selected = None;
         s.message = None;
         tx.blur();
         true
@@ -153,29 +158,8 @@ pub(crate) fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     } else if e.is_command('z') {
         s.undo(e.mods.shift);
         true
-    } else if e.is_command('d') {
-        s.duplicate();
-        true
-    } else if e.is_command('0') {
-        if let Some(n) = s.note_mut() {
-            n.zoom = 1.;
-            n.pan = [0., 0.];
-        }
-        s.pending_scroll = Some([0., 0.]);
-        s.save();
-        tx.instant();
-        true
-    } else if matches!(e.key, Key::Backspace | Key::Delete) {
-        if e.mods.cmd {
-            s.trash_note();
-        } else {
-            s.delete_selected();
-        }
-        true
-    } else if e.key == Key::Enter {
-        if let Some(id) = s.selected.clone() {
-            s.edit(&id);
-        }
+    } else if matches!(e.key, Key::Backspace | Key::Delete) && e.mods.cmd {
+        s.trash_note();
         true
     } else {
         false
@@ -186,22 +170,9 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let update_changed = update::poll(s, tx);
     let images_ready = s.poll_images();
     let formulas_ready = s.formulas.poll(s.cache.as_ref());
-    // Drawn-layout callbacks wait for springs to settle. Follow Rune's live scroll
-    // observation as well, so fast scrolling/glides mount cards while moving.
-    let pos = s.scroll_pos.get();
-    let canvas_changed = if s.mode == model::WorkspaceMode::Canvas
-        && s.pending_scroll.is_none()
-        && pos.viewport[0] > 0.
-        && s.canvas_scroll_observed != Some(pos)
-    {
-        s.canvas_scroll_observed = Some(pos);
-        crate::canvas_document::refresh_visible(s, pos.viewport, pos.offset)
-    } else {
-        false
-    };
     s.editor.active.poll_caret(
         t,
-        crate::canvas_document::enabled(s) && tx.focused().is_none(),
+        s.mode == model::WorkspaceMode::Document && tx.focused().is_none(),
         tx,
     );
     let mut document_saved = false;
@@ -227,21 +198,11 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
             tx.wake_after(deadline - now);
         }
     }
-    let arrange_done = s.arrange_anim_until.is_some_and(|until| t >= until);
-    if arrange_done {
-        s.arrange_anim_until = None;
-    }
     let rename_blurred = s.renaming.is_some() && !s.name_input.focused;
     if rename_blurred {
         s.end_rename(true);
     }
-    let discard_draft = s
-        .draft
-        .as_ref()
-        .is_some_and(|id| s.editor.canvas_owner() != Some(id) || !s.editor.active.focused);
-    if discard_draft {
-        s.discard_draft();
-    }
+    let board_changed = board::poll(s);
     if let Some(offset) = s.pending_scroll.take() {
         tx.scroll_to_instant(s.scroll_key(), offset[0], offset[1]);
     }
@@ -264,14 +225,12 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     }
     update_changed
         || formulas_ready
-        || canvas_changed
+        || board_changed
         || images_ready
         || document_saved
-        || discard_draft
         || rename_blurred
         || expired_doc_copy
         || expired_outline_flash
-        || arrange_done
 }
 #[cfg(target_os = "macos")]
 mod appearance;
@@ -331,7 +290,7 @@ fn main() {
             if focused { s.updater.foreground(); }
             s.editor.active.window_focused = focused;
             if focused
-                && canvas_document::enabled(s)
+                && s.mode == model::WorkspaceMode::Document
                 && s.editor.active.focused
                 && tx.focused().is_none()
             {

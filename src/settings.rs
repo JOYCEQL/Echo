@@ -1,7 +1,8 @@
 use crate::{
     doc_core::NoteFormat,
-    icons::{ARROW_LEFT, BOOK, COMMAND, COMPOSE, DOWNLOAD, FILE_TEXT, FOLDER, FOLDER_OPEN, LAYERS, PALETTE, ROTATE_CCW, TRASH_2, ico},
+    icons::{ARROW_LEFT, BOOK, COMMAND, COMPOSE, DOWNLOAD, FILE_TEXT, FOLDER, FOLDER_OPEN, LAYERS, PALETTE, ROTATE_CCW, TRASH_2, TYPE, ico},
     model::{SettingsPage, State},
+    tokens::{control, radius, text, weight},
     ui::{accent, accent_soft, c, editor_colors, label, theme_ink, theme_muted, theme_subtle},
 };
 use rune::{Cursor, El, ScrollSpec, Spring, col, el, row};
@@ -23,7 +24,12 @@ fn rule(s: &State) -> El {
 fn rail(s: &State, page: SettingsPage, width: f32, height: f32) -> El {
     let ink = crate::ui::nav_ink(s);
     let muted = crate::ui::nav_muted(s);
-    let mut nav = col().w_full().px(crate::navigation::RAIL_INSET).gap(crate::navigation::ROW_GAP);
+    let rail_inset = if s.pane_widths.stacked {
+        crate::navigation::PAGE_GUTTER + crate::navigation::PAGE_ROW_PADDING - 8.
+    } else {
+        crate::navigation::RAIL_INSET
+    };
+    let mut nav = col().w_full().px(rail_inset).gap(crate::navigation::ROW_GAP);
     for section in [SettingsPage::Appearance, SettingsPage::Shortcuts, SettingsPage::Data, SettingsPage::Trash, SettingsPage::Updates] {
         let active = section == page;
         let glyph = match section { SettingsPage::Appearance => &PALETTE, SettingsPage::Shortcuts => &COMMAND, SettingsPage::Data => &FOLDER, SettingsPage::Trash => &TRASH_2, SettingsPage::Updates => &ROTATE_CCW };
@@ -34,56 +40,144 @@ fn rail(s: &State, page: SettingsPage, width: f32, height: f32) -> El {
             .cursor(Cursor::Pointer).focusable(true).role("button")
             .label(s.tr(section.title()))
             .child(ico(glyph, crate::navigation::RAIL_GLYPH_SIZE).color(c(crate::ui::nav_icon(s.theme()))))
-            .child(label(s.tr(section.title()), 13., if active { 500. } else { 430. }, crate::ui::nav_label(s, active)))
+            .child(label(s.tr(section.title()), text::BASE, if active { weight::MEDIUM } else { weight::REGULAR }, crate::ui::nav_label(s, active)))
             .on_press_tx(move |s: &mut State, tx| { s.settings = Some(section); tx.instant(); });
         if section == SettingsPage::Trash {
             let count = s.notes.iter().filter(|n| n.notebook == "回收站").count();
-            if count > 0 { item = item.child(el().grow(1.)).child(label(count.to_string(), 12., 500., muted)); }
+            if count > 0 { item = item.child(el().grow(1.)).child(label(count.to_string(), text::SM, weight::MEDIUM, muted)); }
         }
         nav = nav.child(item);
     }
     col().key("settings-rail").size(width, height)
         .child(row().key("settings-drag").w_full().h(crate::ui::CHROME_HEIGHT).pl(crate::platform::CHROME_LEADING).pr(14.).gap(10.).center_y().window_drag()
-            .child(label(s.tr("设置"), 14., 600., ink)))
+            .child(label(s.tr("设置"), text::BASE, weight::SEMIBOLD, ink)))
         .child(nav.mt(6.)).child(el().grow(1.))
-        .child(el().w_full().px(12.)
-            .child(row().key("settings-back").w_full().h(44.).px(12.).gap(10.).radius(9.).center_y()
-                .fill(crate::ui::nav_hover(s)).hover(crate::ui::nav_selection(s)).instant_changes()
+        .child(el().w_full().px(rail_inset)
+            .child(crate::navigation::rail_row("settings-back")
+                .hover(crate::ui::nav_hover(s)).instant_changes()
                 .cursor(Cursor::Pointer).role("button").label(s.tr("返回笔记")).help(s.tr("返回笔记 · Esc")).focusable(true)
-                .focus_ring(2.,2.,c(muted))
-                .child(ico(&ARROW_LEFT,20.).color(c(muted)))
-                .child(label(s.tr("返回笔记"),14.,450.,ink))
+                .focus_ring(2., 2., c(muted))
+                .child(ico(&ARROW_LEFT, crate::navigation::RAIL_GLYPH_SIZE).color(c(crate::ui::nav_icon(s.theme()))))
+                .child(label(s.tr("返回笔记"), text::BASE, weight::REGULAR, crate::ui::nav_label(s, false)).truncate())
                 .child(el().grow(1.))
-                .child(label("Esc",11.,450.,muted))
+                .child(label("Esc", text::XS, weight::REGULAR, muted))
                 .on_press_tx(State::close_settings)))
 }
-fn preference_menu(s: &State,key:&str,title:&str,value:&str)->El {
-    row().key(key).h(32.).min_w(154.).px(10.).gap(12.).center_y().radius(7.)
-        .fill(c(editor_colors(s.theme()).raised)).border(0.75,c(editor_colors(s.theme()).border))
-        .hover(c(editor_colors(s.theme()).inset)).focusable(true).role("button").label(title)
-        .cursor(Cursor::Pointer).focus_ring(2.,2.,c(accent(s)))
-        .child(label(value,13.,450.,theme_ink(s.theme())).grow(1.))
-        .child(ico(&crate::icons::CHEVRON_RIGHT,12.).rotate(std::f32::consts::FRAC_PI_2).color(c(theme_muted(s.theme()))))
+fn preference_menu(s: &State, key: &str, title: &str, value: &str) -> El {
+    let dark = s.theme().is_dark();
+    let (fill, border) = translucent_surface(s);
+    row().key(key).h(control::BTN_MD_H).min_w(154.).px(control::BTN_MD_PX).gap(8.).center_y().radius(radius::MD)
+        .fill(fill).border(0.75, border)
+        .shadow(0., 1., c(0x000000).alpha(if dark { 0.14 } else { 0.03 }))
+        .hover(if dark { c(0xffffff).alpha(0.10) } else { c(0x000000).alpha(0.03) })
+        .focusable(true).role("button").label(title)
+        .cursor(Cursor::Pointer).focus_ring(2., 2., c(accent(s)))
+        .child(label(value, text::BASE, weight::REGULAR, theme_ink(s.theme())).grow(1.))
+        .child(ico(&crate::icons::CHEVRON_RIGHT, control::ICON_XS).rotate(std::f32::consts::FRAC_PI_2).color(c(theme_muted(s.theme()))))
 }
-fn appearance(s: &State,width:f32)->El {
-    let language=preference_menu(s,"language-select",s.tr("语言"),if s.language.is_english(){"English"}else{"简体中文"})
-        .on_press_tx(|s:&mut State,tx|{
-            let menu=rune::PopupMenu::new()
-                .item(rune::PopupItem::new("zh-CN","简体中文").checked(!s.language.is_english()))
-                .item(rune::PopupItem::new("en","English").checked(s.language.is_english()));
-            tx.popup_menu(menu,"language-select",|s:&mut State,id,tx|{match id {
-                Some("zh-CN")=>s.set_language(crate::i18n::Language::Chinese),Some("en")=>s.set_language(crate::i18n::Language::English),_=>return,
-            }tx.instant();});
+fn appearance(s: &State, width: f32) -> El {
+    let dark = s.theme().is_dark();
+    let ink = theme_ink(s.theme());
+    let muted = theme_muted(s.theme());
+    let (pill_fill, pill_border) = translucent_surface(s);
+    let inner_w = (width - 40.).max(80.);
+
+    let mode_card = settings_card(s)
+        .px(20.)
+        .py(18.)
+        .gap(14.)
+        .child(
+            col()
+                .w_full()
+                .gap(3.)
+                .child(label(s.tr("显示模式"), text::MD, weight::SEMIBOLD, ink))
+                .child(
+                    label(
+                        s.tr("选择界面的明暗风格，或随系统自动切换。"),
+                        text::SM,
+                        weight::REGULAR,
+                        muted,
+                    )
+                    .w_full()
+                    .wrap(),
+                ),
+        )
+        .child(crate::look::mode_cards(s, inner_w));
+
+    let texture_card = settings_card(s)
+        .px(20.)
+        .py(18.)
+        .child(crate::look::controls(s, inner_w));
+
+    let language = preference_menu(
+        s,
+        "language-select",
+        s.tr("语言"),
+        if s.language.is_english() { "English" } else { "简体中文" },
+    )
+    .on_press_tx(|s: &mut State, tx| {
+        let menu = rune::PopupMenu::new()
+            .item(rune::PopupItem::new("zh-CN", "简体中文").checked(!s.language.is_english()))
+            .item(rune::PopupItem::new("en", "English").checked(s.language.is_english()));
+        tx.popup_menu(menu, "language-select", |s: &mut State, id, tx| {
+            match id {
+                Some("zh-CN") => s.set_language(crate::i18n::Language::Chinese),
+                Some("en") => s.set_language(crate::i18n::Language::English),
+                _ => return,
+            }
+            tx.instant();
         });
-    let line=|title:&str,control:El| {
-        let layout=if width<320.{col().w_full().gap(12.)}else{row().w_full().gap(16.).center_y()};
-        layout.child(label(title,14.,450.,theme_ink(s.theme())).grow(1.)).child(control)
+    });
+
+    let lang_badge = el()
+        .size(38., 38.)
+        .min_w(38.)
+        .min_h(38.)
+        .radius(radius::LG)
+        .center()
+        .fill(pill_fill)
+        .border(0.75, pill_border)
+        .shadow(0., 1., c(0x000000).alpha(if dark { 0.16 } else { 0.03 }))
+        .child(ico(&TYPE, control::ICON_LG).color(c(accent(s)).alpha(0.82)));
+
+    let lang_intro = row()
+        .grow(1.)
+        .min_w(0.)
+        .gap(14.)
+        .center_y()
+        .child(lang_badge)
+        .child(
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .gap(3.)
+                .child(label(s.tr("语言"), text::MD, weight::SEMIBOLD, ink))
+                .child(
+                    label(
+                        s.tr("控制界面菜单、按钮与提示文字的显示语言。"),
+                        text::SM,
+                        weight::REGULAR,
+                        muted,
+                    )
+                    .w_full()
+                    .wrap(),
+                ),
+        );
+
+    let lang_layout = if inner_w < 420. {
+        col().w_full().gap(14.).child(lang_intro).child(row().child(language))
+    } else {
+        row().w_full().gap(16.).center_y().child(lang_intro).child(language)
     };
-    col().w_full().gap(24.)
-        .child(line(s.tr("语言"), language))
-        .child(line(s.tr("显示模式"), crate::look::mode_picker(s)))
-        .child(rule(s))
-        .child(crate::look::controls(s, width))
+
+    let language_card = settings_card(s).px(20.).py(16.).child(lang_layout);
+
+    col()
+        .w_full()
+        .gap(16.)
+        .child(mode_card)
+        .child(texture_card)
+        .child(language_card)
 }
 fn translucent_surface(s: &State) -> (rune::Color, rune::Color) {
     if s.theme().is_dark() {
@@ -93,29 +187,22 @@ fn translucent_surface(s: &State) -> (rune::Color, rune::Color) {
     }
 }
 fn keycap(s: &State, text_val: &str) -> El {
-    let dark = s.theme().is_dark();
-    let (fill, border) = translucent_surface(s);
-    let key_ink = s.theme().choose(0x52565e, 0xd4d4d0);
-    el().px(9.).min_w(26.).h(25.).radius(6.).center()
-        .fill(fill)
-        .border(0.75, border)
-        .shadow(0., 1., c(0x000000).alpha(if dark { 0.18 } else { 0.03 }))
-        .child(label(text_val, 12., 500., key_ink))
+    crate::ui::keycap(s, text_val, false)
 }
 fn shortcut_badge(s: &State, keys: &str, is_keycap: bool) -> El {
     if !is_keycap {
         let dark = s.theme().is_dark();
         let fill = if dark { c(0xffffff).alpha(0.04) } else { c(0xffffff).alpha(0.72) };
         let border = if dark { c(0xffffff).alpha(0.08) } else { c(0x000000).alpha(0.05) };
-        return el().px(9.).h(24.).radius(6.).center()
+        return el().px(8.).h(control::BTN_SM_H).radius(radius::SM).center()
             .fill(fill)
             .border(0.75, border)
-            .child(label(keys, 12., 450., theme_muted(s.theme())));
+            .child(label(keys, text::SM, weight::REGULAR, theme_muted(s.theme())));
     }
     if let Some((left, right)) = keys.split_once(" / ") {
         row().gap(6.).center_y()
             .child(keycap(s, left))
-            .child(label("/", 11.5, 450., theme_subtle(s.theme())))
+            .child(label("/", text::XS, weight::REGULAR, theme_subtle(s.theme())))
             .child(keycap(s, right))
     } else {
         keycap(s, keys)
@@ -159,14 +246,14 @@ fn shortcuts(s: &State) -> El {
             ],
         ),
         (
-            s.tr("自由画布"),
+            s.tr("白板"),
             &LAYERS,
             &[
-                (s.tr("新建文字块"), s.tr("单击画布空白处"), false),
-                (s.tr("移动块 / 调整尺寸"), s.tr("拖动边框 / 外侧控件"), false),
-                (s.tr("复制选中块"), shortcut("⌘ D"), true),
-                (s.tr("删除选中块"), "⌫", true),
-                (s.tr("重置画布"), shortcut("⌘ 0"), true),
+                (s.tr("选择 / 平移"), "V / H", true),
+                (s.tr("矩形 / 菱形 / 椭圆"), "R / D / O", true),
+                (s.tr("箭头 / 线段 / 画笔"), "A / L / P", true),
+                (s.tr("文字 / 橡皮擦"), "T / E", true),
+                (s.tr("重置视图"), shortcut("⌘ 0"), true),
             ],
         ),
     ];
@@ -184,12 +271,12 @@ fn shortcuts(s: &State) -> El {
             }
             card = card.child(row().w_full().min_h(46.).px(18.).py(10.).gap(16.).center_y()
                 .hover(if dark { c(0xffffff).alpha(0.03) } else { c(0x000000).alpha(0.018) })
-                .child(label(*action_name, 14., 450., ink).grow(1.).min_w(0.).wrap())
+                .child(label(*action_name, text::MD, weight::REGULAR, ink).grow(1.).min_w(0.).wrap())
                 .child(shortcut_badge(s, keys, *is_keycap)));
         }
-        let header = row().w_full().px(4.).gap(7.).center_y()
-            .child(ico(glyph, 13.5).color(c(theme_subtle(s.theme()))))
-            .child(label(*title, 12.5, 550., muted));
+        let header = row().w_full().px(4.).gap(6.).center_y()
+            .child(ico(glyph, control::ICON_SM).color(c(theme_subtle(s.theme()))))
+            .child(label(*title, text::SM, weight::SEMIBOLD, muted));
         content = content.child(col().w_full().gap(8.).child(header).child(card));
     }
     content
@@ -199,9 +286,9 @@ fn data_stat_tile(s: &State, glyph: &'static rune::Icon, title: &str, count: usi
     let muted = theme_muted(s.theme());
     col().grow(1.).min_w(0.).px(18.).py(15.).gap(5.)
         .child(row().gap(6.).center_y()
-            .child(ico(glyph, 13.5).color(c(theme_subtle(s.theme()))))
-            .child(label(title, 12.5, 450., muted).truncate()))
-        .child(label(count.to_string(), 20., 550., ink))
+            .child(ico(glyph, control::ICON_SM).color(c(theme_subtle(s.theme()))))
+            .child(label(title, text::SM, weight::REGULAR, muted).truncate()))
+        .child(label(count.to_string(), text::XL, weight::SEMIBOLD, ink))
 }
 fn data(s: &State, width: f32) -> El {
     let dark = s.theme().is_dark();
@@ -209,17 +296,17 @@ fn data(s: &State, width: f32) -> El {
     let muted = theme_muted(s.theme());
     let (pill_fill, pill_border) = translucent_surface(s);
 
-    let folder_badge = el().size(42., 42.).min_w(42.).min_h(42.).radius(11.).center()
+    let folder_badge = el().size(42., 42.).min_w(42.).min_h(42.).radius(radius::LG).center()
         .fill(pill_fill)
         .border(0.75, pill_border)
         .shadow(0., 1., c(0x000000).alpha(if dark { 0.16 } else { 0.03 }))
-        .child(ico(&FOLDER_OPEN, 19.5).color(c(accent(s)).alpha(0.82)));
+        .child(ico(&FOLDER_OPEN, control::ICON_LG).color(c(accent(s)).alpha(0.82)));
     let intro = row().grow(1.).min_w(0.).gap(14.).center_y()
         .child(folder_badge)
         .child(col().grow(1.).min_w(0.).gap(4.)
-            .child(label(s.tr("笔记存储位置"), 14.5, 550., ink))
-            .child(label(s.tr("正文保存为 Markdown，画布布局与设置单独保存为 JSON。"), 12.5, 400., muted).w_full().wrap()));
-    let open_btn = update_action_button(s, "open-data-folder", s.tr("在 Finder 中打开"), &FOLDER_OPEN, false)
+            .child(label(s.tr("笔记存储位置"), text::MD, weight::SEMIBOLD, ink))
+            .child(label(s.tr("文档保存为 Markdown，白板与设置单独保存为 JSON。"), text::SM, weight::REGULAR, muted).w_full().wrap()));
+    let open_btn = action_button(s, "open-data-folder", s.tr("在 Finder 中打开"), &FOLDER_OPEN, ActionTone::Secondary)
         .on_press(|s: &mut State| {
             if let Err(e) = crate::platform::open_folder(&s.store.root) {
                 s.message = Some(format!("{}: {e}", s.tr("无法打开文件夹")));
@@ -230,11 +317,11 @@ fn data(s: &State, width: f32) -> El {
     } else {
         row().w_full().gap(16.).center_y().child(intro).child(open_btn)
     };
-    let path_box = row().w_full().px(12.).py(9.).gap(9.).center_y().radius(9.)
+    let path_box = row().w_full().px(12.).py(9.).gap(8.).center_y().radius(radius::MD)
         .fill(if dark { c(0xffffff).alpha(0.04) } else { c(0xffffff).alpha(0.74) })
         .border(0.75, if dark { c(0xffffff).alpha(0.08) } else { c(0x000000).alpha(0.05) })
-        .child(ico(&FOLDER, 14.5).color(c(theme_subtle(s.theme()))))
-        .child(label(s.store.root.display().to_string(), 12.5, 450., muted).grow(1.).min_w(0.).wrap());
+        .child(ico(&FOLDER, control::ICON_SM).color(c(theme_subtle(s.theme()))))
+        .child(label(s.store.root.display().to_string(), text::SM, weight::REGULAR, muted).grow(1.).min_w(0.).wrap());
     let location_card = settings_card(s).px(20.).py(18.).gap(14.)
         .child(location_header)
         .child(rule(s))
@@ -242,7 +329,7 @@ fn data(s: &State, width: f32) -> El {
 
     let spaces = s.book_order.len();
     let active_docs = s.notes.iter().filter(|n| n.notebook != "回收站" && n.format == NoteFormat::Document).count();
-    let active_canvases = s.notes.iter().filter(|n| n.notebook != "回收站" && n.format == NoteFormat::Canvas).count();
+    let active_boards = s.notes.iter().filter(|n| n.notebook != "回收站" && n.format == NoteFormat::Whiteboard).count();
     let divider = if dark { c(0xffffff).alpha(0.07) } else { c(0x000000).alpha(0.045) };
     let stats_card = if width < 420. {
         settings_card(s).clip_rounded(14.)
@@ -250,7 +337,7 @@ fn data(s: &State, width: f32) -> El {
             .child(el().w_full().h(1.).fill(divider))
             .child(data_stat_tile(s, &FILE_TEXT, s.tr("结构化文档"), active_docs))
             .child(el().w_full().h(1.).fill(divider))
-            .child(data_stat_tile(s, &LAYERS, s.tr("自由画布"), active_canvases))
+            .child(data_stat_tile(s, &LAYERS, s.tr("白板"), active_boards))
     } else {
         settings_card(s).clip_rounded(14.)
             .child(row().w_full()
@@ -258,26 +345,56 @@ fn data(s: &State, width: f32) -> El {
                 .child(el().w(1.).h_full().fill(divider))
                 .child(data_stat_tile(s, &FILE_TEXT, s.tr("结构化文档"), active_docs))
                 .child(el().w(1.).h_full().fill(divider))
-                .child(data_stat_tile(s, &LAYERS, s.tr("自由画布"), active_canvases)))
+                .child(data_stat_tile(s, &LAYERS, s.tr("白板"), active_boards)))
     };
 
     col().w_full().gap(16.).child(location_card).child(stats_card)
 }
-fn trash_row_button(s: &State, key: &str, title: &str, glyph: &'static rune::Icon, danger: bool) -> El {
+#[derive(Clone, Copy)]
+enum ActionTone {
+    Secondary,
+    Primary,
+    Danger,
+}
+
+fn action_button(s: &State, key: &str, title: &str, glyph: &'static rune::Icon, tone: ActionTone) -> El {
     let dark = s.theme().is_dark();
-    let (base_fill, base_border) = translucent_surface(s);
-    let ink = if danger { s.theme().choose(0xb5534c, 0xffa49b) } else { s.theme().choose(0x454952, 0xdcdcd8) };
-    let border = if danger { c(s.theme().choose(0xefd5d2, 0x563938)).alpha(0.8) } else { base_border };
-    row().key(key).h(30.).px(11.).gap(6.).center().radius(7.)
-        .border(0.75, border)
-        .fill(base_fill)
-        .shadow(0., 1., c(0x000000).alpha(if dark { 0.14 } else { 0.025 }))
-        .hover(if danger { c(s.theme().choose(0xfbf0ee, 0x3e2a2a)) } else if dark { c(0xffffff).alpha(0.10) } else { c(0x000000).alpha(0.03) })
-        .press_scale(0.98)
-        .instant_changes().focusable(true).cursor(Cursor::Pointer).role("button").label(title)
-        .focus_ring(2., 2., c(accent(s)))
-        .child(ico(glyph, 13.).color(c(ink)))
-        .child(label(title, 12.5, 450., ink))
+    let colors = editor_colors(s.theme());
+    match tone {
+        ActionTone::Primary => {
+            let base = if dark {
+                c(accent(s)).mix(c(colors.page), 0.10)
+            } else {
+                c(accent(s)).alpha(0.82)
+            };
+            let ink = colors.page;
+            row().key(key).h(control::BTN_MD_H).px(control::BTN_MD_PX).gap(control::BTN_MD_GAP).center().radius(radius::MD)
+                .fill(base)
+                .hover(base.mix(c(ink), 0.10))
+                .press(base.mix(c(ink), 0.18))
+                .press_scale(0.98)
+                .instant_changes().focusable(true).cursor(Cursor::Pointer).role("button").label(title)
+                .focus_ring(2., 2., c(accent(s)))
+                .child(ico(glyph, control::BTN_MD_ICON).color(c(ink)))
+                .child(label(title, text::BASE, weight::MEDIUM, ink))
+        }
+        ActionTone::Secondary | ActionTone::Danger => {
+            let danger = matches!(tone, ActionTone::Danger);
+            let (base_fill, base_border) = translucent_surface(s);
+            let ink = if danger { s.theme().choose(0xb5534c, 0xffa49b) } else { s.theme().choose(0x454952, 0xdcdcd8) };
+            let border = if danger { c(s.theme().choose(0xefd5d2, 0x563938)).alpha(0.8) } else { base_border };
+            row().key(key).h(control::BTN_MD_H).px(control::BTN_MD_PX).gap(control::BTN_MD_GAP).center().radius(radius::MD)
+                .border(0.75, border)
+                .fill(base_fill)
+                .shadow(0., 1., c(0x000000).alpha(if dark { 0.14 } else { 0.03 }))
+                .hover(if danger { c(s.theme().choose(0xfbf0ee, 0x3e2a2a)) } else if dark { c(0xffffff).alpha(0.10) } else { c(0x000000).alpha(0.03) })
+                .press_scale(0.98)
+                .instant_changes().focusable(true).cursor(Cursor::Pointer).role("button").label(title)
+                .focus_ring(2., 2., c(accent(s)))
+                .child(ico(glyph, control::BTN_MD_ICON).color(c(ink)))
+                .child(label(title, text::BASE, weight::REGULAR, ink))
+        }
+    }
 }
 fn trash(s: &State, width: f32) -> El {
     let dark = s.theme().is_dark();
@@ -287,13 +404,13 @@ fn trash(s: &State, width: f32) -> El {
     let notes: Vec<_> = s.notes.iter().filter(|n| n.notebook == "回收站").collect();
     if notes.is_empty() {
         return settings_card(s).key("trash-empty").py(56.).px(24.).gap(12.).items_center()
-            .child(el().size(52., 52.).radius(15.).center()
+            .child(el().size(52., 52.).radius(radius::CARD).center()
                 .fill(pill_fill)
                 .border(0.75, pill_border)
                 .shadow(0., 1., c(0x000000).alpha(if dark { 0.16 } else { 0.03 }))
                 .child(ico(&TRASH_2, 22.).color(c(theme_subtle(s.theme())))))
-            .child(label(s.tr("回收站是空的"), 15.5, 550., ink))
-            .child(label(s.tr("删除的笔记会出现在这里。"), 13., 400., muted));
+            .child(label(s.tr("回收站是空的"), text::LG, weight::MEDIUM, ink))
+            .child(label(s.tr("删除的笔记会出现在这里。"), text::BASE, weight::REGULAR, muted));
     }
     let count_text = if s.language.is_english() {
         if notes.len() == 1 { "1 note".to_owned() } else { format!("{} notes", notes.len()) }
@@ -301,10 +418,9 @@ fn trash(s: &State, width: f32) -> El {
         format!("{} 篇笔记", notes.len())
     };
     let summary_text = col().grow(1.).min_w(0.).gap(4.)
-        .child(label(count_text, 14.5, 550., ink))
-        .child(label(s.tr("还原到原空间，可按 ⌘Z 撤销。"), 12.5, 400., muted).w_full().wrap());
-    let empty_btn = trash_row_button(s, "empty-trash", s.tr("清空回收站"), &TRASH_2, true)
-        .h(32.).px(12.)
+        .child(label(count_text, text::MD, weight::SEMIBOLD, ink))
+        .child(label(s.tr("还原到原空间，可按 ⌘Z 撤销。"), text::SM, weight::REGULAR, muted).w_full().wrap());
+    let empty_btn = action_button(s, "empty-trash", s.tr("清空回收站"), &TRASH_2, ActionTone::Danger)
         .on_press_tx(|s: &mut State, tx| { s.empty_all_trash(); tx.instant(); });
     let header = if width < 440. {
         col().w_full().px(4.).gap(12.).child(summary_text).child(row().child(empty_btn))
@@ -313,29 +429,29 @@ fn trash(s: &State, width: f32) -> El {
     };
 
     let divider = if dark { c(0xffffff).alpha(0.07) } else { c(0x000000).alpha(0.045) };
-    let mut list_card = settings_card(s).clip_rounded(14.);
+    let mut list_card = settings_card(s).clip_rounded(radius::CARD);
     for (idx, note) in notes.iter().enumerate() {
         if idx > 0 {
             list_card = list_card.child(el().w_full().px(18.).child(el().w_full().h(1.).fill(divider)));
         }
         let restore_id = note.id.clone();
         let delete_id = note.id.clone();
-        let format_name = if note.format == NoteFormat::Document { s.tr("结构化文档") } else { s.tr("自由画布") };
-        let icon_badge = el().size(36., 36.).min_w(36.).min_h(36.).radius(9.).center()
+        let format_name = if note.format == NoteFormat::Document { s.tr("结构化文档") } else { s.tr("白板") };
+        let icon_badge = el().size(36., 36.).min_w(36.).min_h(36.).radius(radius::MD).center()
             .fill(pill_fill)
             .border(0.75, pill_border)
-            .child(crate::notebook_icons::page_icon(note.format, 18., theme_muted(s.theme())));
+            .child(crate::notebook_icons::page_icon(note.format, control::ICON_LG, theme_muted(s.theme())));
         let details = row().grow(1.).min_w(0.).gap(12.).center_y()
             .child(icon_badge)
             .child(col().grow(1.).min_w(0.).gap(3.)
-                .child(label(&note.title, 14., 500., ink).w_full().truncate())
-                .child(label(format!("{} · {}", format_name, s.book_name(&note.original_book)), 12., 400., muted).w_full().truncate()));
+                .child(label(&note.title, text::MD, weight::MEDIUM, ink).w_full().truncate())
+                .child(label(format!("{} · {}", format_name, s.book_name(&note.original_book)), text::SM, weight::REGULAR, muted).w_full().truncate()));
         let actions = row().gap(8.)
-            .child(trash_row_button(s, &format!("restore-note-{}", note.id), s.tr("还原"), &ROTATE_CCW, false)
+            .child(action_button(s, &format!("restore-note-{}", note.id), s.tr("还原"), &ROTATE_CCW, ActionTone::Secondary)
                 .on_press_tx(move |s: &mut State, tx| {
                     s.restore_note_by_id(&restore_id); tx.instant();
                 }))
-            .child(trash_row_button(s, &format!("delete-forever-{}", note.id), s.tr("删除"), &TRASH_2, true)
+            .child(action_button(s, &format!("delete-forever-{}", note.id), s.tr("删除"), &TRASH_2, ActionTone::Danger)
                 .help(s.tr("从回收站删除这篇笔记"))
                 .on_press_tx(move |s: &mut State, tx| { s.delete_note_permanently(&delete_id); tx.instant(); }));
         let mut entry = if width < 520. {
@@ -353,7 +469,7 @@ fn trash(s: &State, width: f32) -> El {
 }
 fn settings_card(s: &State) -> El {
     if s.theme().is_dark() {
-        col().w_full().radius(14.)
+        col().w_full().radius(radius::CARD)
             .fill(c(0xffffff).alpha(0.035))
             .linear_gradient(0., vec![
                 (0., c(0xffffff).alpha(0.05)),
@@ -362,7 +478,7 @@ fn settings_card(s: &State) -> El {
             .border(0.75, c(0xffffff).alpha(0.08))
     } else {
         // Translucent white glass-like card floating cleanly on the light page.
-        col().w_full().radius(14.)
+        col().w_full().radius(radius::CARD)
             .fill(c(0xffffff).alpha(0.74))
             .linear_gradient(0., vec![
                 (0., c(0xffffff).alpha(0.94)),
@@ -370,40 +486,6 @@ fn settings_card(s: &State) -> El {
             ])
             .border(0.75, c(0x000000).alpha(0.055))
             .shadow(1., 3., c(0x000000).alpha(0.032))
-    }
-}
-fn update_action_button(s: &State, key: &str, title: &str, glyph: &'static rune::Icon, primary: bool) -> El {
-    let dark = s.theme().is_dark();
-    let colors = editor_colors(s.theme());
-    if primary {
-        let base = if dark {
-            c(accent(s)).mix(c(colors.page), 0.10)
-        } else {
-            c(accent(s)).alpha(0.82)
-        };
-        let ink = colors.page;
-        row().key(key).h(33.).px(14.).gap(7.).center().radius(8.)
-            .fill(base)
-            .hover(base.mix(c(ink), 0.10))
-            .press(base.mix(c(ink), 0.18))
-            .press_scale(0.98)
-            .focusable(true).cursor(Cursor::Pointer).role("button").label(title)
-            .focus_ring(2., 2., c(accent(s)))
-            .child(ico(glyph, 13.5).color(c(ink)))
-            .child(label(title, 13., 550., ink))
-    } else {
-        let (fill, border) = translucent_surface(s);
-        let ink = s.theme().choose(0x454952, 0xdcdcd8);
-        row().key(key).h(33.).px(13.).gap(7.).center().radius(8.)
-            .border(0.75, border)
-            .fill(fill)
-            .shadow(0., 1., c(0x000000).alpha(if dark { 0.14 } else { 0.03 }))
-            .hover(if dark { c(0xffffff).alpha(0.10) } else { c(0x000000).alpha(0.03) })
-            .press_scale(0.98)
-            .focusable(true).cursor(Cursor::Pointer).role("button").label(title)
-            .focus_ring(2., 2., c(accent(s)))
-            .child(ico(glyph, 13.5).color(c(ink)))
-            .child(label(title, 13., 450., ink))
     }
 }
 fn toggle_switch(s: &State, key: &str, name: &str, checked: bool) -> El {
@@ -471,31 +553,32 @@ fn updates(s: &State, width: f32) -> El {
     };
 
     let (pill_fill, pill_border) = translucent_surface(s);
-    let version_badge = el().h(22.).px(8.).radius(6.).center()
+    let version_badge = el().h(22.).px(8.).radius(radius::SM).center()
         .fill(pill_fill)
         .border(0.75, pill_border)
-        .child(label(format!("v{}", env!("CARGO_PKG_VERSION")), 11.5, 500., muted));
+        .child(label(format!("v{}", env!("CARGO_PKG_VERSION")), text::XS, weight::MEDIUM, muted));
     let title_row = row().gap(8.).center_y()
-        .child(label("Echo", 16.5, 550., ink))
+        .child(label("Echo", text::LG, weight::SEMIBOLD, ink))
         .child(version_badge);
     let status_row = row().w_full().gap(7.).center_y()
         .child(el().size(7., 7.).min_w(7.).min_h(7.).radius(3.5).fill(c(status_dot)).inert())
-        .child(label(status_text, 13.5, if emphasize_status { 500. } else { 450. }, if emphasize_status { ink } else { muted }).grow(1.).min_w(0.).wrap());
+        .child(label(status_text, text::BASE, if emphasize_status { weight::MEDIUM } else { weight::REGULAR }, if emphasize_status { ink } else { muted }).grow(1.).min_w(0.).wrap());
 
     let identity = row().grow(1.).min_w(0.).gap(14.).center_y()
         .child(s.page_icons.app_icon(s.cache.as_ref(), 48.))
         .child(col().grow(1.).min_w(0.).gap(5.).child(title_row).child(status_row));
 
     let trailing = if let Some((title, glyph, primary)) = button {
-        Some(update_action_button(s, "update-action", s.tr(title), glyph, primary).on_press_tx(crate::update::act))
+        let tone = if primary { ActionTone::Primary } else { ActionTone::Secondary };
+        Some(action_button(s, "update-action", s.tr(title), glyph, tone).on_press_tx(crate::update::act))
     } else if let Status::Downloading(percent) = s.updater.status {
-        Some(el().h(26.).px(10.).radius(13.).center()
+        Some(el().h(control::BTN_SM_H).px(10.).radius(12.).center()
             .fill(c(accent_soft(s)))
-            .child(label(format!("{percent}%"), 12., 600., accent(s))))
+            .child(label(format!("{percent}%"), text::SM, weight::SEMIBOLD, accent(s))))
     } else if matches!(s.updater.status, Status::Verifying) {
-        Some(el().h(26.).px(10.).radius(13.).center()
+        Some(el().h(control::BTN_SM_H).px(10.).radius(12.).center()
             .fill(c(accent_soft(s)))
-            .child(label("100%", 12., 600., accent(s))))
+            .child(label("100%", text::SM, weight::SEMIBOLD, accent(s))))
     } else {
         None
     };
@@ -532,10 +615,10 @@ fn updates(s: &State, width: f32) -> El {
 
     if let Some(note) = crate::update::release_note(s) {
         summary_card = summary_card
-            .child(el().w_full().px(12.).py(10.).radius(9.)
+            .child(el().w_full().px(12.).py(10.).radius(radius::MD)
                 .fill(c(colors.raised))
                 .border(0.75, c(colors.border).alpha(0.75))
-                .child(label(note, 12.5, 450., muted).w_full().wrap()));
+                .child(label(note, text::SM, weight::REGULAR, muted).w_full().wrap()));
     }
 
     if let Status::CheckFailed(error) | Status::Failed(error) = &s.updater.status {
@@ -543,10 +626,10 @@ fn updates(s: &State, width: f32) -> El {
         let err_border = theme.choose(0xf1cfcb, 0x623a39);
         let err_ink = theme.choose(0x9e3b34, 0xffaea7);
         summary_card = summary_card
-            .child(el().w_full().px(12.).py(10.).radius(9.)
+            .child(el().w_full().px(12.).py(10.).radius(radius::MD)
                 .fill(c(err_bg))
                 .border(0.75, c(err_border))
-                .child(label(error, 12., 450., err_ink).w_full().wrap()));
+                .child(label(error, text::SM, weight::REGULAR, err_ink).w_full().wrap()));
     }
 
     let mut content = col().w_full().gap(16.).child(summary_card);
@@ -555,8 +638,8 @@ fn updates(s: &State, width: f32) -> El {
         let auto_card = settings_card(s).px(20.).py(16.)
             .child(row().w_full().gap(20.).center_y()
                 .child(col().grow(1.).min_w(0.).gap(4.)
-                    .child(label(s.tr("自动检查更新"), 14., 550., ink))
-                    .child(label(s.tr("控制常规更新检查。紧急修复会自动下载，重启时会先保存笔记。"), 12.5, 400., muted).w_full().wrap()))
+                    .child(label(s.tr("自动检查更新"), text::MD, weight::SEMIBOLD, ink))
+                    .child(label(s.tr("控制常规更新检查。紧急修复会自动下载，重启时会先保存笔记。"), text::SM, weight::REGULAR, muted).w_full().wrap()))
                 .child(toggle_switch(s, "update-automatic", s.tr("自动检查更新"), s.updater.automatic)
                     .on_press_tx(crate::update::toggle)));
         content = content.child(auto_card);
@@ -593,7 +676,7 @@ pub fn view(s: &State, page: SettingsPage, w: f32, h: f32) -> El {
                 .child(col().key(format!("settings-{}-scroll", page.key())).w_full().grow(1.).min_h(0.)
                     .scroll(ScrollSpec { stick_bottom: false })
                     .child(col().key("settings-content").w(width).ml(margin).pt(8.).pb(48.).gap(30.)
-                        .child(label(s.tr(page.title()), 26., 600., theme_ink(s.theme())))
+                        .child(label(s.tr(page.title()), text::PAGE, weight::SEMIBOLD, theme_ink(s.theme())))
                         .child(body)))
         })
         .child(el().key("settings-toolbar").absolute(rail_w, 0.).size(w - rail_w, top).window_drag())

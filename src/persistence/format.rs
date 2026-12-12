@@ -1,16 +1,14 @@
 //! Portable Markdown is the content authority. Comments only carry block identity
-//! and presentation that Markdown cannot express. Canvas geometry lives separately.
+//! and presentation that Markdown cannot express. Whiteboard scenes live separately.
 use crate::doc_core::*;
 use crate::document_color::{bg_color_hex, text_color_hex};
-use crate::library_data::{Block, Kind, Note};
+use crate::library_data::Note;
 use crate::table_data::TableData;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const BLOCK: &str = "<!-- echo-block ";
-const CARD: &str = "<!-- echo-card ";
-
 #[derive(Serialize, Deserialize)]
 struct Header {
     version: u32,
@@ -24,12 +22,6 @@ struct BlockMeta {
     prefix: String,
     block: Value,
 }
-#[derive(Serialize, Deserialize)]
-pub struct Layout {
-    version: u32,
-    blocks: Vec<Block>,
-}
-
 pub fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -357,20 +349,10 @@ fn write_blocks(
     Ok(())
 }
 
-/// Strip text from layout data: no Markdown body is mirrored in JSON.
+/// Keep page metadata separate from the document body or board scene.
 pub fn encode(note: &Note) -> Result<(String, Option<String>), String> {
     let mut meta = note.clone();
-    if note.format == NoteFormat::Canvas {
-        meta.blocks.clear();
-    } else if note.blocks.iter().any(|b| {
-        !b.body.is_empty()
-            || !b.body_html.is_empty()
-            || !b.title.is_empty()
-            || !b.image.is_empty()
-            || b.table.is_some()
-    }) {
-        return Err("A document contains legacy canvas content; migrate that content explicitly before saving".into());
-    }
+    meta.board = None;
     meta.doc = None;
     let doc = note.doc.as_ref();
     let header = Header {
@@ -390,62 +372,12 @@ pub fn encode(note: &Note) -> Result<(String, Option<String>), String> {
             write_blocks(&doc.blocks, 0, "", &mut md)?;
             Ok((md, None))
         }
-        NoteFormat::Canvas => {
+        NoteFormat::Whiteboard => {
             md.push_str(&format!("# {}\n\n", inline_text(&note.title)));
-            let mut layout = Layout {
-                version: 1,
-                blocks: vec![],
-            };
-            for b in &note.blocks {
-                let mut geometry = b.clone();
-                geometry.title.clear();
-                geometry.body.clear();
-                geometry.body_html.clear();
-                geometry.image.clear();
-                if let Some(t) = &mut geometry.table {
-                    t.rows.clear();
-                }
-                layout.blocks.push(geometry);
-                md.push_str(&json_comment(CARD, &b.id)?);
-                md.push_str(&format!(
-                    "\n## {}\n\n<!-- echo-body -->\n",
-                    inline_text(&b.title)
-                ));
-                let body = match b.kind {
-                    Kind::Code => code_md(&b.title, &b.body),
-                    _ => b.body.clone(),
-                };
-                md.push_str(&body);
-                md.push_str("\n<!-- /echo-body -->\n");
-                if !b.image.is_empty() {
-                    md.push_str(&format!("\n![image](<{}>)\n", b.image));
-                }
-                if let Some(t) = &b.table {
-                    md.push_str("\n<!-- echo-table -->\n");
-                    md.push_str(&table_md(t));
-                    md.push_str("\n<!-- /echo-table -->\n");
-                }
-                // Historical HTML only exists in pre-v3 libraries, migrated before encoding.
-                if !b.body_html.is_empty() {
-                    return Err("Legacy HTML must be normalized before Markdown migration".into());
-                }
-                md.push('\n');
-            }
-            Ok((
-                md,
-                Some(serde_json::to_string_pretty(&layout).map_err(|e| e.to_string())?),
-            ))
+            let board = note.board.as_ref().ok_or("Missing whiteboard scene")?;
+            Ok((md, Some(serde_json::to_string(board).map_err(|e| e.to_string())?)))
         }
     }
-}
-fn between<'a>(s: &'a str, start: &str, end: &str) -> Result<&'a str, String> {
-    let (_, rest) = s
-        .split_once(start)
-        .ok_or_else(|| format!("Missing {start}"))?;
-    let (value, _) = rest
-        .rsplit_once(end)
-        .ok_or_else(|| format!("Missing {end}"))?;
-    Ok(value)
 }
 fn read_code(s: &str) -> Result<(String, String), String> {
     let mut lang = String::new();
@@ -731,51 +663,12 @@ pub fn decode(md: &str, layout: Option<&str>) -> Result<Note, String> {
             read_document_body(body, &mut doc)?;
             note.doc = Some(doc);
         }
-        NoteFormat::Canvas => {
+        NoteFormat::Whiteboard => {
             note.title = title.text;
-            let layout: Layout =
-                serde_json::from_str(layout.ok_or("Canvas layout file is missing")?)
-                    .map_err(|e| e.to_string())?;
-            if layout.version != 1 {
-                return Err("Unsupported canvas layout version".into());
-            }
-            let parts = sections(body, CARD)?;
-            if parts.len() != layout.blocks.len() {
-                return Err("Canvas cards and layout do not match".into());
-            }
-            for ((json, source), mut b) in parts.into_iter().zip(layout.blocks) {
-                let id: String = serde_json::from_str(json).map_err(|e| e.to_string())?;
-                if id != b.id {
-                    return Err("Canvas card identity does not match its layout".into());
-                }
-                let title = source
-                    .trim_start_matches('\n')
-                    .strip_prefix("## ")
-                    .ok_or("Missing card title")?
-                    .split_once('\n')
-                    .ok_or("Missing card title newline")?
-                    .0;
-                b.title = rich_from_md(title)?.text;
-                let raw = between(source, "<!-- echo-body -->\n", "\n<!-- /echo-body -->")?;
-                b.body = if b.kind == Kind::Code {
-                    read_code(raw)?.1
-                } else {
-                    raw.into()
-                };
-                let tail = source.rsplit_once("<!-- /echo-body -->").unwrap().1;
-                if matches!(b.kind, Kind::Image | Kind::Handwritten) && tail.contains("![image]") {
-                    b.image = read_image(tail)?.0;
-                }
-                if let Some(t) = &mut b.table {
-                    let raw = between(tail, "<!-- echo-table -->\n", "\n<!-- /echo-table -->")?;
-                    t.rows = if raw.is_empty() {
-                        vec![]
-                    } else {
-                        read_table(raw)?.rows
-                    };
-                }
-                note.blocks.push(b);
-            }
+            let board: crate::board::Scene = serde_json::from_str(layout.ok_or("Missing whiteboard scene")?)
+                .map_err(|e| e.to_string())?;
+            board.validate()?;
+            note.board = Some(board);
         }
     }
     Ok(note)
@@ -1055,8 +948,7 @@ pub fn import_markdown(md: &str, id: &str, book: &str, name: &str) -> Result<Not
         preview: String::new(),
         stamp: String::new(),
         updated: 0,
-        blocks: vec![],
-        zoom: 1.,
+        board: None,
         pan: [0., 0.],
         editor_version: 6,
         format: NoteFormat::Document,
@@ -1082,8 +974,7 @@ mod tests {
             preview: "".into(),
             stamp: "".into(),
             updated: 1,
-            blocks: vec![],
-            zoom: 1.,
+            board: None,
             pan: [0., 0.],
             editor_version: 6,
             format: NoteFormat::Document,
@@ -1260,6 +1151,7 @@ pub fn document_markdown(doc: &DocDocument) -> Result<String, String> {
     Ok(out)
 }
 
+#[cfg(test)]
 pub fn write_document_body(doc: &DocDocument) -> Result<String, String> {
     let mut out = String::new();
     write_blocks(&doc.blocks, 0, "", &mut out)?;
@@ -1293,67 +1185,4 @@ pub fn read_document_body(body: &str, doc: &mut DocDocument) -> Result<(), Strin
         }
     }
     Ok(())
-}
-
-/// Decode a card payload into the sole editable document model.
-/// Pre-structured metadata is a file input format, never a runtime editor choice.
-pub fn card_document(card: &Block) -> Result<DocDocument, String> {
-    if !card.is_textual() {
-        return Err("Card has no editable document".into());
-    }
-    let mut doc = DocDocument::empty();
-    doc.blocks.clear();
-    if card.structured {
-        read_document_body(&card.body, &mut doc)?;
-    } else {
-        if !card.title.is_empty() && card.kind != Kind::Code {
-            let title = doc.new_block(DocBlockKind::Heading { level: 2 }, &card.title);
-            doc.blocks.push(title);
-        }
-        match card.kind {
-            Kind::Code => {
-                let block = doc.new_block(
-                    DocBlockKind::Code {
-                        lang: card.title.clone(),
-                        wrap: true,
-                    },
-                    &card.body,
-                );
-                doc.blocks.push(block);
-            }
-            Kind::Table => {
-                let table = card
-                    .table
-                    .clone()
-                    .ok_or("Table card has no table payload")?;
-                let block = doc.new_block(DocBlockKind::Table(table), "");
-                doc.blocks.push(block);
-            }
-            Kind::Text | Kind::Tasks | Kind::Callout => {
-                if !card.body_html.is_empty() {
-                    return Err("HTML-only card requires explicit library import".into());
-                }
-                let mut blocks = parse_standard(&card.body, &mut doc.next_id)?;
-                if card.kind == Kind::Callout {
-                    let mut block = doc.new_block(
-                        DocBlockKind::Callout {
-                            emoji: "💡".into(),
-                            palette: "orange".into(),
-                        },
-                        "",
-                    );
-                    block.children.append(&mut blocks);
-                    doc.blocks.push(block);
-                } else {
-                    doc.blocks.append(&mut blocks);
-                }
-            }
-            _ => unreachable!("textual card kind checked above"),
-        }
-        for block in &mut doc.blocks {
-            block.align = card.text_align;
-        }
-    }
-    doc.ensure_non_empty();
-    Ok(doc)
 }

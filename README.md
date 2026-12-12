@@ -5,7 +5,7 @@
 <h1 align="center">Echo</h1>
 
 <p align="center">
-  <b>在同一个空间写长文，用画布整理卡片。</b><br>
+  <b>在同一个空间写长文，用白板画出想法。</b><br>
   Echo 是一款离线优先的原生桌面笔记应用，笔记以 Markdown 保存在本机。
 </p>
 
@@ -28,18 +28,18 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/overview.png" width="96%" alt="Echo 的两种工作模式。左侧是 Welcome to Echo 文档，右侧是含路线图、行程表和清单的 Weekend Walk 画布。">
+  <img src="docs/images/whiteboard.png" width="96%" alt="Echo 白板中的周末散步路线图">
 </p>
 
 <p align="center">
-  查看原图 · <a href="docs/images/document.png">文档模式</a> · <a href="docs/images/canvas.png">画布模式</a>
+  查看原图 · <a href="docs/images/document.png">文档模式</a> · <a href="docs/images/whiteboard.png">白板模式</a>
 </p>
 
 ## 主要功能
 
 - **文档写作**　输入 Markdown 标记即时排版，输入 `/` 可用中文、英文或拼音查找并插入表格、代码块、Mermaid 图表和 LaTeX 公式。长文自动生成大纲，图片可等比缩放和对齐。
-- **自由画布**　将文字、图片和待办卡片自由排列，或用「一键铺平」整理布局。文档和画布共用页面树、全局搜索与回收站。
-- **本地存储**　无需账号，断网也能编辑。正文保存为 Markdown，画布卡片的位置与尺寸保存在同名 `.canvas.json` 文件中，导入的图片保留原件。支持导入、单篇导出和整库备份。
+- **白板**　用手绘线条、箭头、文字和图形画路线图或流程图，支持框选、缩放和 SVG 导出。文档和白板共用页面树、全局搜索与回收站。
+- **本地存储**　无需账号，断网也能编辑。文档保存为 Markdown，白板的图形、文字和视角保存在 `.board.json` 文件中。导入的图片保留原件。支持单篇导出和整库备份。
 - **原生渲染**　Echo 使用 Rust 和 Rune 绘制界面，在 macOS 上使用 Metal，在 Windows 上使用 DX12 或 Vulkan，笔记图片按需加载。
 
 ## 安装说明
@@ -92,8 +92,8 @@ open "/Applications/Echo.app"
 
 ## 快速上手
 
-1. **打开示例。** 首次启动默认为英文，可在「Settings → Appearance → Language」切换为简体中文。打开 Work 空间里的《Welcome to Echo》试写一段文字，再到《Weekend Walk》画布上勾选待办或拖动卡片。
-2. **新建页面。** 点击「New page」（macOS 按 `⌘ N`，Windows 按 `Ctrl + N`），选择文档或画布。输入 `/` 查看可插入的内容块。
+1. **打开示例。** 首次启动默认为英文，可在「Settings → Appearance → Language」切换为简体中文。打开 Work 空间里的《Welcome to Echo》试写一段文字，再到《Weekend Walk》白板上拖动图形或双击修改文字。
+2. **新建页面。** 点击「New page」（macOS 按 `⌘ N`，Windows 按 `Ctrl + N`），选择文档或白板。在文档输入 `/` 查看可插入的内容块。
 3. **导入和备份。** 将 `.md` 文件拖入窗口或点击文件夹图标导入。整库备份时，先在「Settings → Local data」打开数据目录，再退出 Echo 并复制整个目录。
 
 快捷键、数据目录结构和旧版 SQLite 迁移步骤见[使用与备份指南](./docs/guide.md)。

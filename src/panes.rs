@@ -22,7 +22,7 @@ pub struct Resize {
     pub before: Widths,
     pub width: f32,
 }
-pub fn canvas_widths(s: &State, w: f32) -> [f32; 2] {
+pub fn pane_widths(s: &State, w: f32) -> [f32; 2] {
     let folders = if s.pane_widths.stacked { 0. } else { crate::navigation::RAIL_WIDTH };
     let notes = document_width(s, w) - folders;
     [folders, notes]
@@ -145,7 +145,7 @@ pub fn divider(s: &State, b: Boundary, x: f32, h: f32, w: f32) -> El {
 /// Keep navigation mounted so reversing a toggle continues from its drawn position.
 /// One clipped, fixed-width strip prevents notebook labels from reflowing during travel.
 pub fn workspace_shell(s: &State, editor: El, w: f32, h: f32, boundary: Boundary) -> El {
-    let [rail_width, list_width] = canvas_widths(s, w);
+    let [rail_width, list_width] = pane_widths(s, w);
     let full = rail_width + list_width;
     let visible = if s.sidebar_collapsed { 0. } else { full };
     let spring = rune::Spring::new(0.26, 0.);

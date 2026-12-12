@@ -7,7 +7,6 @@ pub(super) struct Resize {
 }
 
 fn select(s: &mut State, id: u64, tx: &mut Tx) {
-    crate::canvas_document::activate_block(s, id);
     tx.blur();
     let session = &mut s.editor.active;
     session.commit_cell_edit();
@@ -40,17 +39,12 @@ fn resize(
         });
         return;
     }
-    let zoom = if s.mode == crate::model::WorkspaceMode::Canvas {
-        s.note().map_or(1., |note| note.zoom)
-    } else {
-        1.
-    };
     let session = &mut s.editor.active;
     let Some(r) = session.image_resize.as_mut().filter(|r| r.block == id) else {
         return;
     };
     // Project pointer travel onto the corner diagonal in document coordinates.
-    let delta = (sx * d.dx + ratio * sy * d.dy) / ((1. + ratio * ratio) * zoom);
+    let delta = (sx * d.dx + ratio * sy * d.dy) / (1. + ratio * ratio);
     r.preview = (r.start + delta).clamp(r.start.min(64.), available);
     if d.phase == Phase::Up {
         let next = r.preview;
@@ -72,12 +66,13 @@ fn resize(
 }
 
 fn toolbar(s: &RenderState<'_>, id: u64, align: DocAlign) -> El {
+    use crate::tokens::{control, radius};
     let colors = crate::ui::editor_colors(s.theme());
     let accent = c(crate::ui::accent(s));
     let mut bar = row()
-        .padding(3.)
-        .gap(2.)
-        .radius(8.)
+        .padding(control::BAR_PADDING)
+        .gap(control::BAR_GAP)
+        .radius(radius::MD)
         .fill(c(colors.raised))
         .border(1., c(colors.border))
         .shadow(2., 6., c(0x141414).alpha(0.14));
@@ -89,8 +84,8 @@ fn toolbar(s: &RenderState<'_>, id: u64, align: DocAlign) -> El {
         let active = align == target;
         let mut button = el()
             .key(format!("doc-image-{id}-align-{key}"))
-            .size(26., 24.)
-            .radius(5.)
+            .size(control::ICON_BTN_SM, control::ICON_BTN_SM)
+            .radius(radius::SM)
             .center()
             .cursor(Cursor::Pointer)
             .role("button")
@@ -98,7 +93,7 @@ fn toolbar(s: &RenderState<'_>, id: u64, align: DocAlign) -> El {
             .help(s.tr(title))
             .checked(active)
             .hover(c(crate::ui::accent_soft(s)))
-            .child(ico(icon, 15.).color(if active {
+            .child(ico(icon, control::ICON_SM).color(if active {
                 accent
             } else {
                 c(crate::ui::theme_ink(s.theme()))
@@ -145,8 +140,8 @@ pub(super) fn render(
         .clamp(1., available);
     let selected = session.focused && session.core.block_sel == Some((id, id));
     let accent = c(crate::ui::accent(s));
-    let radius = if s.in_canvas() { 8. } else { 5. };
-    let mut figure = col().w(w).gap(if s.in_canvas() { 6. } else { 4. });
+    let radius = 5.;
+    let mut figure = col().w(w).gap(4.);
     let mut external_bar = false;
     let card =
         if let Some((img, [iw, ih])) = image {
@@ -201,7 +196,7 @@ pub(super) fn render(
                     );
                 }
                 if w >= 110. && h >= 48. {
-                    frame = frame.child(toolbar(s, id, align).absolute((w - 88.) / 2., 8.));
+                    frame = frame.child(toolbar(s, id, align).absolute((w - 84.) / 2., 8.));
                 } else {
                     external_bar = true;
                 }
@@ -219,31 +214,23 @@ pub(super) fn render(
                 .gap(8.)
                 .radius(8.)
                 .fill(c(crate::ui::editor_colors(s.theme()).inset))
-                .child(ico(&IMAGE, 18.).color(c(crate::ui::theme_ink(s.theme()))))
+                .child(ico(&IMAGE, crate::tokens::control::ICON_LG).color(c(crate::ui::theme_ink(s.theme()))))
                 .child(label(
                     if src.is_empty() {
                         s.tr("图片缺失")
                     } else {
                         src
                     },
-                    13.,
-                    450.,
+                    crate::tokens::text::BASE,
+                    crate::tokens::weight::REGULAR,
                     crate::ui::theme_ink(s.theme()),
                 ))
         };
     figure = figure.child(card);
     if !caption.is_empty() {
-        let (size, ink) = if s.in_canvas() {
-            (11.5, s.theme().choose(0x74717d, 0xa9a7b0))
-        } else {
-            (12.5, s.theme().choose(0x8f959e, 0x9297a3))
-        };
-        let caption_text = label(caption, size, 420., ink);
-        figure = figure.child(if s.in_canvas() {
-            row().w(w).gap(6.).center_y()
-                .child(el().w(12.).h(1.).fill(accent.alpha(0.48)).inert())
-                .child(caption_text.shrink().min_w(0.).wrap())
-        } else { caption_text.w(w).wrap() });
+        let ink = s.theme().choose(0x8f959e, 0x9297a3);
+        let caption_text = label(caption, crate::tokens::text::SM, crate::tokens::weight::REGULAR, ink);
+        figure = figure.child(caption_text.w(w).wrap());
     }
     let line = || match align {
         DocAlign::Left => row().w(available),

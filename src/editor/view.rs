@@ -17,14 +17,10 @@ use rune::{
 #[path = "image_block.rs"]
 mod image_block;
 
-/// Rendering context shared by a whole page and a document inside a canvas card.
 pub struct RenderState<'a> {
     pub state: &'a State,
-    card_id: Option<&'a str>,
-    blank_canvas_input: bool,
     pub editor: SessionView<'a>,
 }
-/// A render projection is bound to its card, independently of keyboard ownership.
 pub struct SessionView<'a> {
     pub active: &'a DocSession,
 }
@@ -40,27 +36,20 @@ fn render_state(s: &State) -> RenderState<'_> {
         editor: SessionView {
             active: &s.editor.active,
         },
-        card_id: None,
-        blank_canvas_input: false,
     }
 }
 
 impl RenderState<'_> {
-    pub fn in_canvas(&self) -> bool { self.mode == crate::model::WorkspaceMode::Canvas }
 
     fn body_style(&self) -> TextStyle {
-        if self.in_canvas() { font(14.5, 400.).lh(21.) } else { font(BODY_SIZE, 400.).lh(BODY_LINE) }
+        font(BODY_SIZE, 400.).lh(BODY_LINE)
     }
     fn heading_style(&self, level: u8) -> (f32, f32, f32) {
-        match (self.in_canvas(), level) {
-            (true, 1) => (21., 28., 650.),
-            (true, 2) => (18., 25., 620.),
-            (true, 3) => (16., 23., 600.),
-            (true, _) => (15., 21., 580.),
-            (false, 1) => (26., 36.4, 500.),
-            (false, 2) => (22., 30.8, 500.),
-            (false, 3) => (20., 28., 500.),
-            (false, _) => (18., 25.2, 500.),
+        match level {
+            1 => (26., 36.4, 500.),
+            2 => (22., 30.8, 500.),
+            3 => (20., 28., 500.),
+            _ => (18., 25.2, 500.),
         }
     }
 }
@@ -728,10 +717,7 @@ impl DocSession {
 }
 
 pub fn sync_to_state(s: &mut State) {
-    if s.mode == crate::model::WorkspaceMode::Canvas {
-        crate::canvas_document::sync(s);
-        return;
-    }
+    if s.mode != crate::model::WorkspaceMode::Document { return; }
     if !s.editor.active.note_id.is_empty() && s.editor.active.core.dirty {
         let nid = s.editor.active.note_id.clone();
         let raw_title = s.editor.active.core.doc.title.text.trim().to_owned();
@@ -793,13 +779,9 @@ pub fn execute_slash_cmd(s: &mut State, cmd_id: &str, tx: &mut Tx) {
         }
         .filter(s.tr("图片"), &["png", "jpg", "jpeg", "webp"]);
         let note_id = s.current.clone();
-        let owner = s.editor.canvas_owner().map(str::to_owned);
         tx.open_file(options, move |s: &mut State, result, _| {
             if s.current != note_id {
                 return;
-            }
-            if let Some(owner) = &owner {
-                crate::canvas_document::activate(s, owner);
             }
             match result {
                 Ok(Some(path)) => match std::fs::read(&path) {
@@ -967,7 +949,7 @@ fn reveal_text_caret(s: &State, tx: &mut Tx) {
 }
 
 pub fn on_ime(s: &mut State, ev: &Ime, tx: &mut Tx) -> bool {
-    if !crate::canvas_document::enabled(s) || !s.editor.active.focused {
+    if s.mode != crate::model::WorkspaceMode::Document || !s.editor.active.focused {
         return false;
     }
     if s.editor.active.editing_cell.is_some() {
@@ -1079,7 +1061,7 @@ fn insert_image(s: &mut State, target: u64, bytes: &[u8], ext: &str, error_label
 }
 
 pub fn on_paste(s: &mut State, content: &ClipboardContent, tx: &mut Tx) {
-    if !crate::canvas_document::enabled(s) || !s.editor.active.focused {
+    if s.mode != crate::model::WorkspaceMode::Document || !s.editor.active.focused {
         return;
     }
     if s.editor.active.editing_cell.is_some() {
@@ -1160,7 +1142,7 @@ pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn key_inner(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
-    if !crate::canvas_document::enabled(s) {
+    if s.mode != crate::model::WorkspaceMode::Document {
         return false;
     }
     if crate::doc_tables::key(s, e, tx) {
@@ -1679,10 +1661,10 @@ pub fn render_editor(
             chips = chips.child(
                 row()
                     .key(format!("subdoc-chip-{cid}"))
-                    .h(26.)
-                    .px(9.)
-                    .gap(5.)
-                    .radius(6.)
+                    .h(crate::tokens::control::BTN_SM_H)
+                    .px(crate::tokens::control::BTN_SM_PX)
+                    .gap(crate::tokens::control::BTN_SM_GAP)
+                    .radius(crate::tokens::radius::SM)
                     .center_y()
                     .fill(c(crate::ui::editor_colors(s.theme()).inset))
                     .hover(c(s
@@ -1697,14 +1679,14 @@ pub fn render_editor(
                     })
                     .child(
                         crate::notebook_icons::page_icon(
-                            child.format, 12.5, s.theme().choose(0x646a73, 0xb3b6bf),
+                            child.format, crate::tokens::control::BTN_SM_ICON, s.theme().choose(0x646a73, 0xb3b6bf),
                         ),
                     )
                     .child(
                         label(
                             &child.title,
-                            12.5,
-                            480.,
+                            crate::tokens::text::SM,
+                            crate::tokens::weight::MEDIUM,
                             s.theme().choose(0x373c43, 0xe6e7eb),
                         )
                         .truncate(),
@@ -2081,11 +2063,7 @@ fn render_text_with_caret(
         .unwrap_or_else(|| rune::Live::new([0.; 4]));
     let next_meta = TextBoxMeta {
         drawn_rect: drawn_rect.clone(),
-        scale: if s.mode == crate::model::WorkspaceMode::Canvas {
-            s.note().map_or(1., |n| n.zoom)
-        } else {
-            1.
-        },
+        scale: 1.,
         align,
         rect: [0.; 4],
         display_text: display_text.clone(),
@@ -2121,17 +2099,9 @@ fn render_text_with_caret(
         .w(max_w)
         .color(c(text_color))
         .drawn_rect_into(&drawn_rect);
-    let owner = s.card_id.map(str::to_owned);
     tel = tel.on_layout_tx(move |s: &mut State, _, tx| {
-        // During a scroll Rune can finish a layout from the previous mounted set.
-        // Only publish geometry for a card that still has an editor on screen.
-        let session = match owner.as_deref() {
-            Some(card) if s.canvas_visible.contains(card) || s.draft.as_deref() == Some(card)
-                || s.selected.as_deref() == Some(card) => s.editor.card_mut(card),
-            Some(_) => None,
-            None => crate::canvas_document::session_for_block(s, id),
-        };
-        if let Some(session) = session {
+        if s.editor.active.core.block(id).is_some() || id == crate::doc_core::TITLE_ID {
+            let session = &mut s.editor.active;
             session.text_layouts.borrow_mut().insert(id, meta.clone());
         }
         tx.live_only();
@@ -2195,14 +2165,14 @@ fn render_text_with_caret(
     let mut container = el().key(format!("tb-{id}")).w(max_w).child(tel);
     if let Some(error) = inline_error {
         container = col().w(max_w).child(container).child(
-            label(error, 11., 400., s.theme().choose(0xb84034, 0xff9385)).wrap());
+            label(error, crate::tokens::text::XS, crate::tokens::weight::REGULAR, s.theme().choose(0xb84034, 0xff9385)).wrap());
     }
 
     if let Some(slash) = &s.editor.active.slash
         && slash.block == id
     {
         // Anchor to the trigger, not the advancing query caret. This node is measured
-        // with the freshly rendered text, including wrapping, alignment and canvas zoom.
+        // with the freshly rendered text, including wrapping and alignment.
         let anchor = rune::text::doc_text::caret_rect(
             &display_text, &spans, style.clone(), layout_width, align, slash.trigger_offset,
         );
@@ -2449,17 +2419,8 @@ fn render_block_list(
                 _ => continue,
             }
         }
-        let (top, bottom) = if s.in_canvas() {
-            match b.kind {
-                DocBlockKind::Heading { .. } => (12., 5.),
-                DocBlockKind::Bullet | DocBlockKind::Ordered { .. } | DocBlockKind::Todo { .. } => (2., 2.),
-                DocBlockKind::Table(_) | DocBlockKind::Code { .. } | DocBlockKind::Callout { .. } => (8., 8.),
-                _ => (5., 5.),
-            }
-        } else {
-            margins_for(&b.kind)
-        };
-        metrics[idx].gap = previous_bottom.map_or(if depth > 0 { if s.in_canvas() { 2. } else { 8. } } else { 0. }, |previous| previous.max(top));
+        let (top, bottom) = margins_for(&b.kind);
+        metrics[idx].gap = previous_bottom.map_or(if depth > 0 { 8. } else { 0. }, |previous| previous.max(top));
         previous_bottom = Some(bottom);
         let row = render_block_node(s, b, metrics[idx], depth, doc_col_w, in_container);
         out.push((b.id, row));
@@ -2520,9 +2481,7 @@ fn render_block_node(
         .pt(mt);
     if !in_container {
         wrapper = track_rect(wrapper, move |s, r| {
-            if let Some(session) = crate::canvas_document::session_for_block(s, bid) {
-                session.block_rects.insert(bid, r);
-            }
+            s.editor.active.block_rects.insert(bid, r);
         });
     }
 
@@ -2599,7 +2558,7 @@ fn render_block_body(
     let body_font = s.body_style();
     let body_line = style_lh(&body_font);
     let show_hint = b.text.is_empty()
-        && !s.blank_canvas_input
+
         && s.editor.active.focused
         && s.editor.active.editing_cell.is_none()
         && !s.editor.active.core.in_block_mode()
@@ -2642,9 +2601,6 @@ fn render_block_body(
                 false,
                 crate::ui::accent(s),
             );
-            if s.in_canvas() {
-                return tel;
-            }
             let fold_width = 18.;
             let gutter = 24.;
             let caret_btn = el()
@@ -2764,7 +2720,7 @@ fn render_block_body(
         DocBlockKind::Todo { done } => {
             let done = *done;
             let mut kit = crate::ui::kit(s);
-            kit.radius.sm = if s.in_canvas() { 5. } else { 3. };
+            kit.radius.sm = 3.;
             kit.c.border_weak = c(s.theme().choose(0x969ba4, 0x606570));
             kit.c.std_border = c(crate::ui::accent(s));
             kit.c.surface_weak = c(crate::ui::accent(s));
@@ -2773,11 +2729,6 @@ fn render_block_body(
                 .theme()
                 .choose(0xffffff, crate::ui::editor_colors(s.theme()).raised));
             kit.motion.control = rune::Spring::NONE;
-            if s.in_canvas() {
-                let sage = c(s.theme().choose(0x54725d, 0xa3c8a9));
-                kit.c.std_border = sage;
-                kit.c.surface_weak = sage;
-            }
             let box_el = el()
                 .key(format!("todo-chk-{bid}"))
                 .role("checkbox")
@@ -2792,7 +2743,6 @@ fn render_block_body(
                 .instant_changes()
                 .cursor(Cursor::Pointer)
                 .on_press_tx(move |s: &mut State, tx| {
-                    crate::canvas_document::activate_block(s, bid);
                     s.editor.active.core.toggle_todo(bid);
                     sync_to_state(s);
                     tx.instant();
@@ -2814,28 +2764,22 @@ fn render_block_body(
                 &b.text,
                 body_font,
                 txt_w,
-                if s.in_canvas() && done { crate::ui::theme_muted(s.theme()) } else { crate::ui::theme_ink(s.theme()) },
+                crate::ui::theme_ink(s.theme()),
                 if show_hint { s.tr("待办事项") } else { "" },
                 s.theme().choose(0xc5c9d0, 0x9297a3),
                 false,
-                s.in_canvas() && done,
+                false,
                 crate::ui::accent(s),
             );
             row().w(avail_w).min_h(body_line).child(box_el).child(tel)
         }
         DocBlockKind::Quote => {
-            let inset = if s.in_canvas() { 31. } else { 14. };
+            let inset = 14.;
             let inner_w = (avail_w - inset).max(1.);
             let children = render_block_list(s, &b.children, 0, inner_w, true);
             let mut inner_col = col().w(inner_w);
             for (_, c_el) in children {
                 inner_col = inner_col.child(c_el);
-            }
-            if s.in_canvas() {
-                let plum = c(s.theme().choose(0x8e719c, 0xc6a8d1));
-                return row().w(avail_w).py(5.).pl(2.).gap(9.).child(
-                    el().w(20.).h(21.).center().child(ico(&QUOTE, 17.).color(plum)).inert()
-                ).child(inner_col);
             }
             let base = c(s.theme().choose(0xc4cad4, 0x555a64)).to_oklab();
             let tint = c(crate::ui::accent(s)).to_oklab();
@@ -2851,7 +2795,7 @@ fn render_block_body(
         }
         DocBlockKind::Callout { emoji, palette } => {
             let (bg_hex, border_hex) = callout_palette_colors(palette, s.theme());
-            let (pad_x, pad_y, gap) = if s.in_canvas() { (10., 6., 6.) } else { (17., 17., 12.) };
+            let (pad_x, pad_y, gap) = (17., 17., 12.);
             let inner_w = (avail_w - 2. * pad_x - 24. - gap).max(1.);
             let children = render_block_list(s, &b.children, 0, inner_w, true);
             let mut inner_col = col().w(inner_w);
@@ -2868,7 +2812,6 @@ fn render_block_body(
                 .hover(c(crate::ui::theme_ink(s.theme())).alpha(0.06))
                 .cursor(Cursor::Pointer)
                 .on_press_tx(move |s: &mut State, _| {
-                    crate::canvas_document::activate_block(s, bid);
                     s.editor.active.popover = Some(DocPopover::CalloutStyle { block_id: bid });
                 })
                 .child(
@@ -2881,12 +2824,11 @@ fn render_block_body(
                 .w(avail_w)
                 .px(pad_x).py(pad_y)
                 .gap(gap)
-                .radius(if s.in_canvas() { 5. } else { 10. })
+                .radius(10.)
                 .fill(c(bg_hex))
                 .child(emoji_btn)
                 .child(inner_col);
-            if s.in_canvas() { strip.border_sides([0., 0., 0., 3.], c(border_hex).mix(c(crate::ui::theme_ink(s.theme())), 0.14)) }
-            else { strip.border(1., c(border_hex)) }
+            strip.border(1., c(border_hex))
         }
         DocBlockKind::Code { lang, wrap } => {
             let rich_kind = crate::rich_render::language(lang);
@@ -2909,10 +2851,10 @@ fn render_block_body(
                 .is_some_and(|(id, at)| id == bid && at.elapsed().as_secs_f32() < 1.6);
             let code_txt = b.text.text.clone();
             let colors = crate::ui::editor_colors(s.theme());
-            let code_paper = if s.in_canvas() { s.theme().choose(0xf4f4fb, 0x292a35) } else { colors.inset };
-            let code_header = if s.in_canvas() { s.theme().choose(0xe9eaf6, 0x343544) } else { colors.inset };
-            let code_line = if s.in_canvas() { 19. } else { CODE_LINE };
-            let code_style = TextStyle::new(if s.in_canvas() { 13. } else { 14. }, 400.)
+            let code_paper = colors.inset;
+            let code_header = colors.inset;
+            let code_line = CODE_LINE;
+            let code_style = TextStyle::new(14., 400.)
                 .family(Family::Named(crate::platform::CODE_FONT))
                 .lh(code_line);
             let placeholder = if is_math {
@@ -2941,7 +2883,7 @@ fn render_block_body(
             let mut header = row()
                 .w_full()
                 .h(32.)
-                .px(12.)
+                .px(10.)
                 .gap(4.)
                 .center_y()
                 .fill(c(code_header))
@@ -2949,25 +2891,24 @@ fn render_block_body(
                 .child(
                     row()
                         .key(format!("code-lang-{bid}"))
-                        .px(8.)
-                        .h(22.)
-                        .radius(6.)
+                        .px(crate::tokens::control::BTN_SM_PX)
+                        .h(crate::tokens::control::BTN_SM_H)
+                        .radius(crate::tokens::radius::SM)
                         .center_y()
-                        .gap(4.)
+                        .gap(crate::tokens::control::BTN_SM_GAP)
                         .hover(c(crate::ui::theme_ink(s.theme())).alpha(0.06))
                         .cursor(Cursor::Pointer)
                         .on_press_tx(move |s: &mut State, _| {
-                            crate::canvas_document::activate_block(s, bid);
                             s.editor.active.popover = Some(DocPopover::CodeLang { block_id: bid });
                         })
                         .child(label(
                             lang_label,
-                            12.,
-                            520.,
+                            crate::tokens::text::SM,
+                            crate::tokens::weight::MEDIUM,
                             s.theme().choose(0x525864, 0xb3b6bf),
                         ))
                         .child(
-                            ico(&CHEVRON_DOWN, 11.).color(c(s.theme().choose(0x7b8393, 0x9297a3))),
+                            ico(&CHEVRON_DOWN, crate::tokens::control::ICON_XS).color(c(s.theme().choose(0x7b8393, 0x9297a3))),
                         ),
                 )
                 .child(el().grow(1.));
@@ -2975,9 +2916,9 @@ fn render_block_body(
             if !is_math {
                 header = header.child(
                     el().key(format!("code-wrap-{bid}"))
-                        .px(8.)
-                        .h(22.)
-                        .radius(6.)
+                        .px(crate::tokens::control::BTN_SM_PX)
+                        .h(crate::tokens::control::BTN_SM_H)
+                        .radius(crate::tokens::radius::SM)
                         .center()
                         .fill(if wrap_on {
                             c(crate::ui::accent(s)).alpha(0.10)
@@ -2987,7 +2928,6 @@ fn render_block_body(
                         .hover(c(crate::ui::theme_ink(s.theme())).alpha(0.06))
                         .cursor(Cursor::Pointer)
                         .on_press_tx(move |s: &mut State, _| {
-                            crate::canvas_document::activate_block(s, bid);
                             s.editor.active.core.with_undo(|core| {
                                 if let Some(bl) = core.block_mut(bid)
                                     && let DocBlockKind::Code { wrap, .. } = &mut bl.kind
@@ -3003,8 +2943,8 @@ fn render_block_body(
                             } else {
                                 s.tr("横向滚动")
                             },
-                            11.5,
-                            500.,
+                            crate::tokens::text::SM,
+                            crate::tokens::weight::MEDIUM,
                             if wrap_on {
                                 crate::ui::accent(s)
                             } else {
@@ -3017,19 +2957,18 @@ fn render_block_body(
             header = header.child(
                 row()
                     .key(format!("code-copy-{bid}"))
-                    .px(8.)
-                    .h(22.)
-                    .gap(4.)
-                    .radius(6.)
+                    .px(crate::tokens::control::BTN_SM_PX)
+                    .h(crate::tokens::control::BTN_SM_H)
+                    .gap(crate::tokens::control::BTN_SM_GAP)
+                    .radius(crate::tokens::radius::SM)
                     .center_y()
                     .hover(c(crate::ui::theme_ink(s.theme())).alpha(0.06))
                     .cursor(Cursor::Pointer)
                     .on_press_tx(move |s: &mut State, tx| {
-                        crate::canvas_document::activate_block(s, bid);
                         tx.copy(code_txt.clone());
                         s.editor.active.copied_block = Some((bid, Instant::now()));
                     })
-                    .child(ico(if copied { &CHECK } else { &COPY }, 11.5).color(c(if copied {
+                    .child(ico(if copied { &CHECK } else { &COPY }, crate::tokens::control::ICON_XS).color(c(if copied {
                         copy_ok_hex
                     } else {
                         muted_btn
@@ -3040,8 +2979,8 @@ fn render_block_body(
                         } else {
                             s.tr("复制")
                         },
-                        11.5,
-                        500.,
+                        crate::tokens::text::SM,
+                        crate::tokens::weight::MEDIUM,
                         if copied { copy_ok_hex } else { muted_btn },
                     )),
             );
@@ -3050,10 +2989,10 @@ fn render_block_body(
                 header = header.child(
                     row()
                         .key(format!("code-preview-{bid}"))
-                        .h(22.)
-                        .px(9.)
-                        .gap(4.)
-                        .radius(6.)
+                        .h(crate::tokens::control::BTN_SM_H)
+                        .px(crate::tokens::control::BTN_SM_PX)
+                        .gap(crate::tokens::control::BTN_SM_GAP)
+                        .radius(crate::tokens::radius::SM)
                         .center_y()
                         .fill(c(crate::ui::accent_soft(s)))
                         .hover(c(crate::ui::accent(s)).alpha(0.18))
@@ -3061,13 +3000,12 @@ fn render_block_body(
                         .role("button")
                         .label(s.tr("预览"))
                         .on_press_tx(move |s: &mut State, tx| {
-                            crate::canvas_document::activate_block(s, bid);
                             s.editor.active.focused = false;
                             tx.blur();
                             tx.instant();
                         })
-                        .child(ico(&CHECK, 11.5).color(c(crate::ui::accent(s))))
-                        .child(label(s.tr("预览"), 11.5, 520., crate::ui::accent(s))),
+                        .child(ico(&CHECK, crate::tokens::control::ICON_XS).color(c(crate::ui::accent(s))))
+                        .child(label(s.tr("预览"), crate::tokens::text::SM, crate::tokens::weight::MEDIUM, crate::ui::accent(s))),
                 );
             }
 
@@ -3156,7 +3094,7 @@ fn render_block_body(
                 row()
                     .w_full()
                     .pt(8.)
-                    .pb(if s.in_canvas() { 8. } else { 18. })
+                    .pb(18.)
                     .pl(8.)
                     .pr(16.)
                     .gap(20.)
@@ -3179,7 +3117,7 @@ fn render_block_body(
                 .child(header)
                 .child(body)
         }
-        DocBlockKind::Divider => row().w(avail_w).h(if s.in_canvas() { 18. } else { 22. }).center_y().child(
+        DocBlockKind::Divider => row().w(avail_w).h(22.).center_y().child(
             el().w_full()
                 .h(1.)
                 .fill(c(crate::ui::editor_colors(s.theme()).border)),
@@ -3285,7 +3223,6 @@ fn reorder_targets(
 fn block_control_drag(s: &mut State, bid: u64, fold: bool, d: &mut rune::Drag, tx: &mut Tx) {
     let pt = d.window_point();
     if d.phase == Phase::Down {
-        crate::canvas_document::activate_block(s, bid);
         let session = &mut s.editor.active;
 
         session.focused = true;
@@ -3396,7 +3333,7 @@ fn attach_left_handle(s: &RenderState<'_>, b: &DocBlock, wrapper: El, mt: f32) -
         s.editor.active.drag,
         Some(DocDrag::ReorderBlock { block_id, .. }) if block_id == bid
     );
-    if s.blank_canvas_input || (!is_hovered && !is_menu && !is_dragging_this) {
+    if !is_hovered && !is_menu && !is_dragging_this {
         return wrapper;
     }
     if s.editor.active.typing || matches!(s.editor.active.drag, Some(DocDrag::Selecting { .. })) {
@@ -3405,8 +3342,8 @@ fn attach_left_handle(s: &RenderState<'_>, b: &DocBlock, wrapper: El, mt: f32) -
 
     let (is_empty_add, icon, icon_color) = kind_handle_spec(s, b);
     let handle_top = match &b.kind {
-        DocBlockKind::Divider => mt + if s.in_canvas() { (18. - 26.) * 0.5 } else { -2. },
-        DocBlockKind::Callout { .. } => mt + if s.in_canvas() { 6. } else { 17. },
+        DocBlockKind::Divider => mt + -2.,
+        DocBlockKind::Callout { .. } => mt + 17.,
         DocBlockKind::Code { lang, .. } => {
             let rich = crate::rich_render::language(lang).is_some();
             let editing = s.editor.active.focused
@@ -3426,20 +3363,15 @@ fn attach_left_handle(s: &RenderState<'_>, b: &DocBlock, wrapper: El, mt: f32) -
             mt + (line - 26.) * 0.5
         }
     };
-    let embedded = s.mode == crate::model::WorkspaceMode::Canvas;
     let heading = matches!(b.kind, DocBlockKind::Heading { .. });
-    let handle_width = if embedded { CARD_GRIP_WIDTH } else { 42. };
-    let handle_gap = match (embedded, heading) {
-        (true, _) => 2.,
-        (false, true) => 30.,
-        (false, false) => 6.,
-    };
+    let handle_width = 42.;
+    let handle_gap = if heading { 30. } else { 6. };
     let handle_left = -(handle_width + handle_gap);
     let handle = if is_empty_add {
         el().key(format!("doc-handle-{bid}"))
-            .absolute(if embedded { handle_left } else { -34. }, handle_top)
-            .size(if embedded { handle_width } else { 28. }, 26.)
-            .radius(6.)
+            .absolute(-34., handle_top)
+            .size(crate::tokens::control::ICON_BTN_MD, 26.)
+            .radius(crate::tokens::radius::SM)
             .center()
             .fill(c(crate::ui::editor_colors(s.theme()).raised))
             .border(1., c(crate::ui::editor_colors(s.theme()).border))
@@ -3449,7 +3381,6 @@ fn attach_left_handle(s: &RenderState<'_>, b: &DocBlock, wrapper: El, mt: f32) -
                 .choose(0xf2f3f5, crate::ui::editor_colors(s.theme()).inset)))
             .cursor(Cursor::Pointer)
             .on_press_tx(move |s: &mut State, _| {
-                crate::canvas_document::activate_block(s, bid);
                 s.editor.active.focused = true;
                 s.editor.active.typing = false;
                 s.editor.active.core.sel = DocSel::caret(DocPos::new(bid, 0));
@@ -3457,19 +3388,15 @@ fn attach_left_handle(s: &RenderState<'_>, b: &DocBlock, wrapper: El, mt: f32) -
                 s.editor.active.maybe_open_slash("/");
                 sync_to_state(s);
             })
-            .child(ico(&PLUS, 14.).color(c(s.theme().choose(0x8f959e, 0x9297a3))))
+            .child(ico(&PLUS, crate::tokens::control::ICON_SM).color(c(s.theme().choose(0x8f959e, 0x9297a3))))
     } else {
         row()
             .key(format!("doc-handle-{bid}"))
             .absolute(handle_left, handle_top)
             .size(handle_width, 26.)
-            .px(if embedded {
-                (CARD_GRIP_WIDTH - 13.) * 0.5
-            } else {
-                4.
-            })
+            .px(4.)
             .gap(2.)
-            .radius(6.)
+            .radius(crate::tokens::radius::SM)
             .center_y()
             .fill(c(crate::ui::editor_colors(s.theme()).raised))
             .border(1., c(crate::ui::editor_colors(s.theme()).border))
@@ -3477,14 +3404,14 @@ fn attach_left_handle(s: &RenderState<'_>, b: &DocBlock, wrapper: El, mt: f32) -
             .hover(c(crate::ui::editor_colors(s.theme()).inset))
             .cursor(Cursor::Grab)
             .on_drag(move |s: &mut State, d, tx| block_control_drag(s, bid, false, d, tx))
-            .children((!embedded).then(|| {
+            .child({
                 el().size(18., 18.)
-                    .radius(4.)
+                    .radius(crate::tokens::radius::XS)
                     .center()
                     .fill(c(icon_color).alpha(0.10))
-                    .child(ico(icon, 12.).color(c(icon_color)))
-            }))
-            .child(ico(&GRIP_VERTICAL, 13.).color(c(s.theme().choose(0x8f959e, 0x9297a3))))
+                    .child(ico(icon, crate::tokens::control::ICON_XS).color(c(icon_color)))
+            })
+            .child(ico(&GRIP_VERTICAL, crate::tokens::control::BTN_SM_ICON).color(c(s.theme().choose(0x8f959e, 0x9297a3))))
     };
 
     wrapper.child(handle)
@@ -3581,8 +3508,8 @@ fn render_overlays(s: &State, pane_w: f32, pane_h: f32) -> Option<Vec<El>> {
                 )
                 .shadow(4., 16., c(0x1f2329).alpha(0.14))
                 .inert()
-                .child(ico(icon, 13.).color(c(icon_color)))
-                .child(label(snippet, 12.5, 500., s.theme().choose(0x1f2329, 0xe6e7eb)).truncate()),
+                .child(ico(icon, crate::tokens::control::BTN_SM_ICON).color(c(icon_color)))
+                .child(label(snippet, crate::tokens::text::SM, crate::tokens::weight::MEDIUM, s.theme().choose(0x1f2329, 0xe6e7eb)).truncate()),
         );
     }
 
@@ -3636,17 +3563,17 @@ fn dismiss_popover(s: &mut State, tx: &mut Tx) {
     tx.animated();
 }
 fn menu_surface(s: &State, key: &str, x: f32, y: f32, w: f32) -> El {
-    crate::overlays::surface(
+    crate::overlays::popover_surface(
         s,
         col()
             .key(key)
             .absolute(x, y)
             .w(w)
-            .padding(8.)
-            .gap(2.)
+            .padding(crate::tokens::control::MENU_PADDING)
+            .gap(crate::tokens::control::MENU_GAP)
             .role("menu")
             .focus_group(),
-        12.,
+        crate::tokens::radius::XL,
     )
     .on_key(|s: &mut State, e, tx| {
         if e.key == Key::Escape {
@@ -3657,28 +3584,8 @@ fn menu_surface(s: &State, key: &str, x: f32, y: f32, w: f32) -> El {
         }
     })
 }
-fn menu_action(s: &State, key: &str, title: &str, icon: &'static Icon) -> El {
-    row()
-        .key(key)
-        .w_full()
-        .h(32.)
-        .px(8.)
-        .gap(10.)
-        .radius(6.)
-        .center_y()
-        .hover(c(crate::ui::editor_colors(s.theme()).inset))
-        .press(c(crate::ui::accent_soft(s)))
-        .cursor(Cursor::Pointer)
-        .role("button")
-        .label(title)
-        .focusable(true)
-        .focus_ring(2., 0., c(crate::ui::accent(s)))
-        .child(ico(icon, 16.).color(c(crate::ui::theme_muted(s.theme()))))
-        .child(
-            label(title, 13., 450., crate::ui::theme_ink(s.theme()))
-                .min_w(0.)
-                .truncate(),
-        )
+fn menu_action(s: &State, key: &str, title: &str, icon: &'static Icon, danger: bool) -> El {
+    crate::overlays::menu_item(s, key, title, icon, true, danger)
 }
 pub fn open_link(s: &mut State, tx: &mut Tx) {
     crate::inline_format::open(s, crate::inline_format::Menu::Link, tx);
@@ -3722,11 +3629,11 @@ fn render_popover(
             let mut menu = menu_surface(s, "doc-block-menu", x, y, 247.).child(
                 label(
                     s.tr("转换为"),
-                    11.,
-                    500.,
+                    crate::tokens::text::XS,
+                    crate::tokens::weight::MEDIUM,
                     s.theme().choose(0x8f959e, 0x9297a3),
                 )
-                .px(8.)
+                .px(crate::tokens::control::MENU_ITEM_PX)
                 .py(4.),
             );
             let choices = [
@@ -3788,9 +3695,9 @@ fn render_popover(
                     let kind = kind.clone();
                     grid = grid.child(
                         el().key(format!("block-type-{title}"))
-                            .size(53., 34.)
+                            .size(55., 34.)
                             .center()
-                            .radius(5.)
+                            .radius(crate::tokens::radius::SM)
                             .fill(c(crate::ui::editor_colors(s.theme()).inset))
                             .hover(c(crate::ui::accent_soft(s)))
                             .cursor(Cursor::Pointer)
@@ -3802,27 +3709,23 @@ fn render_popover(
                                 s.editor.active.popover = None;
                                 sync_to_state(s);
                             })
-                            .child(ico(icon, 18.).color(c(crate::ui::theme_muted(s.theme())))),
+                            .child(ico(icon, crate::tokens::control::ICON_MD).color(c(crate::ui::theme_muted(s.theme())))),
                     );
                 }
                 menu = menu.child(grid);
             }
-            menu = menu.child(
-                el().w_full().h(1.).my(3.).fill(c(s
-                    .theme()
-                    .choose(0xeef0f3, crate::ui::editor_colors(s.theme()).inset))),
-            );
-            for (key, title, icon) in [
-                ("color", s.tr("颜色与高亮"), &TYPE),
-                ("align", s.tr("段落对齐"), &ALIGN_LEFT),
-                ("copy", s.tr("复制"), &COPY),
-                ("cut", s.tr("剪切"), &SCISSORS),
-                ("duplicate", s.tr("创建副本"), &COPY),
-                ("add", s.tr("在下方添加"), &PLUS),
-                ("delete", s.tr("删除块"), &TRASH_2),
+            menu = menu.child(crate::overlays::menu_divider(s));
+            for (key, title, icon, danger) in [
+                ("color", s.tr("颜色与高亮"), &TYPE, false),
+                ("align", s.tr("段落对齐"), &ALIGN_LEFT, false),
+                ("copy", s.tr("复制"), &COPY, false),
+                ("cut", s.tr("剪切"), &SCISSORS, false),
+                ("duplicate", s.tr("创建副本"), &COPY, false),
+                ("add", s.tr("在下方添加"), &PLUS, false),
+                ("delete", s.tr("删除块"), &TRASH_2, true),
             ] {
                 menu = menu.child(
-                    menu_action(s, &format!("block-{key}"), title, icon).on_press_tx(
+                    menu_action(s, &format!("block-{key}"), title, icon, danger).on_press_tx(
                         move |s: &mut State, tx| {
                             if matches!(key, "color" | "align") {
                                 let len = s
@@ -3892,11 +3795,11 @@ fn render_popover(
             for &em in CALLOUT_EMOJIS {
                 emojis = emojis.child(
                     el().key(format!("callout-emoji-{em}"))
-                        .size(26., 26.)
+                        .size(crate::tokens::control::ICON_BTN_MD, crate::tokens::control::ICON_BTN_MD)
                         .role("button")
                         .label(em)
                         .focusable(true)
-                        .radius(6.)
+                        .radius(crate::tokens::radius::SM)
                         .center()
                         .hover(c(s
                             .theme()
@@ -3914,7 +3817,7 @@ fn render_popover(
                         })
                         .child(
                             text(em)
-                                .font(font(15., 400.).lh(18.))
+                                .font(font(crate::tokens::text::LG, crate::tokens::weight::REGULAR).lh(18.))
                                 .color(c(s.theme().choose(0x1f2329, 0xe6e7eb))),
                         ),
                 );
@@ -3952,15 +3855,15 @@ fn render_popover(
                     .gap(10.)
                     .child(label(
                         s.tr("图标"),
-                        11.,
-                        500.,
+                        crate::tokens::text::XS,
+                        crate::tokens::weight::MEDIUM,
                         s.theme().choose(0x8f959e, 0x9297a3),
                     ))
                     .child(emojis)
                     .child(label(
                         s.tr("背景配色"),
-                        11.,
-                        500.,
+                        crate::tokens::text::XS,
+                        crate::tokens::weight::MEDIUM,
                         s.theme().choose(0x8f959e, 0x9297a3),
                     ))
                     .child(swatches),
@@ -3979,167 +3882,25 @@ fn render_popover(
             let mut menu = menu_surface(s, "doc-codelang-popover", lx, ly, 180.);
             for &lang_name in CODE_LANGS {
                 menu = menu.child(
-                    row()
-                        .key(format!("code-language-{lang_name}"))
-                        .role("button")
-                        .label(lang_name)
-                        .focusable(true)
-                        .w_full()
-                        .h(30.)
-                        .px(8.)
-                        .radius(6.)
-                        .center_y()
-                        .hover(c(s
-                            .theme()
-                            .choose(0xf2f4f7, crate::ui::editor_colors(s.theme()).inset)))
-                        .cursor(Cursor::Pointer)
-                        .on_press(move |s: &mut State| {
-                            s.editor.active.core.with_undo(|core| {
-                                if let Some(b) = core.block_mut(bid)
-                                    && let DocBlockKind::Code { lang, .. } = &mut b.kind
-                                {
-                                    *lang = lang_name.to_owned();
-                                }
-                            });
-                            s.editor.active.popover = None;
-                            sync_to_state(s);
-                        })
-                        .child(label(
-                            lang_name,
-                            12.,
-                            480.,
-                            s.theme().choose(0x1f2329, 0xe6e7eb),
-                        )),
+                    crate::overlays::menu_text_item(
+                        s,
+                        format!("code-language-{lang_name}"),
+                        lang_name,
+                    )
+                    .on_press(move |s: &mut State| {
+                        s.editor.active.core.with_undo(|core| {
+                            if let Some(b) = core.block_mut(bid)
+                                && let DocBlockKind::Code { lang, .. } = &mut b.kind
+                            {
+                                *lang = lang_name.to_owned();
+                            }
+                        });
+                        s.editor.active.popover = None;
+                        sync_to_state(s);
+                    }),
                 );
             }
             Some(menu)
         }
     }
-}
-
-const CARD_GRIP_WIDTH: f32 = 18.;
-// Keep the grip past the card's 4 pt inner drag edge.
-pub const CARD_TEXT_INSET: f32 = 5. + CARD_GRIP_WIDTH + 2.;
-
-fn canvas_heading_colors(blocks: &[DocBlock], theme: crate::model::Theme) -> (rune::Color, rune::Color) {
-    let (light, dark, paper) = blocks.iter().find_map(|block| match block.kind {
-        DocBlockKind::Todo { .. } => Some((0x466951, 0x9cc5a6, 0xe6efe6)),
-        DocBlockKind::Table(_) => Some((0x396c73, 0x95cad0, 0xe0eeed)),
-        DocBlockKind::Code { .. } => Some((0x5c6397, 0xb1b9ed, 0xe8eafa)),
-        DocBlockKind::Quote | DocBlockKind::Callout { .. } => Some((0x92673e, 0xdab78f, 0xf5eadb)),
-        DocBlockKind::Image { .. } => Some((0x946677, 0xd4a4b5, 0xf4e6ec)),
-        _ => None,
-    }).unwrap_or((0x786494, 0xc1aed7, 0xeee8f5));
-    let ink = c(theme.choose(light, dark));
-    let paper = if theme.is_dark() { c(0x2b2a30).mix(ink, 0.10) } else { c(paper) };
-    (ink, paper)
-}
-
-/// The same block tree as a structured page, inside a movable canvas boundary.
-pub fn render_embedded(s: &State, b: &crate::model::Block) -> El {
-    let Some(session) = crate::canvas_document::session(s, &b.id) else {
-        return label(
-            s.tr("无法读取笔记"),
-            14.,
-            400.,
-            crate::ui::theme_muted(s.theme()),
-        );
-    };
-    let view = RenderState {
-        state: s,
-        editor: SessionView { active: session },
-        card_id: Some(&b.id),
-        blank_canvas_input: s.draft.as_deref() == Some(&b.id),
-    };
-    let width = (b.w - CARD_TEXT_INSET - 14.).max(1.);
-    let owner = b.id.clone();
-    let layout_owner = owner.clone();
-    let hover_owner = owner.clone();
-    let leave_owner = owner.clone();
-    let (visible_ids, mut rows): (Vec<_>, Vec<_>) =
-        render_block_list(&view, &session.core.doc.blocks, 0, width, false)
-            .into_iter()
-            .unzip();
-    if !view.blank_canvas_input
-        && session.core.doc.blocks.first().is_some_and(|b| matches!(b.kind, DocBlockKind::Heading { .. }))
-        && let Some(heading) = rows.first_mut()
-    {
-        let (ink, paper) = canvas_heading_colors(&session.core.doc.blocks, s.theme());
-        let surface = c(s.theme().choose(0xffffff, 0x2b2a30));
-        let title = std::mem::replace(heading, el());
-        *heading = col().w(b.w - 2.).ml(1. - CARD_TEXT_INSET).mt(-8.)
-            .pl(CARD_TEXT_INSET - 1.).pr(13.).pt(9.).pb(8.)
-            .corners([9., 9., 0., 0.])
-            .gradient(paper, paper.mix(surface, 0.32))
-            .border_sides([0., 0., 0.7, 0.], ink.alpha(0.20))
-            .child(title);
-    }
-    col()
-        .key(format!("body-{}", b.id))
-        .w(b.w)
-        .pl(CARD_TEXT_INSET)
-        .pr(14.)
-        .py(9.)
-        .min_h(b.min_h.max(40.))
-        .cursor(Cursor::Text)
-        .children(rows)
-        .on_drag(move |s: &mut State, drag, tx| {
-            if drag.phase == Phase::Down {
-                crate::canvas_document::activate(s, &owner);
-            }
-            handle_doc_stage_drag(s, drag, tx);
-        })
-        .on_pointer_move_local(move |s: &mut State, p, tx| {
-            let Some(session) = crate::canvas_document::session_mut(s, &hover_owner) else {
-                return;
-            };
-            if session.drag.is_some() {
-                tx.live_only();
-                return;
-            }
-            let next = visible_ids.iter().copied().find(|id| {
-                session
-                    .block_rects
-                    .get(id)
-                    .is_some_and(|r| p.window_y >= r[1] && p.window_y < r[1] + r[3])
-            });
-            if session.hover_block != next || session.typing {
-                session.hover_block = next;
-                session.typing = false;
-            } else {
-                tx.live_only();
-            }
-        })
-        .on_hover_change(move |s: &mut State, inside, tx| {
-            if !inside
-                && let Some(session) = crate::canvas_document::session_mut(s, &leave_owner)
-                && session.hover_block.take().is_some()
-            {
-                tx.instant();
-            } else {
-                tx.live_only();
-            }
-        })
-        .on_drawn_layout_tx(move |s: &mut State, r, tx| {
-            if let Some(session) = crate::canvas_document::session_mut(s, &layout_owner) {
-                session.page_rect = Some(r);
-            }
-            tx.live_only();
-        })
-}
-
-pub fn canvas_overlays(s: &State) -> Option<El> {
-    if s.mode != crate::model::WorkspaceMode::Canvas
-        || s.editor.canvas_owner().is_none()
-        || !s.editor.active.focused
-    {
-        return None;
-    }
-    let vp = s.editor.active.viewport_rect?;
-    Some(
-        el().key("canvas-document-overlays")
-            .absolute(vp[0], vp[1])
-            .size(vp[2], vp[3])
-            .children(render_overlays(s, vp[2], vp[3])?),
-    )
 }

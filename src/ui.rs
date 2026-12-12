@@ -2,7 +2,7 @@ use crate::{
     icons::*,
     model::{State, Theme, WorkspaceMode},
 };
-use rune::{Color, Cx, El, Family, Icon, TextStyle, el, row, text, text_input};
+use rune::{Color, Cx, El, Family, TextStyle, el, row, text, text_input};
 
 pub fn c(rgb: u32) -> Color {
     Color {
@@ -148,8 +148,6 @@ pub const CHROME_CENTER_Y: f32 = TRAFFIC_LIGHT_Y + rune::Chrome::TRAFFIC_LIGHT /
 pub const CHROME_HEIGHT: f32 = CHROME_CENTER_Y * 2.;
 pub const WINDOW_INSET: f32 = 8.;
 // Controls keep their own padding inside the window.
-pub const BOTTOM_CONTROL_INSET: f32 = 16.;
-pub const BOTTOM_CONTROL_HEIGHT: f32 = 36.;
 pub const EDITOR_TOOLBAR_HEIGHT: f32 = 40.;
 pub fn window_content_top(s: &State) -> f32 {
     let chrome = s.window_chrome.get();
@@ -167,15 +165,16 @@ fn window_chrome(s: &State, _w: f32) -> El {
 }
 
 fn editor_breadcrumbs(s: &State, note: &crate::model::Note, width: f32) -> El {
+    use crate::tokens::{control, radius, text, weight};
     let book = s.book_name(&note.notebook);
     let title = if note.title.trim().is_empty() { s.tr("未命名页面") } else { &note.title };
     let muted = nav_muted(s);
-    let crumb = |key: &str, name: &str| row().key(key).h(26.).px(5.).gap(6.).center_y()
-        .radius(6.).hover(nav_hover(s)).cursor(rune::Cursor::Pointer)
+    let crumb = |key: &str, name: &str| row().key(key).h(control::BTN_SM_H).px(control::BTN_SM_PX).gap(control::BTN_SM_GAP).center_y()
+        .radius(radius::SM).hover(nav_hover(s)).cursor(rune::Cursor::Pointer)
         .role("button").focusable(true).label(name).help(name).keeps_text_selection();
     let space = crumb("breadcrumb-space", book).max_w(width * 0.40)
         .children((width >= 180.).then(|| crate::notebook_icons::space(s.theme()).color(c(muted))))
-        .child(label(book, 13., 430., muted).shrink().truncate())
+        .child(label(book, text::BASE, weight::REGULAR, muted).shrink().truncate())
         .on_press_tx(|s: &mut State, tx| {
             if s.sidebar_collapsed { s.toggle_sidebar(); }
             if let Some(i) = s.book_order.iter().position(|book| book == &s.book) {
@@ -185,23 +184,24 @@ fn editor_breadcrumbs(s: &State, note: &crate::model::Note, width: f32) -> El {
             tx.animated();
         });
     let page = crumb("breadcrumb-page", title).shrink()
-        .child(label(title, 13., 510., nav_label(s, false)).shrink().truncate())
+        .child(label(title, text::BASE, weight::MEDIUM, nav_label(s, false)).shrink().truncate())
         .on_press_tx(|s: &mut State, tx| {
             let id = s.current.clone();
             s.reveal_page(&id, tx);
         });
-    row().key("editor-breadcrumbs").size(width, CHROME_HEIGHT).gap(3.).center_y()
+    row().key("editor-breadcrumbs").size(width, CHROME_HEIGHT).gap(2.).center_y()
         .window_drag().child(space)
-        .child(label("/", 13., 400., nav_subtle(s)).inert())
+        .child(label("/", text::BASE, weight::REGULAR, nav_subtle(s)).inert())
         .child(page)
 }
 
 /// Controls and scrollable content share the same full-height editor surface.
 pub fn editor_toolbar(s: &State, width: f32) -> El {
+    use crate::tokens::{control, radius};
     let muted = nav_muted(s);
     let caption = s.window_chrome.get();
     let controls_width = width - caption.trailing;
-    let control_y = CHROME_CENTER_Y - 14.;
+    let control_y = CHROME_CENTER_Y - control::ICON_BTN_MD / 2.;
     let mut bar = el().key("editor-toolbar").absolute(0., 0.).size(width, EDITOR_TOOLBAR_HEIGHT);
     if s.sidebar_collapsed || caption.trailing > 0. { bar = bar.window_drag(); }
     if s.sidebar_collapsed {
@@ -210,21 +210,21 @@ pub fn editor_toolbar(s: &State, width: f32) -> El {
             .child(crate::navigation::search_button(s).absolute(crate::platform::CHROME_LEADING + 36., control_y));
     }
     if s.book_order.contains(&s.book) {
-        let create = el().key("editor-new-page").size(24., 24.).radius(7.).center()
+        let create = el().key("editor-new-page").size(control::ICON_BTN_MD, control::ICON_BTN_MD).radius(radius::SM).center()
             .role("button").label(s.tr("新建页面")).help(s.tr("新建页面 · ⌘N"))
             .focusable(true).cursor(rune::Cursor::Pointer).hover(nav_hover(s))
-            .child(crate::icons::ico(&crate::icons::PLUS, 17.).color(c(chrome_muted(s))))
+            .child(crate::icons::ico(&crate::icons::PLUS, control::ICON_MD).color(c(chrome_muted(s))))
             .on_press_tx(|s: &mut State, tx| {
                 let book = s.book.clone();
                 crate::library_ui::open_new_page(s, &book, None, tx);
             });
-        let import = el().key("editor-import-markdown").size(24., 24.).radius(7.).center()
+        let import = el().key("editor-import-markdown").size(control::ICON_BTN_MD, control::ICON_BTN_MD).radius(radius::SM).center()
             .role("button").label(s.tr("导入 Markdown")).help(s.tr("导入 Markdown"))
             .focusable(true).cursor(rune::Cursor::Pointer).hover(nav_hover(s))
-            .child(crate::icons::ico(&crate::icons::FOLDER_OPEN, 17.).color(c(muted)))
+            .child(crate::icons::ico(&crate::icons::FOLDER_OPEN, control::ICON_MD).color(c(muted)))
             .on_press_tx(crate::import::choose_file);
-        bar = bar.child(el().absolute(controls_width - 104., control_y).size(28., 28.).center().child(import));
-        bar = bar.child(el().absolute(controls_width - 72., control_y).size(28., 28.).center().child(create));
+        bar = bar.child(import.absolute(controls_width - 104., control_y));
+        bar = bar.child(create.absolute(controls_width - 72., control_y));
     }
     if let Some(note) = s.note() {
         let start = if s.sidebar_collapsed { crate::platform::CHROME_LEADING + 76. } else { 14. };
@@ -234,14 +234,14 @@ pub fn editor_toolbar(s: &State, width: f32) -> El {
         }
         let options = match s.mode {
             WorkspaceMode::Document => crate::doc_mode::document_options(s, note),
-            WorkspaceMode::Canvas => crate::canvas::canvas_options(s, width),
+            WorkspaceMode::Whiteboard => crate::board::options(s),
         };
-        bar = bar.child(el().absolute(controls_width - 40., control_y).size(28., 28.).center().child(options));
+        bar = bar.child(el().absolute(controls_width - 40., control_y).size(control::ICON_BTN_MD, control::ICON_BTN_MD).center().child(options));
     }
     if s.document_save_failed || s.pending_document_save.is_some() {
         let status = s.tr(if s.document_save_failed { "保存失败" } else { "正在保存…" });
         bar = bar.child(el().key("save-status").absolute(controls_width - 122., control_y)
-            .size(12., 28.).center().label(status).help(status)
+            .size(12., control::ICON_BTN_MD).center().label(status).help(status)
             .child(el().size(5., 5.).radius(2.5)
                 .fill(c(if s.document_save_failed { if nav_dark(s) { 0xffbdb8 } else { 0xa94740 } } else { muted }))));
     }
@@ -274,15 +274,123 @@ pub(crate) fn selection_plate(s: &State, key: &str, rect: [f32; 4]) -> El {
         .animated_changes().token_motion(rune::tok::motion::SNAPPY)
         .transition(rune::Transition::none()).inert().a11y_hidden()
 }
-#[allow(dead_code)]
-pub fn button(key: &str, icon: &'static Icon, size: f32) -> El {
-    el().key(key)
-        .size(40., 40.)
-        .center()
-        .radius(10.)
-        .hover(c(0xffffff).alpha(0.52))
-        .cursor(rune::Cursor::Pointer)
-        .child(ico(icon, size))
+pub(crate) fn keycap(s: &State, value: &str, compact: bool) -> El {
+    use crate::tokens::{control, radius, text, weight};
+    let dark = s.theme().is_dark();
+    let (fill, border, shadow_alpha) = if dark {
+        (c(0xffffff).alpha(0.06), c(0xffffff).alpha(0.10), 0.18)
+    } else {
+        (c(0xffffff).alpha(0.86), c(0x000000).alpha(0.065), 0.03)
+    };
+    let ink = s.theme().choose(0x52565e, 0xd4d4d0);
+    if compact {
+        el().h(20.)
+            .min_w(22.)
+            .px(5.)
+            .radius(radius::XS)
+            .center()
+            .fill(fill)
+            .border(0.75, border)
+            .child(label(value, text::XS, weight::MEDIUM, ink))
+    } else {
+        el().h(control::BTN_SM_H)
+            .min_w(26.)
+            .px(control::BTN_SM_PX)
+            .radius(radius::SM)
+            .center()
+            .fill(fill)
+            .border(0.75, border)
+            .shadow(0., 1., c(0x000000).alpha(shadow_alpha))
+            .child(label(value, text::SM, weight::MEDIUM, ink))
+    }
+}
+
+pub(crate) fn segmented_track(s: &State, track: El) -> El {
+    let dark = s.theme().is_dark();
+    track
+        .padding(3.)
+        .gap(2.)
+        .radius(crate::tokens::radius::MD)
+        .continuous_corners()
+        .fill(if dark {
+            c(0x000000).alpha(0.24)
+        } else {
+            c(0x161922).alpha(0.042)
+        })
+        .border(
+            0.75,
+            if dark {
+                c(0xffffff).alpha(0.07)
+            } else {
+                c(0x14171f).alpha(0.065)
+            },
+        )
+        .box_shadow(rune::Shadow {
+            x: 0.,
+            y: 1.,
+            blur: 2.5,
+            spread: 0.,
+            color: c(0x000000).alpha(if dark { 0.28 } else { 0.045 }),
+            inset: true,
+        })
+}
+
+pub(crate) fn segmented_item(s: &State, item: El, selected: bool) -> El {
+    let dark = s.theme().is_dark();
+    let colors = editor_colors(s.theme());
+    let ink = theme_ink(s.theme());
+    let base = item.radius(crate::tokens::radius::SM).continuous_corners();
+    if selected {
+        base.fill(if dark {
+            c(0x3a3c42).alpha(0.95)
+        } else {
+            c(colors.raised)
+        })
+        .gradient(
+            c(0xffffff).alpha(if dark { 0.08 } else { 0.65 }),
+            c(0x000000).alpha(if dark { 0.06 } else { 0.015 }),
+        )
+        .border_gradient(
+            0.75,
+            if dark {
+                c(0xffffff).alpha(0.16)
+            } else {
+                c(0x14171f).alpha(0.06)
+            },
+            if dark {
+                c(0xffffff).alpha(0.06)
+            } else {
+                c(0x14171f).alpha(0.12)
+            },
+        )
+        .box_shadow(rune::Shadow {
+            x: 0.,
+            y: 1.,
+            blur: 0.5,
+            spread: 0.,
+            color: c(0xffffff).alpha(if dark { 0.12 } else { 0.90 }),
+            inset: true,
+        })
+        .box_shadow(rune::Shadow {
+            x: 0.,
+            y: 1.,
+            blur: 2.,
+            spread: 0.,
+            color: c(0x000000).alpha(if dark { 0.34 } else { 0.065 }),
+            inset: false,
+        })
+        .box_shadow(rune::Shadow {
+            x: 0.,
+            y: 3.,
+            blur: 8.,
+            spread: -1.,
+            color: c(0x000000).alpha(if dark { 0.28 } else { 0.085 }),
+            inset: false,
+        })
+    } else {
+        base.fill(rune::Color::TRANSPARENT)
+            .hover(c(ink).alpha(if dark { 0.065 } else { 0.045 }))
+    }
 }
 
 /// Shader grain sits behind controls and stays fixed in device-pixel space.
@@ -328,24 +436,21 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         app = app.child(ghost);
     }
     if let Some(message) = &s.message {
+        use crate::tokens::{control, radius, text, weight};
         let width = (w - 40.).min(520.);
         app = app.child(crate::overlays::surface(s,
             row().key("message").role("alert").label(message)
                 .pin(Some((w - width) / 2.), None, None, Some(24.))
-                .w(width).min_h(52.).padding(14.).gap(12.).center_y()
-                .child(label(message, 13., 450., theme_ink(s.theme())).grow(1.).min_w(0.).wrap())
-                .child(el().key("message-close").size(24.,24.).radius(6.).center()
+                .w(width).min_h(48.).padding(12.).gap(10.).center_y()
+                .child(label(message, text::BASE, weight::REGULAR, theme_ink(s.theme())).grow(1.).min_w(0.).wrap())
+                .child(el().key("message-close").size(control::ICON_BTN_SM, control::ICON_BTN_SM).radius(control::ICON_BTN_SM / 2.).center()
                     .role("button").label(s.tr("关闭")).focusable(true).cursor(rune::Cursor::Pointer)
-                    .hover(c(theme_ink(s.theme())).alpha(0.06))
-                    .child(ico(&rune_kit::glyphs::CLOSE, 14.).color(c(theme_muted(s.theme()))))
-                    .on_press_tx(|s: &mut State, tx| { s.message = None; tx.animated(); })), 12.));
+                    .hover(c(theme_muted(s.theme())).alpha(0.10)).press(c(theme_muted(s.theme())).alpha(0.16))
+                    .child(ico(kit(s).glyph.close, control::ICON_SM).color(c(theme_muted(s.theme()))))
+                    .on_press_tx(|s: &mut State, tx| { s.message = None; tx.animated(); })), radius::XL));
     }
-    if let Some(overlay) = crate::doc_editor::canvas_overlays(s) { app = app.child(overlay); }
     if s.doc_options_open && s.settings.is_none() {
-        let popover = match s.mode {
-            WorkspaceMode::Document => crate::doc_mode::options_popover(s, w, h),
-            WorkspaceMode::Canvas => crate::canvas::options_popover(s, w, h),
-        };
+        let popover = crate::doc_mode::options_popover(s, w, h);
         if let Some(popover) = popover {
             app = app.child(popover);
         }
@@ -369,11 +474,12 @@ fn workspace(s: &State, cx: &mut Cx<State>, w: f32, h: f32) -> El {
         return crate::doc_mode::view(s, cx, w, h);
     }
     let nav_width = crate::panes::visible_navigation_width(s, w);
-    crate::panes::workspace_shell(s, crate::canvas::view(s, cx, w - nav_width, h - editor_content_top(s)), w, h, crate::panes::Boundary::Notes)
+    crate::panes::workspace_shell(s, crate::board::view(s, w - nav_width, h - editor_content_top(s)), w, h, crate::panes::Boundary::Notes)
 }
 
 pub(crate) fn rename_input(s: &State) -> El {
-    let field = text_input(&s.name_input, font(14.5, 500.).lh(20.))
+    use crate::tokens::{radius, text, weight};
+    let field = text_input(&s.name_input, font(text::BASE, weight::MEDIUM).lh(20.))
         .key("rename-field")
         .label(s.tr("名称"))
         .single_line()
@@ -401,22 +507,14 @@ pub(crate) fn rename_input(s: &State) -> El {
     row()
         .min_w(0.)
         .grow(1.)
-        .h(30.)
-        .px(9.)
+        .h(crate::navigation::PAGE_ROW_HEIGHT)
+        .px(8.)
         .gap(6.)
         .center_y()
-        .radius(7.)
+        .radius(radius::SM)
         .fill(c(editor_colors(s.theme()).raised).alpha(0.95))
         .border(1.5, c(crate::ui::accent(s)).alpha(0.72))
         .shadow(1., 6., c(crate::ui::accent(s)).alpha(0.10))
         .child(field)
-        .child(
-            el().px(4.5)
-                .h(17.)
-                .radius(4.)
-                .fill(c(editor_colors(s.theme()).inset))
-                .border(1., c(editor_colors(s.theme()).border))
-                .center()
-                .child(label("↵", 10.5, 600., theme_muted(s.theme()))),
-        )
+        .child(keycap(s, "↵", true))
 }

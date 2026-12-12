@@ -1,24 +1,18 @@
-//! Behaviour coverage migrated from the removed native-card editor to both current hosts.
+//! Document editing regressions.
 use super::*;
 use crate::doc_core::{
     DocAlign, DocBlockKind as K, DocDocument, DocMark, DocPos, DocSel, RichText,
 };
 
-fn host(canvas: bool) -> (Fixture, Runtime<State>, Option<String>) {
+fn host() -> (Fixture, Runtime<State>) {
     let fixture = Fixture::new();
     let mut state = State::from_root(fixture.0.clone());
-    let card = if canvas {
-        state.create_canvas_note("工作", None);
-        Some(state.create_at(80., 140.))
-    } else {
-        state.create_doc_note("工作", None);
-        let id = state.editor.active.core.doc.blocks[0].id;
-        state.editor.active.core.set_head(DocPos::new(id, 0), false);
-        None
-    };
+    state.create_doc_note("工作", None);
+    let id = state.editor.active.core.doc.blocks[0].id;
+    state.editor.active.core.set_head(DocPos::new(id, 0), false);
     let mut rt = runtime(state, (1420., 1046.));
     rt.frame(0.05);
-    (fixture, rt, card)
+    (fixture, rt)
 }
 
 fn chars(rt: &mut Runtime<State>, text: &str) {
@@ -41,24 +35,10 @@ fn select_body(rt: &mut Runtime<State>) -> u64 {
     id
 }
 
-fn persisted_doc(state: &State, card: Option<&str>) -> DocDocument {
-    match card {
-        Some(id) => crate::file_format::card_document(
-            state
-                .note()
-                .unwrap()
-                .blocks
-                .iter()
-                .find(|b| b.id == id)
-                .unwrap(),
-        )
-        .unwrap(),
-        None => state.note().unwrap().doc.clone().unwrap(),
-    }
-}
+fn persisted_doc(state: &State) -> DocDocument { state.note().unwrap().doc.clone().unwrap() }
 
-fn table_host(canvas: bool) -> (Fixture, Runtime<State>, Option<String>, u64) {
-    let (fixture, mut rt, card) = host(canvas);
+fn table_host() -> (Fixture, Runtime<State>, u64) {
+    let (fixture, mut rt) = host();
     rt.update(|s, tx| crate::doc_editor::execute_slash_cmd(s, "table", tx));
     rt.frame(0.1);
     let id = rt
@@ -72,7 +52,7 @@ fn table_host(canvas: bool) -> (Fixture, Runtime<State>, Option<String>, u64) {
         .find(|b| matches!(b.kind, K::Table(_)))
         .unwrap()
         .id;
-    (fixture, rt, card, id)
+    (fixture, rt, id)
 }
 
 fn table(rt: &Runtime<State>, id: u64) -> &table_data::TableData {
@@ -83,9 +63,9 @@ fn table(rt: &Runtime<State>, id: u64) -> &table_data::TableData {
 }
 
 #[test]
-fn unicode_editing_and_formats_survive_restart_in_both_hosts() {
-    for canvas in [false, true] {
-        let (fixture, mut rt, card) = host(canvas);
+fn unicode_editing_and_formats_survive_restart() {
+    {
+        let (fixture, mut rt) = host();
         type_text(&mut rt, "你好，世界 🚀");
         select_body(&mut rt);
         command(&mut rt, 'b', false);
@@ -97,18 +77,18 @@ fn unicode_editing_and_formats_survive_restart_in_both_hosts() {
                 .selection_has_mark(DocMark::Bold)
         );
         rt.state.finish_edit();
-        let expected = persisted_doc(&rt.state, card.as_deref());
+        let expected = persisted_doc(&rt.state);
         let reopened = State::from_root(fixture.0.clone());
-        let actual = persisted_doc(&reopened, card.as_deref());
+        let actual = persisted_doc(&reopened);
         assert_eq!(actual.blocks, expected.blocks);
         assert!(actual.to_plain_text().contains("你好，世界 🚀"));
     }
 }
 
 #[test]
-fn heading_shortcuts_enter_and_undo_use_one_model_in_both_hosts() {
-    for canvas in [false, true] {
-        let (_fixture, mut rt, _) = host(canvas);
+fn heading_shortcuts_enter_and_undo_use_one_model() {
+    {
+        let (_fixture, mut rt) = host();
         chars(&mut rt, "## ");
         let id = rt.state.editor.active.core.sel.head.block;
         assert!(matches!(
@@ -141,34 +121,34 @@ fn heading_shortcuts_enter_and_undo_use_one_model_in_both_hosts() {
 
 #[test]
 fn inline_markdown_shortcuts_keep_unicode_and_marks() {
-    for canvas in [false, true] {
+    {
         for (source, expected, mark) in [
             ("**中文**", "中文", DocMark::Bold),
             ("*中文*", "中文", DocMark::Italic),
             ("~~中文~~", "中文", DocMark::Strike),
             ("`code`", "code", DocMark::Code),
         ] {
-            let (_fixture, mut rt, _) = host(canvas);
+            let (_fixture, mut rt) = host();
             chars(&mut rt, source);
             select_body(&mut rt);
             assert_eq!(
                 rt.state.editor.active.core.selected_text(),
                 expected,
-                "{canvas}/{source}"
+                "/{source}"
             );
             assert!(
                 rt.state.editor.active.core.selection_has_mark(mark),
-                "{canvas}/{source}"
+                "/{source}"
             );
         }
     }
 }
 
 #[test]
-fn list_continuation_indent_empty_exit_and_tasks_work_in_both_hosts() {
-    for canvas in [false, true] {
+fn list_continuation_indent_empty_exit_and_tasks_work() {
+    {
         for source in ["- ", "1. ", "- [ ] "] {
-            let (_fixture, mut rt, _) = host(canvas);
+            let (_fixture, mut rt) = host();
             chars(&mut rt, source);
             type_text(&mut rt, "第一项");
             press(&mut rt, Key::Enter);
@@ -198,8 +178,8 @@ fn list_continuation_indent_empty_exit_and_tasks_work_in_both_hosts() {
 
 #[test]
 fn heading_ime_preedit_never_reaches_disk_before_commit() {
-    for canvas in [false, true] {
-        let (fixture, mut rt, card) = host(canvas);
+    {
+        let (fixture, mut rt) = host();
         chars(&mut rt, "## ");
         rt.update(|s, tx| {
             assert!(crate::doc_editor::on_ime(
@@ -211,7 +191,7 @@ fn heading_ime_preedit_never_reaches_disk_before_commit() {
         rt.frame(0.02);
         assert!(rt.state.editor.active.core.preedit.is_some());
         assert!(
-            !persisted_doc(&rt.state, card.as_deref())
+            !persisted_doc(&rt.state)
                 .to_plain_text()
                 .contains("zhongwen")
         );
@@ -235,7 +215,7 @@ fn heading_ime_preedit_never_reaches_disk_before_commit() {
         rt.state.finish_edit();
         let reopened = State::from_root(fixture.0.clone());
         assert!(
-            persisted_doc(&reopened, card.as_deref())
+            persisted_doc(&reopened)
                 .to_plain_text()
                 .contains("中文")
         );
@@ -243,9 +223,9 @@ fn heading_ime_preedit_never_reaches_disk_before_commit() {
 }
 
 #[test]
-fn slash_keyboard_wrap_filter_escape_tab_and_undo_work_in_both_hosts() {
-    for canvas in [false, true] {
-        let (_fixture, mut rt, _) = host(canvas);
+fn slash_keyboard_wrap_filter_escape_tab_and_undo_work() {
+    {
+        let (_fixture, mut rt) = host();
         chars(&mut rt, "/");
         press(&mut rt, Key::Up);
         assert_eq!(
@@ -297,13 +277,13 @@ fn slash_keyboard_wrap_filter_escape_tab_and_undo_work_in_both_hosts() {
 
 #[test]
 fn slash_ignores_paths_urls_inline_code_and_code_blocks() {
-    for canvas in [false, true] {
+    {
         for input in ["https://example.com/a", "folder/path"] {
-            let (_fixture, mut rt, _) = host(canvas);
+            let (_fixture, mut rt) = host();
             chars(&mut rt, input);
             assert!(rt.state.editor.active.slash.is_none());
         }
-        let (_fixture, mut rt, _) = host(canvas);
+        let (_fixture, mut rt) = host();
         rt.update(|s, tx| crate::doc_editor::execute_slash_cmd(s, "code", tx));
         chars(&mut rt, "/todo");
         assert!(rt.state.editor.active.slash.is_none());
@@ -312,8 +292,8 @@ fn slash_ignores_paths_urls_inline_code_and_code_blocks() {
 
 #[test]
 fn shared_toolbar_keeps_selection_colours_links_and_alignment_on_disk() {
-    for canvas in [false, true] {
-        let (fixture, mut rt, card) = host(canvas);
+    {
+        let (fixture, mut rt) = host();
         type_text(&mut rt, "前中文后");
         let id = select_body(&mut rt);
         let selection = rt.state.editor.active.core.sel.clone();
@@ -354,16 +334,16 @@ fn shared_toolbar_keeps_selection_colours_links_and_alignment_on_disk() {
         assert_eq!(marks.link.as_deref(), Some("https://example.com"));
         rt.state.finish_edit();
         let reopened = State::from_root(fixture.0.clone());
-        let doc = persisted_doc(&reopened, card.as_deref());
+        let doc = persisted_doc(&reopened);
         assert_eq!(doc.blocks[0].text.marks_at(0), marks);
         assert_eq!(doc.blocks[0].align, DocAlign::Center);
     }
 }
 
 #[test]
-fn settings_restores_text_selection_and_cell_focus_in_both_hosts() {
-    for canvas in [false, true] {
-        let (_fixture, mut rt, _) = host(canvas);
+fn settings_restores_text_selection_and_cell_focus() {
+    {
+        let (_fixture, mut rt) = host();
         type_text(&mut rt, "前中后");
         let id = rt.state.editor.active.core.sel.head.block;
         rt.update(|s, _| {
@@ -381,7 +361,7 @@ fn settings_restores_text_selection_and_cell_focus_in_both_hosts() {
             "前中文后"
         );
 
-        let (_fixture, mut rt, _, id) = table_host(canvas);
+        let (_fixture, mut rt, id) = table_host();
         tap(&mut rt, &format!("doc-cell-box-{id}-0-0"));
         type_text(&mut rt, "第一格");
         command(&mut rt, ',', false);
@@ -395,8 +375,8 @@ fn settings_restores_text_selection_and_cell_focus_in_both_hosts() {
 
 #[test]
 fn table_tsv_multiline_expansion_tab_and_history_match_both_hosts() {
-    for canvas in [false, true] {
-        let (fixture, mut rt, card, id) = table_host(canvas);
+    {
+        let (fixture, mut rt, id) = table_host();
         rt.update(|s, tx| crate::doc_tables::begin(s, id, 2, 2, tx));
         rt.frame(0.02);
         press(&mut rt, Key::Tab);
@@ -437,7 +417,7 @@ fn table_tsv_multiline_expansion_tab_and_history_match_both_hosts() {
         assert_eq!(table(&rt, id), &expected);
         rt.state.finish_edit();
         let reopened = State::from_root(fixture.0.clone());
-        let doc = persisted_doc(&reopened, card.as_deref());
+        let doc = persisted_doc(&reopened);
         assert!(
             doc.blocks
                 .iter()
@@ -448,8 +428,8 @@ fn table_tsv_multiline_expansion_tab_and_history_match_both_hosts() {
 
 #[test]
 fn table_ime_undo_and_literal_slash_do_not_invoke_block_commands() {
-    for canvas in [false, true] {
-        let (_fixture, mut rt, _, id) = table_host(canvas);
+    {
+        let (_fixture, mut rt, id) = table_host();
         tap(&mut rt, &format!("doc-cell-box-{id}-0-0"));
         rt.ime(rune::Ime::Preedit("zhongwen".into(), Some((8, 8)), Vec::new()));
         rt.frame(0.02);
@@ -469,8 +449,8 @@ fn table_ime_undo_and_literal_slash_do_not_invoke_block_commands() {
 
 #[test]
 fn code_clipboard_and_native_rich_paste_preserve_source() {
-    for canvas in [false, true] {
-        let (_fixture, mut rt, _) = host(canvas);
+    {
+        let (_fixture, mut rt) = host();
         rt.update(|s, tx| crate::doc_editor::execute_slash_cmd(s, "code", tx));
         let source =
             "type Note = { title: string; done: boolean };\nconst x = \"中文\";\nconsole.log(x);";
@@ -518,48 +498,10 @@ fn rich_colour_overlaps_roundtrip_without_crossed_markup() {
 }
 
 #[test]
-fn suspended_card_history_and_selection_remain_owned_by_their_card() {
-    let (_fixture, mut rt, first) = host(true);
-    let first = first.unwrap();
-    type_text(&mut rt, "甲卡片");
-    let first_pos = rt.state.editor.active.core.sel;
-    let second = rt.state.create_at(520., 240.);
-    rt.frame(0.02);
-    type_text(&mut rt, "乙卡片");
-    let second_id = rt.state.editor.active.core.sel.head.block;
-    assert_ne!(first_pos.head.block, second_id);
-    rt.update(|s, _| crate::canvas_document::activate(s, &first));
-    rt.frame(0.02);
-    assert_eq!(rt.state.editor.active.core.sel, first_pos);
-    command(&mut rt, 'z', false);
-    assert!(
-        !rt.state
-            .editor
-            .active
-            .core
-            .doc
-            .to_plain_text()
-            .contains("甲卡片")
-    );
-    assert_eq!(
-        rt.state
-            .editor
-            .card(&second)
-            .unwrap()
-            .core
-            .doc
-            .to_plain_text(),
-        "乙卡片"
-    );
-    command(&mut rt, 'z', true);
-    assert_eq!(rt.state.editor.active.core.doc.to_plain_text(), "甲卡片");
-}
-
-#[test]
-fn markdown_paste_tables_code_and_escaped_cells_roundtrip_in_both_hosts() {
+fn markdown_paste_tables_code_and_escaped_cells_roundtrip() {
     let source = "前文\n\n| 名称 | 说明 |\n| --- | --- |\n| a\\|b | 第一行<br>第二行 |\n\n```md\n| x | y |\n| --- | --- |\n```\n\n正文 | 不应成为表格\n\n| C | D |\n| --- | --- |\n| ![图](https://example.com/a.png) | 尾部 |\n";
-    for canvas in [false, true] {
-        let (fixture, mut rt, card) = host(canvas);
+    {
+        let (fixture, mut rt) = host();
         rt.paste(source);
         rt.frame(0.03);
         let blocks = &rt.state.editor.active.core.doc.blocks;
@@ -608,141 +550,19 @@ fn markdown_paste_tables_code_and_escaped_cells_roundtrip_in_both_hosts() {
             2
         );
         rt.state.finish_edit();
-        let expected = persisted_doc(&rt.state, card.as_deref());
+        let expected = persisted_doc(&rt.state);
         let reopened = State::from_root(fixture.0.clone());
         assert_eq!(
-            persisted_doc(&reopened, card.as_deref()).blocks,
+            persisted_doc(&reopened).blocks,
             expected.blocks
         );
     }
 }
 
 #[test]
-fn export_reads_offscreen_card_images_without_render_cache_and_reports_missing_files() {
-    for canvas in [false, true] {
-        let (fixture, mut rt, card) = host(canvas);
-        let bytes = include_bytes!("../assets/architecture.png");
-        std::fs::create_dir_all(fixture.0.join("images")).unwrap();
-        std::fs::write(fixture.0.join("images/export-test.png"), bytes).unwrap();
-        rt.paste("第一段\n\n第二段  \n软换行\n\n![图](images/export-test.png)\n\n```ts\nconst x = { title: \"中文\" };\n```\n");
-        rt.frame(0.02);
-        rt.state.finish_edit();
-        assert!(rt.state.cache.is_none());
-        if let Some(card) = &card {
-            rt.state.editor.remove_card(card);
-        }
-        let output = fixture.0.join("export.md");
-        rt.state.export_markdown(&output);
-        assert!(output.exists(), "{:?}", rt.state.message);
-        assert_eq!(
-            std::fs::read(fixture.0.join("export.assets/export-test.png")).unwrap(),
-            bytes
-        );
-        let text = std::fs::read_to_string(&output).unwrap();
-        assert!(text.contains("const x = { title: \"中文\" };"));
-        assert!(text.contains("export.assets/export-test.png"));
-        let mut next = 1;
-        let parsed = crate::file_format::parse_standard(&text, &mut next).unwrap();
-        assert!(parsed.iter().any(|b| b.text.text == "第二段\n软换行"));
-        std::fs::remove_file(fixture.0.join("images/export-test.png")).unwrap();
-        let failed = fixture.0.join("missing.md");
-        rt.state.export_markdown(&failed);
-        assert!(!failed.exists());
-        assert!(rt.state.message.as_deref().unwrap().contains("无法导出"));
-    }
-}
-
-#[test]
-fn every_new_textual_card_uses_current_format_and_unmounted_cards_merge() {
-    let fixture = Fixture::new();
-    let mut s = State::from_root(fixture.0.clone());
-    s.create_canvas_note("工作", None);
-    for kind in [Kind::Tasks, Kind::Code, Kind::Callout, Kind::Table] {
-        s.add(kind);
-        let card = s.note().unwrap().blocks.last().unwrap();
-        assert!(card.structured);
-        assert_eq!(card.kind, Kind::Text);
-        assert!(card.title.is_empty() && card.body_html.is_empty() && card.table.is_none());
-        assert!(
-            !crate::file_format::card_document(card)
-                .unwrap()
-                .blocks
-                .is_empty()
-        );
-    }
-    s.finish_edit();
-    let ids: Vec<_> = s
-        .note()
-        .unwrap()
-        .blocks
-        .iter()
-        .map(|b| b.id.clone())
-        .collect();
-    s.editor.clear();
-    s.merge_containers(&ids[1], &ids[0]);
-    assert_eq!(s.note().unwrap().blocks.len(), 3);
-    let merged = crate::file_format::card_document(&s.note().unwrap().blocks[0]).unwrap();
-    assert!(
-        merged
-            .blocks
-            .iter()
-            .any(|b| matches!(b.kind, K::Todo { .. }))
-    );
-    assert!(
-        merged
-            .blocks
-            .iter()
-            .any(|b| matches!(b.kind, K::Code { .. }))
-    );
-    s.undo(false);
-    assert_eq!(s.note().unwrap().blocks.len(), 4);
-}
-
-#[test]
-fn file_payloads_decode_to_one_editor_and_invalid_payloads_are_explicit_errors() {
-    let mut cards = vec![
-        Block::new(Kind::Text, 0., 0., 360., 100., "标题", "**加粗**"),
-        Block::new(Kind::Tasks, 0., 0., 360., 100., "", "- [x] 已完成"),
-        Block::new(Kind::Code, 0., 0., 360., 100., "ts", "const x = 1;"),
-        Block::new(Kind::Callout, 0., 0., 360., 100., "", "高亮内容"),
-        Block::new(Kind::Table, 0., 0., 360., 100., "", ""),
-    ];
-    cards[4].table = Some(table_data::TableData::default());
-    let mut sessions = crate::editor_sessions::Sessions::default();
-    let mut all_ids = std::collections::HashSet::new();
-    for card in &cards {
-        let doc = crate::file_format::card_document(card).unwrap();
-        sessions.mount_card("test", &card.id, doc, None);
-        assert!(sessions.activate_card(&card.id));
-        assert!(!sessions.active.core.include_title);
-        for unit in sessions.active.core.units() {
-            assert!(all_ids.insert(unit.id));
-        }
-    }
-    let card = &cards[0];
-    sessions.clear();
-    sessions.mount_card(
-        "next-note",
-        &card.id,
-        crate::file_format::card_document(card).unwrap(),
-        None,
-    );
-    assert!(sessions.activate_card(&card.id));
-    for unit in sessions.active.core.units() {
-        assert!(all_ids.insert(unit.id));
-    }
-    let mut invalid = card.clone();
-    invalid.body_html = "<p>unimported</p>".into();
-    assert!(crate::file_format::card_document(&invalid).is_err());
-    invalid = cards[4].clone();
-    invalid.table = None;
-    assert!(crate::file_format::card_document(&invalid).is_err());
-}
-
-#[test]
-fn table_padding_context_structure_and_undo_work_in_both_hosts() {
-    for canvas in [false, true] {
-        let (_fixture, mut rt, _, id) = table_host(canvas);
+fn table_padding_context_structure_and_undo_work() {
+    {
+        let (_fixture, mut rt, id) = table_host();
         let [x, y, _, _] = rect(&rt, &format!("doc-cell-box-{id}-1-1"));
         rt.pointer_down(x + 3., y + 3.);
         rt.frame(0.02);
@@ -786,39 +606,11 @@ fn table_padding_context_structure_and_undo_work_in_both_hosts() {
 
 
 #[test]
-fn slash_menu_position_is_stable_from_first_frame_at_all_canvas_zooms() {
-    for canvas in [false, true] {
-        for zoom in [0.75, 1., 1.5] {
-            for trigger in ["/", "、"] {
-                let (_fixture, mut rt, _) = host(canvas);
-                rt.update(|s, tx| { s.note_mut().unwrap().zoom = zoom; tx.instant(); });
-                for _ in 0..40 { rt.frame(1. / 60.); }
-                rt.key(KeyEvent { key: Key::Text(trigger.into()), mods: Mods::default() });
-                let mut first: Option<[f32; 4]> = None;
-                for frame in 0..72 {
-                    if frame > 0 { rt.update(|_, tx| tx.instant()); }
-                    rt.frame(1. / 120.);
-                    if let Some(menu) = rt.elements().iter().find(|e| e.key.as_deref() == Some("doc-slash-menu")) {
-                        let anchor = first.get_or_insert(menu.rect);
-                        for axis in 0..2 {
-                            assert!((anchor[axis] - menu.rect[axis]).abs() < 0.1,
-                                "canvas={canvas} zoom={zoom} trigger={trigger} frame={frame}: {anchor:?} -> {:?}", menu.rect);
-                        }
-                    }
-                }
-                assert!(first.is_some(), "menu must appear");
-            }
-        }
-    }
-}
-
-#[test]
-fn slash_menu_uses_same_frame_trigger_geometry_for_wrap_filter_zoom_and_scroll() {
-    for canvas in [false, true] {
-        for zoom in [0.75, 1.5] {
-            let (_fixture, mut rt, _) = host(canvas);
+fn slash_menu_uses_same_frame_trigger_geometry_for_wrap_filter_and_scroll() {
+    {
+        {
+            let (_fixture, mut rt) = host();
             rt.set_viewport((1100., 736.), 1.);
-            rt.update(|s, tx| { s.note_mut().unwrap().zoom = zoom; tx.instant(); });
             type_text(&mut rt, &format!("{} ", "换行定位与菜单 ".repeat(45)));
             for _ in 0..30 { rt.frame(1./60.); }
             rt.key(KeyEvent { key: Key::Text("/".into()), mods: Mods::default() });
@@ -836,8 +628,8 @@ fn slash_menu_uses_same_frame_trigger_geometry_for_wrap_filter_zoom_and_scroll()
                 let expected = rune::anchor_rect([anchor[0], anchor[1], anchor[0]+anchor[2], anchor[1]+anchor[3]],
                     (menu[2], menu[3]), rune::Side::Bottom, rune::Align::Start, 6., (1100., 736.));
                 assert!((menu[0]-expected[0]).abs()<0.2 && (menu[1]-expected[1]).abs()<0.2,
-                    "canvas={canvas} zoom={zoom} frame={frame}: anchor={anchor:?} menu={menu:?} expected={expected:?}");
-                assert!((menu[2]-247.).abs()<0.1, "canvas zoom must not scale menu width");
+                    "  frame={frame}: anchor={anchor:?} menu={menu:?} expected={expected:?}");
+                assert!((menu[2]-247.).abs()<0.1, "menu width should stay fixed");
                 assert!(menu[0]>=7.9 && menu[0]+menu[2]<=1092.1 && menu[1]>=7.9 && menu[1]+menu[3]<=728.1,
                     "menu must stay inside the window: {menu:?}");
             }
@@ -847,8 +639,8 @@ fn slash_menu_uses_same_frame_trigger_geometry_for_wrap_filter_zoom_and_scroll()
 
 #[test]
 fn slash_menu_does_not_reanchor_after_pointer_and_layout_updates() {
-    for canvas in [false, true] {
-        let (_fixture, mut rt, _) = host(canvas);
+    {
+        let (_fixture, mut rt) = host();
         for _ in 0..40 { rt.frame(1. / 60.); }
         rt.key(KeyEvent { key: Key::Text("/".into()), mods: Mods::default() });
         rt.frame(1. / 120.);
@@ -859,7 +651,7 @@ fn slash_menu_does_not_reanchor_after_pointer_and_layout_updates() {
             rt.frame(1. / 120.);
             let next = rect(&rt, "doc-slash-menu");
             assert!((first[0]-next[0]).abs() < 0.1 && (first[1]-next[1]).abs() < 0.1,
-                "canvas={canvas} frame={frame}: {first:?} -> {next:?}; caret={:?}", rt.state.editor.active.caret_window_rect());
+                " frame={frame}: {first:?} -> {next:?}; caret={:?}", rt.state.editor.active.caret_window_rect());
         }
     }
 }
@@ -873,10 +665,10 @@ fn finish_formulas(rt: &mut Runtime<State>) {
     }
 }
 #[test]
-fn rich_previews_edit_copy_undo_and_reopen_in_both_hosts() {
-    for canvas in [false, true] {
+fn rich_previews_edit_copy_undo_and_reopen() {
+    {
         for (cmd, source) in [("math", r"\frac{a_1+b^2}{\sqrt{x}}"), ("mermaid", "flowchart LR\nA[开始] --> B[完成]")] {
-            let (fixture, mut rt, card) = host(canvas);
+            let (fixture, mut rt) = host();
             crate::setup(&mut rt.state, std::sync::Arc::new(|| {}));
             rt.update(|s, tx| crate::doc_editor::execute_slash_cmd(s, cmd, tx));
             let id = rt.state.editor.active.core.sel.head.block;
@@ -884,7 +676,7 @@ fn rich_previews_edit_copy_undo_and_reopen_in_both_hosts() {
             rt.frame(0.02);
             tap(&mut rt, &format!("code-preview-{id}"));
             finish_formulas(&mut rt);
-            assert!(rt.find(&format!("rich-preview-{id}")).is_some(), "{canvas} {cmd}");
+            assert!(rt.find(&format!("rich-preview-{id}")).is_some(), " {cmd}");
             tap(&mut rt, &format!("preview-copy-{id}"));
             assert_eq!(rt.copy_request.as_ref().map(|c| c.content().text()), Some(source), "copy must preserve source");
             tap(&mut rt, &format!("preview-align-center-{id}"));
@@ -900,18 +692,18 @@ fn rich_previews_edit_copy_undo_and_reopen_in_both_hosts() {
             command(&mut rt, 'z', false);
             assert_eq!(rt.state.editor.active.core.text_of(id).unwrap().text, source);
             rt.update(|s, _| { s.finish_edit(); s.save(); });
-            let expected = persisted_doc(&rt.state, card.as_deref());
+            let expected = persisted_doc(&rt.state);
             let note_id = rt.state.current.clone();
             drop(rt);
             let mut reopened = State::from_root(fixture.0.clone());
             reopened.select_note(&note_id);
-            assert_eq!(persisted_doc(&reopened, card.as_deref()).blocks, expected.blocks);
+            assert_eq!(persisted_doc(&reopened).blocks, expected.blocks);
         }
     }
 }
 #[test]
 fn inline_formula_preview_maps_clicks_back_to_utf8_source() {
-    let (_fixture, mut rt, _) = host(false);
+    let (_fixture, mut rt) = host();
     crate::setup(&mut rt.state, std::sync::Arc::new(|| {}));
     let source = r"中文 $\frac{a}{b}$ 之后 $x^2$ 结束";
     type_text(&mut rt, source);
@@ -943,7 +735,7 @@ fn rich_preview_visual_fixture() {
     assert!(!root.exists(), "fixture directory must be new");
     let mut state = State::from_root(root);
     state.create_doc_note("工作", None);
-    let source = "## 原生图表与公式\n\n行内公式 $E=mc^2$，分式 $\\frac{a+b}{c}$ 与正文对齐。\n\n```mermaid\nflowchart LR\nA[记录想法] --> B{整理}\nB --> C[文档]\nB --> D[自由画布]\n```\n\n$$\n\\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}\n$$\n\n```math\n\\begin{pmatrix}a & b \\\\ c & d\\end{pmatrix}\\begin{pmatrix}x\\\\y\\end{pmatrix}\n```\n\n结尾正文，可继续编辑。";
+    let source = "## 原生图表与公式\n\n行内公式 $E=mc^2$，分式 $\\frac{a+b}{c}$ 与正文对齐。\n\n```mermaid\nflowchart LR\nA[记录想法] --> B{整理}\nB --> C[文档]\nB --> D[白板]\n```\n\n$$\n\\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}\n$$\n\n```math\n\\begin{pmatrix}a & b \\\\ c & d\\end{pmatrix}\\begin{pmatrix}x\\\\y\\end{pmatrix}\n```\n\n结尾正文，可继续编辑。";
     let mut doc = DocDocument::empty();
     doc.title = RichText::plain("Mermaid 与数学公式");
     doc.blocks = crate::file_format::parse_standard(source, &mut doc.next_id).unwrap();
@@ -952,32 +744,23 @@ fn rich_preview_visual_fixture() {
     state.editor.active.core.dirty = true;
     crate::doc_editor::sync_to_state(&mut state);
     state.save();
-    state.create_canvas_note("工作", None);
-    state.create_at(60., 100.);
-    let note = state.current.clone();
-    state.editor.active.load(&note, doc, false);
-    state.editor.active.core.include_title = false;
-    state.editor.active.core.dirty = true;
-    crate::doc_editor::sync_to_state(&mut state);
-    state.save();
-    state.select_note(&doc_id);
     state.save();
     eprintln!("visual fixture: {}", state.store.root.display());
 }
 
 
 #[test]
-fn right_pane_save_keeps_typing_and_cell_focus_in_both_editors() {
-    for canvas in [false, true] {
-        let (fixture, mut rt, card) = host(canvas);
+fn right_pane_save_keeps_typing_and_cell_focus() {
+    {
+        let (fixture, mut rt) = host();
         type_text(&mut rt, "甲");
         command(&mut rt, 's', false);
         type_text(&mut rt, "乙");
         command(&mut rt, 's', false);
         let saved = State::from_root(fixture.0.clone());
-        assert_eq!(persisted_doc(&saved, card.as_deref()).blocks[0].text.text, "甲乙");
+        assert_eq!(persisted_doc(&saved).blocks[0].text.text, "甲乙");
 
-        let (_fixture, mut rt, _, id) = table_host(canvas);
+        let (_fixture, mut rt, id) = table_host();
         tap(&mut rt, &format!("doc-cell-{id}-0-0"));
         type_text(&mut rt, "甲");
         command(&mut rt, 's', false);
@@ -990,7 +773,7 @@ fn right_pane_save_keeps_typing_and_cell_focus_in_both_editors() {
 
 #[test]
 fn right_pane_outline_opens_hidden_heading_and_accepts_typing() {
-    let (fixture, mut rt, _) = host(false);
+    let (fixture, mut rt) = host();
     let mut doc = DocDocument::empty();
     doc.blocks.clear();
     for _ in 0..120 {
@@ -1028,8 +811,8 @@ fn right_pane_outline_opens_hidden_heading_and_accepts_typing() {
 
 #[test]
 fn right_pane_ime_replacement_cancel_save_commit_and_undo() {
-    for canvas in [false, true] {
-        let (fixture, mut rt, card) = host(canvas);
+    {
+        let (fixture, mut rt) = host();
         type_text(&mut rt, "甲🙂乙");
         let row = select_body(&mut rt);
         let sel = DocSel { anchor: DocPos::new(row, 7), head: DocPos::new(row, 3) };
@@ -1045,7 +828,7 @@ fn right_pane_ime_replacement_cancel_save_commit_and_undo() {
         assert_eq!(rt.state.editor.active.text_layout(row).unwrap().display_text, "甲ni乙");
         command(&mut rt, 's', false);
         let saved = State::from_root(fixture.0.clone());
-        assert_eq!(persisted_doc(&saved, card.as_deref()).blocks[0].text.text, "甲🙂乙");
+        assert_eq!(persisted_doc(&saved).blocks[0].text.text, "甲🙂乙");
         ime(&mut rt, rune::Ime::Disabled);
         assert!(rt.state.editor.active.core.preedit.is_none());
         assert_eq!(rt.state.editor.active.core.sel, sel);
@@ -1059,7 +842,7 @@ fn right_pane_ime_replacement_cancel_save_commit_and_undo() {
 
 #[test]
 fn right_pane_image_write_failure_is_visible_and_preserves_content() {
-    let (fixture, mut rt, _) = host(false);
+    let (fixture, mut rt) = host();
     type_text(&mut rt, "已有正文");
     let before = rt.state.editor.active.core.doc.clone();
     let images = fixture.0.join("images");
@@ -1083,8 +866,8 @@ fn right_pane_image_write_failure_is_visible_and_preserves_content() {
 
 #[test]
 fn right_pane_multiline_ime_replacement_remains_reversible() {
-    for canvas in [false, true] {
-        let (_fixture, mut rt, _) = host(canvas);
+    {
+        let (_fixture, mut rt) = host();
         type_text(&mut rt, "甲乙");
         press(&mut rt, Key::Enter);
         type_text(&mut rt, "丙丁");
@@ -1159,29 +942,6 @@ fn document_requests_images_when_their_rows_mount() {
 }
 
 #[test]
-fn canvas_image_preview_tracks_zoom_in_shared_resolution_steps() {
-    let f = Fixture::new();
-    let mut s = State::from_root(f.0.clone());
-    s.create_canvas_note("工作", None);
-    s.cache = Some(rune::ImageCache::new(std::sync::Arc::new(|| {})));
-    s.display_scale.set(2.);
-    let src = "images/zoom-test.png";
-    std::fs::write(f.0.join(src), include_bytes!("../packaging/Echo.png")).unwrap();
-    let request = |s: &mut State, zoom| {
-        s.note_mut().unwrap().zoom = zoom;
-        s.note_image(src, 128.).unwrap()
-    };
-    let normal = request(&mut s, 1.);
-    let middle = request(&mut s, 1.1);
-    assert_eq!(normal.wait(), Ok([256, 256]));
-    assert_eq!(middle.wait(), Ok([384, 384]));
-    assert_eq!(request(&mut s, 1.4).id(), middle.id());
-    assert_eq!(request(&mut s, 2.5).wait(), Ok([640, 640]));
-    assert_eq!(request(&mut s, 0.4).wait(), Ok([128, 128]));
-    assert_eq!(request(&mut s, 1.).id(), normal.id());
-}
-
-#[test]
 fn previews_share_a_resolution_and_preserve_intrinsic_image_dimensions() {
     let fixture = Fixture::new();
     let path = fixture.0.join("images/preview.png");
@@ -1199,7 +959,7 @@ fn previews_share_a_resolution_and_preserve_intrinsic_image_dimensions() {
 
 #[test]
 fn document_image_corners_keep_the_ratio_and_commit_one_undo_step() {
-    let (fixture, mut rt, _) = host(false);
+    let (fixture, mut rt) = host();
     let id = rt.state.editor.active.core.doc.blocks[0].id;
     let src = "images/architecture.png";
     let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
@@ -1243,8 +1003,8 @@ fn document_image_corners_keep_the_ratio_and_commit_one_undo_step() {
 
 #[test]
 fn rapid_image_resize_across_toolbar_layouts_survives_reopen() {
-    for canvas in [false, true] {
-        let (fixture, mut rt, card) = host(canvas);
+    {
+        let (fixture, mut rt) = host();
         let id = rt.state.editor.active.core.doc.blocks[0].id;
         let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
         std::fs::write(fixture.0.join("images/resize.png"), include_bytes!("../docs/images/echo-icon.png")).unwrap();
@@ -1273,7 +1033,7 @@ fn rapid_image_resize_across_toolbar_layouts_survives_reopen() {
             assert!((rect(&rt, &key)[2] - end).abs() < 1.);
             rt.state.save();
             let reopened = State::from_root(fixture.0.clone());
-            let doc = persisted_doc(&reopened, card.as_deref());
+            let doc = persisted_doc(&reopened);
             assert!(matches!(doc.blocks[0].kind, K::Image { width: Some(w), .. } if (w - end).abs() < 1.));
         }
     }

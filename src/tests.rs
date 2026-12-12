@@ -158,10 +158,10 @@ fn markdown_import_drop_creates_independent_pages_and_failed_batches_leave_no_pa
     let b = files.path().join("two.markdown");
     std::fs::write(&a, "same title\n=====\n\n- item\n").unwrap();
     std::fs::write(&b, "# same title\n\nBody\n").unwrap();
-    for canvas in [false, true] {
+    {
         let f = Fixture::new();
         let mut s = State::from_root(f.0.clone());
-        if canvas { s.create_canvas_note("工作", None); } else { s.create_doc_note("工作", None); }
+         s.create_doc_note("工作", None);
         let mut rt = runtime(s, (1000., 736.));
         let before = rt.state.notes.len();
         let page = rect(&rt, "editor-surface");
@@ -208,8 +208,7 @@ fn layout_test_runtime(doc: crate::doc_core::DocDocument, size: (f32, f32)) -> (
 }
 
 #[test]
-fn slash_popovers_fade_without_moving_in_both_workspaces() {
-    let (_cf, mut canvas, _) = fresh_body();
+fn slash_popovers_fade_without_moving() {
     let f = Fixture::new();
     let mut state = State::from_root(f.0.clone());
     state.choose_mode(WorkspaceMode::Document);
@@ -217,7 +216,7 @@ fn slash_popovers_fade_without_moving_in_both_workspaces() {
     let mut doc = runtime(state, (1280., 943.));
     press(&mut doc, Key::Enter);
     let menu = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|el| el.key.as_deref() == Some(key));
-    for (rt, key) in [(&mut canvas, "doc-slash-menu"), (&mut doc, "doc-slash-menu")] {
+    for (rt, key) in [(&mut doc, "doc-slash-menu")] {
         rt.frame(1.);
         type_text(rt, "/");
         rt.frame(0.04);
@@ -503,7 +502,7 @@ fn editor_scrollbar_stays_on_the_outer_edge_and_drags_the_viewport() {
         }
         rt.pointer_move(4., 4.);
         for _ in 0..80 { rt.frame(0.016); }
-        let pane = rect(&rt, "canvas-pane");
+        let pane = rect(&rt, "document-pane");
         let thumb = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("thumb")).unwrap();
         let [x, y, w, h] = thumb.rect;
         assert!(thumb.opacity > 0.99 && h > 0.);
@@ -543,19 +542,10 @@ fn document_drag_across_table_scrolls_and_copies_in_both_directions() {
     let above = doc.blocks[21].id;
     let below = doc.blocks[22].id;
     doc.blocks.insert(22, table);
-    for (canvas, upwards) in [(false, true), (false, false), (true, true), (true, false)] {
-        let (_fixture, mut rt) = if canvas {
-            let f = Fixture::new();
-            let mut state = State::from_root(f.0.clone());
-            state.create_canvas_note("工作", None);
-            state.create_at(60., 110.);
-            state.editor.active.core.doc = doc.clone();
-            state.editor.active.core.dirty = true;
-            crate::doc_editor::sync_to_state(&mut state);
-            (f, runtime(state, (1100., 736.)))
-        } else {
+    for upwards in [true, false] {
+        let (_fixture, mut rt) =
             layout_test_runtime(doc.clone(), (1100., 736.))
-        };
+        ;
         for _ in 0..12 { rt.frame(1. / 60.); }
         rt.update(|s, tx| tx.scroll_to_instant(s.scroll_key(), 0., s.scroll_pos.get().max[1] * 0.46));
         for _ in 0..12 { rt.frame(1. / 60.); }
@@ -575,7 +565,7 @@ fn document_drag_across_table_scrolls_and_copies_in_both_directions() {
         let first_head = rt.state.editor.active.core.sel.head;
         for _ in 0..48 { rt.frame(1. / 60.); }
         let moved = rt.state.scroll_pos.get().offset[1] - original;
-        assert!(if upwards { moved < -180. } else { moved > 180. }, "canvas={canvas}, upwards={upwards}, moved={moved}");
+        assert!(if upwards { moved < -180. } else { moved > 180. }, ", upwards={upwards}, moved={moved}");
         assert_eq!(rt.state.editor.active.core.sel.anchor.block, start);
         assert_ne!(rt.state.editor.active.core.sel.head.block, first_head.block);
         rt.pointer_up(x + 8., edge);
@@ -663,7 +653,7 @@ fn document_outline_visibility_follows_each_document_and_survives_restart() {
     assert!(!reopened.document_outline_visible());
     reopened.select_note(&b);
     assert!(reopened.document_outline_visible());
-    reopened.choose_mode(WorkspaceMode::Canvas);
+    reopened.choose_mode(WorkspaceMode::Whiteboard);
     reopened.choose_mode(WorkspaceMode::Document);
     reopened.select_note(&b);
     assert!(reopened.document_outline_visible());
@@ -686,7 +676,7 @@ fn structured_outline_pins_on_the_left_and_floats_in_narrow_windows() {
         for _ in 0..30 { rt.frame(0.02); }
         let outline = rect(&rt, "doc-outline-pane");
         let text = rect(&rt, &format!("doc-text-{id}"));
-        let pane = rect(&rt, "canvas-pane");
+        let pane = rect(&rt, "document-pane");
         assert!((outline[0] - pane[0] - 14.).abs() < 1.);
         let viewport = rect(&rt, &rt.state.scroll_key());
         assert_eq!(viewport[0] + viewport[2], pane[0] + pane[2], "scrollbar stays at the outer edge");
@@ -959,7 +949,7 @@ fn runtime(state: State, size: (f32, f32)) -> Runtime<State> {
     rt
 }
 fn tap(rt: &mut Runtime<State>, key: &str) {
-    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}; mode={:?} current={} cards={:?} visible={:?} message={:?}", rt.state.mode, rt.state.current, rt.state.note().map(|n| n.blocks.iter().map(|b| b.id.as_str()).collect::<Vec<_>>()), rt.state.canvas_visible, rt.state.message));
+    let (x,y)=rt.find(key).unwrap_or_else(||panic!("missing {key}"));
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.01);
@@ -980,22 +970,6 @@ fn press(rt: &mut Runtime<State>, key: Key) {
 }
 
 #[test]
-fn imported_image_remains_after_original_is_removed() {
-    let f = Fixture::new();
-    let source = f.0.with_extension("png");
-    std::fs::write(&source, include_bytes!("../assets/architecture.png")).unwrap();
-    let mut s = State::from_root(f.0.clone());
-    s.import_image(&source);
-    let rel = s.note().unwrap().blocks.last().unwrap().image.clone();
-    std::fs::remove_file(source).unwrap();
-    drop(s);
-    let s = State::from_root(f.0.clone());
-    assert_eq!(
-        std::fs::read(s.store.root.join(rel)).unwrap(),
-        include_bytes!("../assets/architecture.png")
-    );
-}
-#[test]
 fn undo_new_note_does_not_resurrect_it_on_relaunch() {
     let f = Fixture::new();
     let mut s = State::from_root(f.0.clone());
@@ -1007,13 +981,13 @@ fn undo_new_note_does_not_resurrect_it_on_relaunch() {
     assert_eq!(State::from_root(f.0.clone()).notes.len(), count);
 }
 #[test]
-fn trash_and_restore_preserve_canvas() {
+fn trash_and_restore_preserve_whiteboard() {
     let f = Fixture::new();
     let mut s = State::from_root(f.0.clone());
     let original = s.note().unwrap().clone();
     s.trash_note();
     s.select_book("回收站");
-    assert_eq!(s.note().unwrap().blocks, original.blocks);
+    assert_eq!(s.note().unwrap().board, original.board);
     s.trash_note();
     s.select_book("工作");
     assert!(
@@ -1021,467 +995,6 @@ fn trash_and_restore_preserve_canvas() {
             .iter()
             .any(|n| n.id == original.id && n.notebook == "工作")
     );
-}
-
-
-#[test]
-fn single_click_blank_page_creates_text_at_pointer() {
-    let f = Fixture::new();
-    let mut rt = runtime(State::from_root(f.0.clone()), (1420., 1046.));
-    let count = rt.state.note().unwrap().blocks.len();
-    // Click the space formerly covered by the centered tool strip.
-    rt.pointer_down(1120., 990.);
-    rt.pointer_up(1120., 990.);
-    rt.frame(0.01);
-    type_text(&mut rt, "空白处直接记录");
-    assert_eq!(rt.state.note().unwrap().blocks.len(), count + 1);
-    let b = rt.state.note().unwrap().blocks.last().unwrap();
-    assert_eq!(embedded_text(&rt.state, &b.id), "空白处直接记录");
-    assert!((b.x - (1120. - rect(&rt, "canvas")[0] - crate::doc_editor::CARD_TEXT_INSET)).abs() < 1.);
-}
-#[test]
-fn canvas_blank_click_places_only_a_caret_until_text_is_committed() {
-    for theme in [Theme::Light, Theme::Dark] {
-        let f = Fixture::new();
-        let mut state = State::from_root(f.0.clone());
-        state.create_canvas_note("工作", None);
-        state.sidebar_material.mode = if theme.is_dark() { crate::material::LookMode::Dark } else { crate::material::LookMode::Light };
-        let mut rt = runtime(state, (1280., 943.));
-        let mut last_draft: Option<String> = None;
-        for (x, y) in [(700., 380.), (746., 395.)] {
-            rt.pointer_down(x, y);
-            rt.pointer_up(x, y);
-            rt.frame(0.05);
-            let draft = rt.state.draft.clone().unwrap();
-            assert_eq!(rt.state.note().unwrap().blocks.len(), 1);
-            if let Some(old) = last_draft { assert_ne!(draft, old); assert!(!rt.state.editor.card(&old).is_some()); }
-            last_draft = Some(draft.clone());
-            let caret = rect(&rt, "doc-caret");
-            assert!((caret[0]-x).abs() < 1. && (caret[1]+caret[3]/2.-y).abs() < 5., "{caret:?}");
-            assert!(rt.find("container-chrome").is_none());
-            assert!(rt.find(&format!("move-frame-{draft}")).is_none());
-            let id = rt.state.editor.active.core.sel.head.block;
-            assert!(rt.state.editor.active.text_layout(id).unwrap().display_text.is_empty());
-        }
-        rt.update(|s,tx| { assert!(crate::doc_editor::on_ime(s,&rune::Ime::Preedit("ni".into(),Some((2,2)), Vec::new()),tx)); });
-        assert!(rt.state.draft.is_some());
-        rt.update(|s,tx| { assert!(crate::doc_editor::on_ime(s,&rune::Ime::Commit("你".into()),tx)); });
-        rt.frame(0.05);
-        assert!(rt.state.draft.is_none());
-        let id = last_draft.unwrap();
-        assert_eq!(embedded_text(&rt.state, &id), "你");
-        assert!(rt.find("container-chrome").is_some());
-        assert!(rt.find(&format!("move-handle-{id}")).is_none());
-        assert!(rect(&rt, &format!("block-{id}"))[3] <= 46.);
-        rt.state.finish_edit();
-        assert_eq!(embedded_text(&State::from_root(f.0.clone()), &id), "你");
-    }
-}
-
-#[test]
-fn hovered_canvas_text_keeps_its_full_outline_while_focused() {
-    let fixture = Fixture::new();
-    let mut state = State::from_root(fixture.0.clone());
-    state.create_canvas_note("工作", None);
-    let card = state.create_at(150., 200.);
-    let mut rt = runtime(state, (1280., 943.));
-    type_text(&mut rt, "编辑正文");
-    let bounds = rect(&rt, &format!("block-{card}"));
-    let [x, y, w, h] = bounds;
-    for (px, py) in [
-        (x - 50., y), (x + 1., y + h / 2.), (x + w / 2., y + h / 2.),
-        (x + w + 40., y), (x + w / 2., y + 10.),
-    ] {
-        rt.pointer_move(px, py);
-        rt.frame(0.3);
-        assert!(rt.state.editor.active.focused);
-        let full_borders = rt.instances.iter().filter(|quad| quad.params[0] > 0.
-            && quad.border[3] > 0. && quad.rect.iter().zip(bounds).all(|(a,b)| (a-b).abs()<1.)).count();
-        assert!(full_borders >= 2, "paper edge and focus outline at ({px}, {py})");
-    }
-    rt.update(|s,tx| { s.finish_edit(); s.selected=None; tx.instant(); });
-    rt.pointer_move(x - 50., y);
-    rt.frame(0.3);
-    assert!(rt.find("container-chrome").is_none());
-    assert!(rt.instances.iter().any(|quad| quad.params[0] > 0. && quad.border[3] > 0.
-        && quad.rect.iter().zip(bounds).all(|(a,b)| (a-b).abs()<1.)), "idle card keeps its paper edge");
-
-}
-
-#[test]
-fn canvas_list_handle_leaves_with_pointer_and_typing_stays_on_active_row() {
-    use crate::doc_core::{DocBlockKind, DocPos};
-    for zoom in [0.65, 1., 1.4] {
-        let fixture = Fixture::new();
-        let mut state = State::from_root(fixture.0.clone());
-        state.create_canvas_note("工作", None);
-        state.note_mut().unwrap().zoom = zoom;
-        let card = state.create_at(100., 150.);
-        let core = &mut state.editor.active.core;
-        core.doc.blocks = ["112", "12445", "123234", ""].into_iter()
-            .map(|text| core.doc.new_block(DocBlockKind::Bullet, text)).collect();
-        let third = core.doc.blocks[2].id;
-        let fourth = core.doc.blocks[3].id;
-        let pos = DocPos::new(third, "123234".len());
-        core.set_head(pos, false);
-        core.dirty = true;
-        crate::doc_editor::sync_to_state(&mut state);
-        let mut rt = runtime(state, (1420., 1046.));
-        let saved = rt.state.editor.active.core.doc.clone();
-        let (x, y) = rt.find(&format!("doc-text-{fourth}")).unwrap();
-        let handle = format!("doc-handle-{fourth}");
-        let [cx, cy, cw, ch] = rect(&rt, &format!("block-{card}"));
-        for outside in [(cx + cw + 40., y), (cx - 40., y), (x, cy + ch + 40.), (x, cy - 40.)] {
-            rt.pointer_move(x, y);
-            rt.frame(0.05);
-            assert!(rt.find(&handle).is_some());
-            rt.pointer_move(outside.0, outside.1);
-            rt.frame(0.3);
-            assert!(rt.find(&handle).is_none(), "outside={outside:?}, zoom={zoom}");
-            assert_eq!(rt.state.editor.active.hover_block, None);
-            assert_eq!(rt.state.editor.active.core.sel.head, pos);
-            assert_eq!(rt.state.editor.active.core.doc, saved);
-            assert!(rt.find("doc-caret").is_some());
-        }
-        rt.pointer_move(x, y);
-        rt.frame(0.05);
-        assert!(rt.find(&handle).is_some());
-        rt.pointer_leave();
-        rt.frame(0.3);
-        assert!(rt.find(&handle).is_none());
-        assert_eq!(rt.state.editor.active.core.sel.head, pos);
-        assert!(rt.state.editor.active.text_layout(fourth).unwrap().display_text.is_empty());
-        type_text(&mut rt, "7");
-        assert_eq!(rt.state.editor.active.core.block(third).unwrap().text.text, "1232347");
-        tap(&mut rt, &format!("doc-marker-{fourth}"));
-        assert_eq!(rt.state.editor.active.core.sel.head, DocPos::new(fourth, 0));
-        assert!(!rt.state.editor.active.text_layout(fourth).unwrap().display_text.is_empty());
-    }
-}
-
-#[test]
-fn blank_clicks_do_not_persist_or_change_note_history() {
-    let f = Fixture::new();
-    let mut s = State::from_root(f.0.clone());
-    let before = s.note().unwrap().clone();
-    let mut previous = None;
-    for (x, y) in [(100., 1100.), (300., 900.), (500., 1200.)] {
-        let id = s.create_at(x, y);
-        assert_eq!(s.note().unwrap().blocks.len(), before.blocks.len() + 1);
-        if let Some(old) = previous {
-            assert!(s.note().unwrap().blocks.iter().all(|b| b.id != old));
-        }
-        assert_eq!(s.note().unwrap().updated, before.updated);
-        assert!(s.undo.is_empty());
-        // Any save path (zoom, scroll, Cmd+S, close) must exclude the draft.
-        s.save();
-        let persisted = s.store.load().unwrap();
-        assert_eq!(
-            persisted.iter().find(|n| n.id == before.id).unwrap(),
-            &before
-        );
-        previous = Some(id);
-    }
-    s.finish_edit();
-    assert_eq!(s.note().unwrap(), &before);
-    assert!(s.draft.is_none());
-    assert_eq!(State::from_root(f.0.clone()).note().unwrap(), &before);
-}
-#[test]
-fn empty_input_position_disappears_when_focus_leaves() {
-    for action in 0..6 {
-        let (f, mut rt, id) = fresh_body();
-        let key = format!("body-{id}");
-        assert!(rt.find(&key).is_some());
-        match action {
-            0 => tap(&mut rt, "open-search"),
-            1 => tap(&mut rt, "body-code"),
-            2 => press(&mut rt, Key::Escape),
-            3 => tap(&mut rt, "note-sample-1"),
-            4 => command(&mut rt, ',', false),
-            _ => command(&mut rt, 'k', false),
-        }
-        rt.frame(0.01);
-        rt.frame(0.01);
-        assert!(rt.state.draft.is_none(), "action {action}");
-        assert!(crate::canvas_document::session(&rt.state, &id).is_none(), "action {action}");
-        assert!(rt.find(&key).is_none(), "action {action}");
-        assert!(
-            rt.state
-                .store
-                .load()
-                .unwrap()
-                .iter()
-                .all(|n| { n.blocks.iter().all(|b| b.id != id) })
-        );
-        drop(f);
-    }
-}
-#[test]
-fn whitespace_draft_has_no_resize_handles_and_is_not_saved() {
-    let f = Fixture::new();
-    let mut s = State::from_root(f.0.clone());
-    s.create_canvas_note("工作", None);
-    let id = s.create_at(80., 140.);
-    let mut rt = runtime(s, (1420., 1046.));
-    let before = rt.state.store.load().unwrap();
-    let undo_before = rt.state.undo.len();
-    type_text(&mut rt, "    ");
-    let (x, y) = rt.find(&format!("body-{id}")).unwrap();
-    rt.pointer_move(x, y);
-    rt.frame(0.01);
-    assert!(rt.find(&format!("size-handle-{id}")).is_none());
-    assert_eq!(rt.state.draft.as_deref(), Some(id.as_str()));
-    assert_eq!(rt.state.undo.len(), undo_before);
-    assert_eq!(rt.state.store.load().unwrap(), before);
-    tap(&mut rt, "open-search");
-    rt.frame(0.01);
-    assert!(rt.state.block_mut(&id).is_none());
-    assert_eq!(State::from_root(f.0.clone()).notes, before);
-}
-#[test]
-fn click_lower_interior_after_moving_and_resizing_keeps_same_editor() {
-    let (_f, mut rt, id) = fresh_body();
-    rt.update(|s, _| s.note_mut().unwrap().blocks.retain(|b| b.id == id));
-    rt.frame(0.01);
-    type_text(&mut rt, "已有内容");
-    let (x, y) = rt.find(&format!("body-{id}")).unwrap();
-    rt.pointer_move(x, y);
-    rt.frame(0.01);
-    drag_key(&mut rt, &format!("move-handle-{id}"), 90., 72.);
-    let initial_height = rect(&rt, &format!("block-{id}"))[3];
-    drag_key(&mut rt, &format!("size-handle-{id}"), 60., 90.);
-    let [x, y, w, h] = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some(&format!("block-{id}")))
-        .unwrap()
-        .rect;
-    assert!((h - initial_height - 90.).abs() < 1.);
-    let (x, y) = (x + w - 30., y + h - 18.);
-    rt.pointer_down(x, y);
-    rt.frame(0.1);
-    rt.pointer_up(x, y);
-    rt.frame(0.1);
-    assert!(rt.state.draft.is_none());
-    type_text(&mut rt, "移动后继续写");
-    assert_eq!(embedded_text(&rt.state, &id), "已有内容\n移动后继续写");
-}
-#[test]
-fn clearing_saved_card_keeps_its_identity_and_can_be_undone() {
-    let (f, mut rt, id) = fresh_body();
-    type_text(&mut rt, "一行文字");
-    command(&mut rt, 'a', false);
-    press(&mut rt, Key::Backspace);
-    assert!(rt.state.draft.is_none());
-    assert_eq!(embedded_text(&rt.state, &id), "");
-    tap(&mut rt, &format!("body-{id}"));
-    command(&mut rt, 'z', false);
-    assert_eq!(embedded_text(&rt.state, &id), "一行文字");
-    command(&mut rt, 'z', true);
-    tap(&mut rt, "open-search");
-    rt.frame(0.01);
-    assert!(rt.state.note().unwrap().blocks.iter().any(|b| b.id == id));
-    let reopened = State::from_root(f.0.clone());
-    assert_eq!(embedded_text(&reopened, &id), "");
-}
-#[test]
-fn first_content_commits_at_latest_click_and_undo_has_no_empty_block() {
-    let (f, mut rt, first) = fresh_body();
-    let count = rt.state.note().unwrap().blocks.len() - 1;
-    rt.pointer_down(1120., 990.);
-    rt.pointer_up(1120., 990.);
-    rt.frame(0.01);
-    rt.frame(0.01);
-    let id = rt.state.draft.clone().unwrap();
-    assert_ne!(id, first);
-    assert!(crate::canvas_document::session(&rt.state, &first).is_none());
-    type_text(&mut rt, "只保存这里的内容");
-    assert!(rt.state.draft.is_none());
-    assert_eq!(rt.state.undo.len(), 1);
-    rt.state.finish_edit(); // explicit durable boundary
-    let restored = State::from_root(f.0.clone());
-    let b = restored.note().unwrap().blocks.last().unwrap();
-    assert_eq!(b.id, id);
-    assert_eq!(embedded_text(&restored, &b.id), "只保存这里的内容");
-    assert!((b.x - (1120. - rect(&rt, "canvas")[0] - crate::doc_editor::CARD_TEXT_INSET)).abs() < 1.);
-    rt.state.undo(false);
-    assert_eq!(rt.state.note().unwrap().blocks.len(), count);
-    rt.state.undo(true);
-    assert_eq!(rt.state.note().unwrap().blocks.len(), count + 1);
-    assert_eq!(embedded_text(&rt.state, &id), "只保存这里的内容");
-}
-#[test]
-fn reopening_preserves_existing_canvas_blocks_without_implicit_cleanup() {
-    let f = Fixture::new();
-    let mut s = State::from_root(f.0.clone());
-    let empty = Block::new(Kind::Text, 100., 500., 360., 40., "", "");
-    s.mount_editor(&empty);
-    s.note_mut().unwrap().blocks.push(empty);
-    let before = s.note().unwrap().blocks.clone();
-    s.save();
-    drop(s);
-    let s = State::from_root(f.0.clone());
-    assert!(!f.0.join("Backups/before-empty-cleanup").exists());
-    assert_eq!(s.note().unwrap().blocks, before);
-}
-#[test]
-fn long_text_auto_grows_container_and_page() {
-    let f = Fixture::new();
-    let mut state = State::from_root(f.0.clone());
-    state.block_mut("intro").unwrap().min_h = 120.;
-    let mut rt = runtime(state, (1420., 1046.));
-    tap(&mut rt, "body-intro");
-    for _ in 0..70 { press(&mut rt, Key::Enter); type_text(&mut rt, "长文会自动增高，不应被裁切。"); }
-    rt.frame(0.01);
-    rt.frame(0.01);
-    let b = &rt.state.note().unwrap().blocks[0];
-    assert!(b.h > 1800., "height {}", b.h);
-    assert!(rt.state.scroll_pos.get().max[1] > 1500.);
-    assert!(rt.state.scroll_pos.get().offset[1] > 0.);
-    let els = rt.elements();
-    let caret = els.iter().find(|e| e.key.as_deref() == Some("doc-caret")).unwrap().rect;
-    let viewport = els
-        .iter()
-        .find(|e| e.key.as_deref() == Some(rt.state.scroll_key().as_str()))
-        .unwrap()
-        .rect;
-    assert!(
-        caret[1] + caret[3] <= viewport[1] + viewport[3] + 1.,
-        "caret {caret:?}, viewport {viewport:?}"
-    );
-    assert!(
-        rt.state
-            .note()
-            .unwrap()
-            .blocks
-            .iter()
-            .find(|b| b.id == "photo")
-            .unwrap()
-            .y
-            >= b.y + b.h
-    );
-}
-#[test]
-fn scroll_is_bounded_and_zoom_control_stays_fixed() {
-    let f = Fixture::new();
-    let mut s = State::from_root(f.0.clone());
-    s.block_mut("handwritten").unwrap().y = 1300.;
-    let mut rt = runtime(s, (1420., 1046.));
-    let control = rt.find("zoom-control").unwrap();
-    rt.pointer_move(4., 4.);
-    for _ in 0..65 { rt.frame(0.016); }
-    let thumb = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("thumb")).unwrap();
-    assert_eq!(thumb.rect[2], 3.);
-    assert!(thumb.opacity > 0.99);
-    rt.wheel(900., 600., -100000.);
-    rt.frame(0.01);
-    let at = rt.state.scroll_pos.get();
-    assert!(at.offset[1] > 0.);
-    assert!((at.offset[1] - at.max[1]).abs() < 0.1);
-    assert_eq!(control, rt.find("zoom-control").unwrap());
-    rt.wheel(900., 600., 100000.);
-    rt.frame(0.01);
-    assert_eq!(rt.state.scroll_pos.get().offset[1], 0.);
-    let (thumb_x, thumb_y) = rt.find("thumb").unwrap();
-    rt.pointer_move(thumb_x, thumb_y);
-    rt.frame(0.05);
-    rt.pointer_down(thumb_x, thumb_y);
-    rt.pointer_move(thumb_x, thumb_y + 160.);
-    rt.pointer_up(thumb_x, thumb_y + 160.);
-    rt.frame(0.05);
-    assert!(rt.state.scroll_pos.get().offset[1] > 100.);
-    assert_eq!(control, rt.find("zoom-control").unwrap());
-}
-#[test]
-fn move_handle_respects_zoom_and_width_handle_reflows() {
-    let f = Fixture::new();
-    let mut s = State::from_root(f.0.clone());
-    s.note_mut().unwrap().zoom = 1.5;
-    s.note_mut().unwrap().blocks.retain(|b| b.id == "intro");
-    let mut rt = runtime(s, (1600., 1046.));
-    tap(&mut rt, "body-intro");
-    let b = rt.state.note().unwrap().blocks[0].clone();
-    let (x, y) = rt.find("move-handle-intro").unwrap();
-    rt.pointer_move(x, y);
-    rt.frame(0.01);
-    assert!(
-        rt.find("move-handle-intro").is_some(),
-        "handle stays mounted when approached"
-    );
-    rt.pointer_down(x, y);
-    rt.frame(0.01);
-    rt.pointer_move(x + 60., y + 30.);
-    rt.frame(0.01);
-    rt.pointer_up(x + 60., y + 30.);
-    rt.frame(0.01);
-    let after = &rt.state.note().unwrap().blocks[0];
-    assert!((after.x - b.x - 40.).abs() < 0.1);
-    assert!((after.y - b.y - 20.).abs() < 0.1);
-    let before = after.clone();
-    let (x, y) = rt.find("width-handle-intro").unwrap();
-    rt.pointer_move(x, y);
-    rt.frame(0.01);
-    rt.pointer_down(x, y);
-    rt.pointer_move(x + 60., y);
-    rt.pointer_up(x + 60., y);
-    rt.frame(0.01);
-    let after = &rt.state.note().unwrap().blocks[0];
-    assert!((after.w - before.w - 40.).abs() < 0.1);
-    assert_eq!(after.body, before.body);
-}
-#[test]
-fn ime_composition_is_saved_only_after_commit() {
-    let f = Fixture::new();
-    let mut s = State::from_root(f.0.clone());
-    s.new_note();
-    let mut rt = runtime(s, (1420., 1046.));
-    rt.ime(rune::Ime::Preedit("zhongwen".into(), Some((8, 8)), Vec::new()));
-    rt.frame(0.01);
-    assert_eq!(rt.state.note().unwrap().title, "未命名笔记");
-    rt.ime(rune::Ime::Commit("中文输入法".into()));
-    rt.frame(0.01);
-    press(&mut rt, Key::Enter);
-    assert_eq!(rt.state.note().unwrap().title, "中文输入法");
-}
-
-
-
-#[test]
-fn page_scroll_restores_when_switching_notes() {
-    let f = Fixture::new();
-    let mut s = State::from_root(f.0.clone());
-    s.block_mut("handwritten").unwrap().y = 1300.;
-    let mut rt = runtime(s, (1420., 1046.));
-    rt.wheel(900., 600., -140.);
-    rt.frame(0.01);
-    let offset = rt.state.scroll_pos.get().offset[1];
-    assert!(offset > 0.);
-    tap(&mut rt, "note-sample-1");
-    rt.frame(0.01);
-    assert_eq!(rt.state.scroll_pos.get().offset[1], 0.);
-    tap(&mut rt, "note-sample-0");
-    rt.frame(0.01);
-    assert!((rt.state.scroll_pos.get().offset[1] - offset).abs() < 1.);
-}
-#[test]
-fn merging_text_containers_keeps_both_contents_and_can_be_undone() {
-    let f=Fixture::new();
-    let mut s=State::from_root(f.0.clone());
-    s.create_canvas_note("工作",None);
-    let first=s.create_at(40.,150.);
-    s.editor.active.core.insert_text("第一块");
-    crate::doc_editor::sync_to_state(&mut s);
-    let second=s.create_at(440.,150.);
-    s.editor.active.core.insert_text("合并的内容");
-    crate::doc_editor::sync_to_state(&mut s);
-    s.merge_containers(&second,&first);
-    assert_eq!(s.note().unwrap().blocks.len(),1);
-    assert!(embedded_text(&s,&first).contains("第一块"));
-    assert!(embedded_text(&s,&first).contains("合并的内容"));
-    s.undo(false);
-    assert_eq!(s.note().unwrap().blocks.len(),2);
-    assert_eq!(embedded_text(&s,&second),"合并的内容");
 }
 
 fn command(rt: &mut Runtime<State>, ch: char, shift: bool) {
@@ -1496,31 +1009,6 @@ fn command(rt: &mut Runtime<State>, ch: char, shift: bool) {
     rt.frame(0.01);
     rt.frame(0.01);
 }
-fn fresh_body() -> (Fixture, Runtime<State>, String) {
-    body_at_zoom(1.)
-}
-fn body_at_zoom(zoom: f32) -> (Fixture, Runtime<State>, String) {
-    let f = Fixture::new();
-    let mut s = State::from_root(f.0.clone());
-    s.note_mut().unwrap().zoom = zoom;
-    let id = s.create_at(48., 150.);
-    s.edit(&id);
-    let mut rt = runtime(s, (1420., 1046.));
-    rt.frame(0.01);
-    (f, rt, id)
-}
-
-
-
-
-
-
-
-
-
-
-
-
 fn drag_key(rt: &mut Runtime<State>, key: &str, dx: f32, dy: f32) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
     rt.pointer_move(x, y);
@@ -1537,267 +1025,6 @@ fn drag_key(rt: &mut Runtime<State>, key: &str, dx: f32, dy: f32) {
     rt.frame(0.01);
     rt.frame(0.01);
 }
-#[test]
-fn all_border_edges_and_corners_move_without_resizing() {
-    for zoom in [1., 1.5] {
-        for at in 0..8 {
-            let (_f, mut rt, id) = body_at_zoom(zoom);
-            type_text(&mut rt, "移动容器");
-            let before = rt
-                .state
-                .note()
-                .unwrap()
-                .blocks
-                .iter()
-                .find(|b| b.id == id)
-                .unwrap()
-                .clone();
-            let el = rt
-                .elements()
-                .into_iter()
-                .find(|e| e.key.as_deref() == Some(format!("block-{id}").as_str()))
-                .unwrap();
-            let [x, y, w, h] = el.rect;
-            let (px, py) = match at {
-                0 => (x + w / 2., y),
-                1 => (x + w, y + h / 2.),
-                2 => (x + w / 2., y + h),
-                3 => (x, y + h / 2.),
-                4 => (x + 3. * zoom, y + 3. * zoom),
-                5 => (x + w - 3. * zoom, y + 3. * zoom),
-                6 => (x + 3. * zoom, y + h - 3. * zoom),
-                _ => (x + w - 12. * zoom, y + h - 3. * zoom),
-            };
-            rt.pointer_move(px, py);
-            rt.frame(0.01);
-            rt.pointer_down(px, py);
-            rt.frame(0.01);
-            rt.pointer_move(px + 30., py + 18.);
-            rt.frame(0.01);
-            rt.pointer_up(px + 30., py + 18.);
-            rt.frame(0.01);
-            let after = rt
-                .state
-                .note()
-                .unwrap()
-                .blocks
-                .iter()
-                .find(|b| b.id == id)
-                .unwrap();
-            assert!(
-                (after.x - before.x - 30. / zoom).abs() < 0.1,
-                "edge {at}, zoom {zoom}, selected {:?}: {after:?}",
-                rt.state.selected
-            );
-            assert!((after.y - before.y - 18. / zoom).abs() < 0.1);
-            assert_eq!(
-                (after.w, after.h, after.min_h),
-                (before.w, before.h, before.min_h)
-            );
-        }
-    }
-}
-#[test]
-fn width_height_and_corner_controls_resize_persist_and_undo() {
-    let (f, mut rt, id) = body_at_zoom(1.5);
-    rt.update(|s, _| s.note_mut().unwrap().blocks.retain(|b| b.id == id));
-    rt.frame(0.01);
-    type_text(&mut rt, "尺寸调整后仍能编辑中文");
-    tap(&mut rt, &format!("body-{id}"));
-    let initial = rt
-        .state
-        .note()
-        .unwrap()
-        .blocks
-        .iter()
-        .find(|b| b.id == id)
-        .unwrap()
-        .clone();
-    drag_key(&mut rt, &format!("size-handle-{id}"), 90., 120.);
-    let sized = rt
-        .state
-        .note()
-        .unwrap()
-        .blocks
-        .iter()
-        .find(|b| b.id == id)
-        .unwrap()
-        .clone();
-    assert!((sized.w - initial.w - 60.).abs() < 0.1);
-    assert!((sized.h - initial.h - 80.).abs() < 0.1);
-    assert!((sized.min_h - sized.h).abs() < 0.1);
-    drag_key(&mut rt, &format!("height-handle-{id}"), 0., 60.);
-    let taller = rt
-        .state
-        .note()
-        .unwrap()
-        .blocks
-        .iter()
-        .find(|b| b.id == id)
-        .unwrap()
-        .clone();
-    assert!((taller.h - sized.h - 40.).abs() < 0.1);
-    assert_eq!(taller.w, sized.w);
-    rt.state.undo(false);
-    rt.frame(0.01);
-    rt.frame(0.01);
-    assert!(
-        (rt.state
-            .note()
-            .unwrap()
-            .blocks
-            .iter()
-            .find(|b| b.id == id)
-            .unwrap()
-            .h
-            - sized.h)
-            .abs()
-            < 0.1
-    );
-    rt.state.undo(true);
-    rt.frame(0.01);
-    rt.frame(0.01);
-    rt.state.save();
-    drop(rt);
-    let restored = State::from_root(f.0.clone());
-    let b = restored
-        .note()
-        .unwrap()
-        .blocks
-        .iter()
-        .find(|b| b.id == id)
-        .unwrap();
-    assert!((b.w - taller.w).abs() < 0.1);
-    assert!((b.min_h - taller.min_h).abs() < 0.1);
-    assert_eq!(embedded_text(&restored, &id), "尺寸调整后仍能编辑中文");
-}
-
-#[test]
-fn image_corner_keeps_aspect_and_edge_controls_adjust_dimensions_independently() {
-    let f = Fixture::new();
-    let mut s = State::from_root(f.0.clone());
-    s.note_mut().unwrap().blocks.retain(|b| b.id == "photo");
-    let mut rt = runtime(s, (1420., 1046.));
-    tap(&mut rt, "block-photo");
-    let before = rt.state.note().unwrap().blocks[0].clone();
-    drag_key(&mut rt, "size-handle-photo", 68., 80.);
-    let sized = rt.state.note().unwrap().blocks[0].clone();
-    assert!((sized.w - before.w - 68.).abs() < 0.1);
-    assert!((sized.w / sized.h - before.w / before.h).abs() < 0.001);
-    drag_key(&mut rt, "height-handle-photo", 0., 50.);
-    let taller = rt.state.note().unwrap().blocks[0].clone();
-    assert!((taller.h - sized.h - 50.).abs() < 0.1);
-    assert_eq!(taller.w, sized.w);
-    drag_key(&mut rt, "width-handle-photo", -40., 0.);
-    let narrower = &rt.state.note().unwrap().blocks[0];
-    assert!((narrower.w - taller.w + 40.).abs() < 0.1);
-    assert_eq!(narrower.h, taller.h);
-}
-
-
-
-
-
-#[test]
-fn canvas_slash_mouse_press_survives_intermediate_frames() {
-    for (query, command, expected) in [
-        ("/", "todo", rune::Block::Task(0, false)),
-        ("/todo", "todo", rune::Block::Task(0, false)),
-        ("/", "h2", rune::Block::Heading(2)),
-        ("、", "code", rune::Block::Code),
-    ] {
-      for zoom in [0.75, 1., 1.4] {
-        let (_f, mut rt, id) = body_at_zoom(zoom);
-        for ch in query.chars() { type_text(&mut rt, &ch.to_string()); }
-        rt.frame(0.5);
-        let item = format!("slash-item-{command}");
-        let (x, y) = rt.find(&item).unwrap_or_else(|| panic!("missing {item} query={query} zoom={zoom} focused={} slash={:?} text={:?} message={:?} owner={:?}", rt.state.editor.active.focused, rt.state.editor.active.slash, rt.state.editor.active.core.doc.to_plain_text(), rt.state.message, rt.state.editor.canvas_owner()));
-        rt.pointer_move(x, y); rt.frame(0.1);
-        rt.pointer_down(x, y); rt.frame(0.1);
-        assert!(rt.find(&item).is_some(), "menu must survive mouse down: {query}/{command}/{zoom}");
-        rt.pointer_up(x, y); rt.frame(0.5);
-        assert_eq!(embedded_active_kind(&rt.state, &id), expected);
-        assert!(embedded_text(&rt.state, &id).is_empty());
-        type_text(&mut rt, "点击后继续写");
-        assert_eq!(embedded_text(&rt.state, &id), "点击后继续写");
-      }
-    }
-}
-
-
-
-
-#[test]
-fn slash_menu_fits_window_at_zoom_and_bottom_edge() {
-    for zoom in [0.8, 1.5] {
-        let f = Fixture::new();
-        let mut s = State::from_root(f.0.clone());
-        s.note_mut().unwrap().zoom = zoom;
-        let id = s.create_at(790. / zoom, 820. / zoom + 72.);
-        let mut rt = runtime(s, (1420., 1046.));
-        rt.set_system_reduced_motion(zoom < 1.);
-        rt.frame(0.);
-        type_text(&mut rt, "/");
-        rt.frame(1.);
-        let [x, y, w, h] = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("doc-slash-menu"))
-            .expect("anchored menu")
-            .rect;
-        assert!(x >= 532. && x + w <= 1421., "zoom {zoom}: {x} {w}");
-        assert!(y >= 0. && y + h <= 1047., "zoom {zoom}: {y} {h}");
-        assert!(rt.state.editor.active.focused);
-        press(&mut rt, Key::Down);
-        press(&mut rt, Key::Enter);
-        assert_eq!(
-            embedded_active_kind(&rt.state, &id),
-            rune::Block::Heading(1)
-        );
-    }
-}
-
-#[test]
-fn slash_image_cancel_and_accept_stay_inside_owner() {
-    let (f, mut rt, id) = fresh_body();
-    let count = rt.state.note().unwrap().blocks.len();
-    type_text(&mut rt, "/"); type_text(&mut rt, "tp");
-    press(&mut rt, Key::Enter);
-    assert!(rt.file_dialog().is_some());
-    rt.resolve_file_dialog(None).unwrap();
-    rt.frame(0.1);
-    assert_eq!(embedded_text(&rt.state, &id), "");
-    assert!(rt.state.editor.active.focused);
-    type_text(&mut rt, "/");
-    type_text(&mut rt, "image");
-    press(&mut rt, Key::Enter);
-    let source = f.0.join("source.png");
-    std::fs::write(&source, include_bytes!("../assets/architecture.png")).unwrap();
-    rt.resolve_file_dialog(Some(source)).unwrap();
-    rt.frame(0.2);
-    assert_eq!(rt.state.note().unwrap().blocks.len(), count);
-    let core = &rt.state.editor.active.core;
-    let image = core.doc.blocks.iter().find_map(|b| match &b.kind {
-        crate::doc_core::DocBlockKind::Image { src, .. } => Some(src), _ => None
-    }).expect("image inside the original card");
-    assert!(f.0.join(image).exists());
-    rt.state.finish_edit(); // explicit durable boundary
-    let reopened = State::from_root(f.0.clone());
-    assert!(crate::canvas_document::session(&reopened, &id).unwrap().core.doc.blocks.iter()
-        .any(|b| matches!(b.kind, crate::doc_core::DocBlockKind::Image { .. })));
-}
-
-
-
-
-
-
-
-
-
-
-
-
 fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
     rt.elements()
         .into_iter()
@@ -1816,8 +1043,7 @@ fn assert_navigation_selected(rt: &Runtime<State>, key: &str) {
 #[test]
 fn navigation_backplates_slide_even_after_edit_focus() {
     let f = Fixture::new();
-    let mut s = State::from_root(f.0.clone());
-    s.edit("intro");
+    let s = State::from_root(f.0.clone());
     let mut rt = runtime(s, (1420., 1046.));
     rt.frame(1.);
     for target in ["note-sample-4", "book-3", "book-5"] {
@@ -1866,11 +1092,6 @@ fn selection_retargets_and_stays_attached_when_list_scrolls() {
     assert_eq!(rt.state.current, "sample-1");
     assert_eq!(rect(&rt, "page-selection"), rect(&rt, "note-sample-1"));
 }
-
-
-
-
-
 
 #[test]
 #[ignore = "manual navigation timing on an isolated data fixture"]
@@ -1938,7 +1159,7 @@ fn unified_appearance_ignores_old_themes_and_preserves_notes() {
     assert_eq!(crate::ui::editor_colors(rt.state.theme()).page, 0xffffff);
     tap(&mut rt, "settings");
     for key in ["theme-mist", "theme-sage", "theme-sky"] { assert!(rt.find(key).is_none()); }
-    assert!(rt.find("mode-thumbnail-canvas").is_none());
+    assert!(rt.find("mode-thumbnail-whiteboard").is_none());
     assert!(rt.find("mode-thumbnail-document").is_none());
     tap(&mut rt, "settings-tab-shortcuts");
     assert!(rt.find("settings-shortcuts-scroll").is_some());
@@ -2001,68 +1222,6 @@ fn grain_settings_preview_persist_and_keep_text_opaque() {
 }
 
 #[test]
-fn compact_zoom_control_anchors_and_resets_at_both_window_sizes() {
-    for (w, h) in [(1000., 736.), (1420., 1046.)] {
-        let f = Fixture::new();
-        let mut rt = runtime(State::from_root(f.0.clone()), (w, h));
-        let (x, y) = rt.find("zoom-control").unwrap();
-        assert!(x > w - 145. && y > h - 55.);
-        assert!(rt.find("tools").is_none());
-        tap(&mut rt, "zoom-in");
-        assert!((rt.state.note().unwrap().zoom - 1.1).abs() < 0.001);
-        tap(&mut rt, "zoom-out");
-        tap(&mut rt, "zoom-out");
-        assert!(rt.state.note().unwrap().zoom < 1.);
-        tap(&mut rt, "zoom-reset");
-        assert_eq!(rt.state.note().unwrap().zoom, 1.);
-    }
-}
-
-
-
-#[test]
-fn settings_return_restores_scrolled_canvas_and_note_list() {
-    let f = Fixture::new();
-    let mut s = State::from_root(f.0.clone());
-    for i in 0..50 {
-        let mut extra = s.notes[0].clone();
-        extra.id = format!("long-list-{i}");
-        s.notes.push(extra);
-    }
-    let mut rt = runtime(s, (1000., 736.));
-    let (x, y) = rt.find("notes-scroll").unwrap();
-    rt.wheel(x, y, -280.);
-    rt.frame(0.05);
-    rt.wheel(750., 580., -165.);
-    rt.frame(0.05);
-    let list = rt.state.list_offset.get();
-    let pan = rt.state.scroll_pos.get().offset;
-    assert!(list[1] > 0. && pan[1] > 0., "list={list:?} pan={pan:?}");
-    tap(&mut rt, "settings");
-    tap(&mut rt, "settings-tab-shortcuts");
-    rt.frame(1.);
-    let first = rect(&rt, "shortcut-groups")[1];
-    rt.wheel(600., 480., -750.);
-    rt.frame(0.08);
-    assert!(rect(&rt, "shortcut-groups")[1] < first - 100.);
-    let [x, y, w, h] = rect(&rt, "settings-back");
-    let rail = rect(&rt, "settings-rail");
-    assert!(x >= rail[0] && x + w <= rail[0] + rail[2]);
-    assert!(y >= rail[1] && y + h <= rail[1] + rail[3]);
-    assert!((x - rail[0] - 12.).abs() < 1.);
-    assert!((w - (rail[2] - 24.)).abs() < 1.);
-    assert!((y + h - (rail[1] + rail[3])).abs() < 1.);
-    assert!(h >= 44.);
-    rt.pointer_down(x + w - 4., y + h / 2.);
-    rt.pointer_up(x + w - 4., y + h / 2.);
-    rt.frame(0.01);
-    assert!(rt.state.settings.is_none());
-    rt.frame(0.15);
-    assert_eq!(rt.state.list_offset.get(), list);
-    assert_eq!(rt.state.scroll_pos.get().offset, pan);
-}
-
-#[test]
 fn both_sidebar_columns_rename_with_enter_and_context_menu() {
     for menu in [false, true] {
         let f = Fixture::new();
@@ -2091,7 +1250,7 @@ fn both_sidebar_columns_rename_with_enter_and_context_menu() {
         let restored = State::from_root(f.0.clone());
         assert_eq!(restored.book_name("工作"), "项目笔记本");
         assert_eq!(restored.note().unwrap().title, "第一周日志");
-        assert_eq!(restored.note().unwrap().blocks[0].title, rt.state.note().unwrap().blocks[0].title);
+        assert_eq!(restored.note().unwrap().board, rt.state.note().unwrap().board);
     }
 }
 
@@ -2099,10 +1258,10 @@ fn both_sidebar_columns_rename_with_enter_and_context_menu() {
 fn new_note_names_in_sidebar_and_escape_cancels_a_later_rename() {
     let f = Fixture::new();
     let mut rt = runtime(State::from_root(f.0.clone()), (1420., 1046.));
-    tap(&mut rt, "body-intro");
+    tap(&mut rt, "board-surface");
     command(&mut rt, 'n', false);
-    choose_new_page(&mut rt, WorkspaceMode::Canvas);
-    assert!(rt.state.note().unwrap().blocks.is_empty());
+    choose_new_page(&mut rt, WorkspaceMode::Whiteboard);
+    assert!(rt.state.note().unwrap().board.as_ref().unwrap().items.is_empty());
     type_text(&mut rt, "会议笔记");
     press(&mut rt, Key::Enter);
     let key = format!("note-{}", rt.state.current);
@@ -2112,325 +1271,6 @@ fn new_note_names_in_sidebar_and_escape_cancels_a_later_rename() {
     press(&mut rt, Key::Escape);
     assert_eq!(rt.state.note().unwrap().title, "会议笔记");
     assert!(rt.find("rename-field").is_none());
-}
-
-fn isolated_block(kind: Kind, zoom: f32) -> (Fixture, Runtime<State>, String) {
-    let fixture = Fixture::new();
-    let mut state = State::from_root(fixture.0.clone());
-    let mut block = Block::new(kind.clone(), 60., 160., 320., 180., "", "已有内容");
-    block.min_h = 180.;
-    if kind == Kind::Table {
-        block.table = Some(table_data::TableData::default());
-    }
-    let id = block.id.clone();
-    let note = state.note_mut().unwrap();
-    note.blocks = vec![block.clone()];
-    note.zoom = zoom;
-    state.rebuild_editors();
-    (fixture, runtime(state, (1420., 1046.)), id)
-}
-
-#[test]
-fn all_block_interiors_consume_clicks_without_creating_another_block() {
-    for kind in [
-        Kind::Text,
-        Kind::Tasks,
-        Kind::Code,
-        Kind::Callout,
-        Kind::Table,
-        Kind::Image,
-        Kind::Handwritten,
-        Kind::Shape,
-    ] {
-        for zoom in [0.7, 1.5] {
-            let (_fixture, mut rt, id) = isolated_block(kind.clone(), zoom);
-            for (fx, fy) in [(0.03, 0.10), (0.50, 0.50), (0.90, 0.80)] {
-                let [x, y, w, h] = rect(&rt, &format!("block-{id}"));
-                rt.pointer_down(x + w * fx, y + h * fy);
-                rt.pointer_up(x + w * fx, y + h * fy);
-                rt.frame(0.02);
-                assert_eq!(
-                    rt.state.note().unwrap().blocks.len(),
-                    1,
-                    "{kind:?} at {fx}, {fy}"
-                );
-                assert!(rt.state.draft.is_none(), "{kind:?} created a draft");
-            }
-        }
-    }
-}
-
-
-
-#[test]
-fn canvas_blocks_follow_edge_scrolling_beyond_the_original_viewport() {
-    for kind in [
-        Kind::Text,
-        Kind::Tasks,
-        Kind::Code,
-        Kind::Callout,
-        Kind::Table,
-        Kind::Image,
-        Kind::Handwritten,
-        Kind::Shape,
-    ] {
-        for zoom in [0.7, 1.5] {
-            let (fixture, mut rt, id) = isolated_block(kind.clone(), zoom);
-            let [vx, vy, vw, vh] = rect(&rt, &rt.state.scroll_key());
-            let (sx, sy) = rt.find(&format!("move-edge-top-{id}")).unwrap();
-            let target = [vx + vw - 4., vy + vh - 4.];
-            rt.pointer_down(sx, sy);
-            rt.pointer_move(target[0], target[1]);
-            for _ in 0..45 { rt.frame(1. / 60.); }
-            let at = rt.state.scroll_pos.get().offset;
-            assert!(at[0] > 200. && at[1] > 200., "{kind:?} {zoom}: {at:?}");
-            let (hx, hy) = rt.find(&format!("move-edge-top-{id}")).unwrap();
-            assert!((hx-target[0]).abs() < 2. && (hy-target[1]).abs() < 2.,
-                "grab drifted at zoom {zoom}: {hx},{hy} vs {target:?}");
-            rt.pointer_up(target[0], target[1]);
-            rt.frame(0.1);
-            let block = rt.state.block_mut(&id).unwrap().clone();
-            assert!((block.y-crate::canvas::ORIGIN_Y)*zoom > vh);
-            rt.frame(0.4);
-            assert_eq!(rt.state.scroll_pos.get().offset, at);
-            drop(rt);
-            let reopened = State::from_root(fixture.0.clone());
-            let saved = reopened.note().unwrap().blocks.iter().find(|b| b.id == id).unwrap();
-            assert_eq!((saved.x, saved.y), (block.x, block.y));
-        }
-    }
-}
-
-#[test]
-fn canvas_horizontal_scrollbar_reveals_offscreen_cards_in_both_directions() {
-    let (_fixture, mut rt, id) = isolated_block(Kind::Shape, 1.);
-    assert_eq!(rect(&rt, "scroll-bar-x")[2], 0.);
-    rt.update(|s, _| s.note_mut().unwrap().blocks[0].x = 1600.);
-    for _ in 0..12 { rt.frame(0.016); }
-    rt.update(|s, tx| tx.scroll_to_instant(s.scroll_key(), 0., 40.));
-    rt.pointer_move(4., 4.);
-    for _ in 0..80 { rt.frame(0.016); }
-    let [x, y, w, h] = rect(&rt, &rt.state.scroll_key());
-    let zoom = rect(&rt, "zoom-control");
-    let card = format!("block-{id}");
-    assert!(rect(&rt, &card)[0] > x + w);
-    assert!(rect(&rt, "scroll-bar")[3] > 0.);
-    let horizontal_thumb = |rt: &Runtime<State>| rt.elements().into_iter()
-        .find(|e| e.path.ends_with("/scroll-bar-x/thumb-slot/thumb")).unwrap();
-    let [left, top, width, height] = horizontal_thumb(&rt).rect;
-    for hover in [true, false, true] {
-        if hover { rt.pointer_move(left + width / 2., top + height / 2.); }
-        else { rt.pointer_move(4., 4.); }
-        for _ in 0..24 {
-            rt.frame(0.016);
-            let frame_width = horizontal_thumb(&rt).rect[2];
-            assert!((frame_width - width).abs() < 0.1, "hover={hover}, width {width} became {frame_width}");
-        }
-        let current = horizontal_thumb(&rt).rect;
-        assert!((current[3] - if hover { 5. } else { 3. }).abs() < 0.1);
-    }
-    for right in [true, false] {
-        let thumb = horizontal_thumb(&rt);
-        let [left, top, width, height] = thumb.rect;
-        assert!(width > 0. && width < w && thumb.opacity > 0.99);
-        assert!(top > zoom[1] + zoom[3] && (y + h - top - height).abs() < 4.);
-        let py = top + height / 2.;
-        let end = if right { x + w - 2. } else { x + 2. };
-        rt.pointer_down(left + width / 2., py);
-        rt.frame(0.016);
-        rt.pointer_move(end, py);
-        rt.frame(0.016);
-        rt.pointer_up(end, py);
-        for _ in 0..8 { rt.frame(0.016); }
-        let pos = rt.state.scroll_pos.get();
-        assert!((pos.offset[0] - if right { pos.max[0] } else { 0. }).abs() < 1.);
-        assert_eq!(pos.offset[1], 40.);
-        let block = rect(&rt, &card);
-        if right { assert!(block[0] >= x && block[0] + block[2] <= x + w); }
-        else { assert!(block[0] > x + w); }
-        assert_eq!(rt.state.note().unwrap().blocks[0].x, 1600.);
-        assert_eq!(rt.state.note().unwrap().zoom, 1.);
-    }
-}
-
-#[test]
-fn canvas_edge_drag_scrolls_back_and_escape_restores_the_start() {
-    let (_fixture, mut rt, id) = isolated_block(Kind::Shape, 1.);
-    let start = rt.state.note().unwrap().blocks[0].clone();
-    let [x, y, w, h] = rect(&rt, &rt.state.scroll_key());
-    let (sx, sy) = rt.find(&format!("move-edge-top-{id}")).unwrap();
-    rt.pointer_down(sx, sy);
-    rt.pointer_move(x + w - 4., y + h - 4.);
-    for _ in 0..30 { rt.frame(1. / 60.); }
-    let away = rt.state.scroll_pos.get().offset;
-    rt.pointer_move(x + 4., y + 4.);
-    for _ in 0..12 { rt.frame(1. / 60.); }
-    let back = rt.state.scroll_pos.get().offset;
-    assert!(back[0] < away[0] && back[1] < away[1]);
-    press(&mut rt, Key::Escape);
-    rt.frame(0.05);
-    let b = &rt.state.note().unwrap().blocks[0];
-    assert_eq!((b.x, b.y), (start.x, start.y));
-    assert_eq!(rt.state.scroll_pos.get().offset, [0., 0.]);
-}
-
-#[test]
-fn dragging_and_resizing_can_overlap_a_neighbor() {
-    let (_fixture, mut rt, id) = isolated_block(Kind::Text, 1.);
-    let neighbor = Block::new(Kind::Shape, 500., 160., 150., 180., "", "");
-    rt.update(|s, _| s.note_mut().unwrap().blocks.push(neighbor));
-    rt.frame(0.01);
-    drag_key(&mut rt, &format!("move-edge-top-{id}"), 400., 0.);
-    let b = rt.state.block_mut(&id).unwrap();
-    assert!(b.x < 650. && b.x + b.w > 500.);
-    let width = b.w;
-    drag_key(&mut rt, &format!("width-handle-{id}"), 50., 0.);
-    let b = rt.state.block_mut(&id).unwrap();
-    assert!(b.w > width);
-}
-
-#[test]
-fn scrolled_canvas_uses_visible_edges_for_resizing() {
-    let (_fixture, mut rt, id) = isolated_block(Kind::Text, 1.5);
-    rt.update(|s, _| s.block_mut(&id).unwrap().y = 1000.);
-    rt.frame(0.02);
-    rt.wheel(900., 700., -1000.);
-    rt.frame(0.02);
-    rt.frame(0.02); // Rune scroll observation wakes the next poll to mount visible cards.
-    let offset = rt.state.scroll_pos.get().offset[1];
-    assert!(offset > 0.);
-    tap(&mut rt, &format!("move-edge-top-{id}"));
-    let [vx, vy, vw, vh] = rect(&rt, &rt.state.scroll_key());
-    drag_key(&mut rt, &format!("size-handle-{id}"), 5000., 5000.);
-    let [x, y, w, h] = rect(&rt, &format!("block-{id}"));
-    assert!(x >= vx && y >= vy && x + w <= vx + vw && y + h <= vy + vh);
-}
-
-#[test]
-fn blank_canvas_creation_keeps_the_requested_position_even_when_blocks_overlap() {
-    let (_fixture, mut rt, id) = isolated_block(Kind::Shape, 1.);
-    // This click is outside the existing block, but a default-width block would cover it.
-    let [x, y, _, _] = rect(&rt, &format!("block-{id}"));
-    rt.pointer_down(x - 20., y + 60.);
-    rt.pointer_up(x - 20., y + 60.);
-    rt.frame(0.02);
-    let draft = rt.state.draft.clone().unwrap();
-    let blocks = &rt.state.note().unwrap().blocks;
-    let old = blocks.iter().find(|b| b.id == id).unwrap();
-    let new = blocks.iter().find(|b| b.id == draft).unwrap();
-    assert!((new.x - (old.x - 20. - crate::doc_editor::CARD_TEXT_INSET).max(0.)).abs() < 1.);
-    assert!((new.y - (old.y + 44.)).abs() < 1.);
-}
-
-#[test]
-fn arrange_button_removes_overlap_preserves_blocks_and_undoes_as_one_action() {
-    for (width, zoom) in [(1420., 1.), (1000., 1.5)] {
-        let f = Fixture::new();
-        let mut state = State::from_root(f.0.clone());
-        let note = state.note_mut().unwrap();
-        note.zoom = zoom;
-        for b in &mut note.blocks {
-            b.x = 48.;
-            b.y = 150.;
-        }
-        let mut rt = runtime(state, (width, 1046.));
-        rt.frame(0.1);
-        let before = rt.state.note().unwrap().blocks.clone();
-        let history = rt.state.undo.len();
-        tap(&mut rt, "canvas-more");
-        rt.frame(0.02);
-        assert!(rt.find("canvas-options-popover").is_some());
-        tap(&mut rt, "canvas-opt-arrange");
-        rt.frame(0.02);
-        rt.frame(0.1);
-        let arranged = rt.state.note().unwrap().blocks.clone();
-        assert_eq!(arranged.len(), before.len());
-        for (a, b) in arranged.iter().zip(&before) {
-            let mut original = a.clone();
-            original.x = b.x;
-            original.y = b.y;
-            assert_eq!(original, *b, "arranging changes only position");
-        }
-        for (i, a) in arranged.iter().enumerate() {
-            for b in arranged.iter().skip(i + 1) {
-                assert!(
-                    a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
-                );
-            }
-        }
-        assert_eq!(rt.state.undo.len(), history + 1);
-        let restored = State::from_root(f.0.clone());
-        assert_eq!(restored.note().unwrap().blocks, arranged);
-        tap(&mut rt, "canvas-more");
-        rt.frame(0.02);
-        tap(&mut rt, "canvas-opt-arrange");
-        rt.frame(0.02);
-        assert_eq!(rt.state.note().unwrap().blocks, arranged);
-        assert_eq!(
-            rt.state.undo.len(),
-            history + 1,
-            "repeated arrange has no extra undo step"
-        );
-        command(&mut rt, 'z', false);
-        assert_eq!(rt.state.note().unwrap().blocks, before);
-        command(&mut rt, 'z', true);
-        assert_eq!(rt.state.note().unwrap().blocks, arranged);
-    }
-}
-
-#[test]
-fn arrange_button_stays_inside_header_with_long_names_and_an_empty_note() {
-    let f = Fixture::new();
-    let mut state = State::from_root(f.0.clone());
-    state.note_mut().unwrap().title = "很长的笔记名称".repeat(20);
-    let mut rt = runtime(state, (1000., 736.));
-    let [hx, hy, hw, hh] = rect(&rt, "editor-toolbar");
-    let [x, y, w, h] = rect(&rt, "canvas-more");
-    assert!(x >= hx && y >= hy && x + w <= hx + hw && y + h <= hy + hh);
-    rt.update(|s, _| s.note_mut().unwrap().blocks.clear());
-    rt.frame(0.02);
-    let history = rt.state.undo.len();
-    assert!(rt.find("arrange-blocks").is_none());
-    assert!(rt.find("canvas-start-hint").is_some());
-    assert!(rt.state.note().unwrap().blocks.is_empty());
-    assert_eq!(rt.state.undo.len(), history);
-}
-
-#[test]
-fn arrange_blocks_animates_smoothly_and_settles() {
-    let f = Fixture::new();
-    let mut state = State::from_root(f.0.clone());
-    if let Some(b) = state.block_mut("callout") {
-        b.x = 640.;
-        b.y = 720.;
-    }
-    let mut rt = runtime(state, (1280., 943.));
-    let before = rect(&rt, "block-callout");
-    tap(&mut rt, "canvas-more");
-    rt.frame(0.02);
-    tap(&mut rt, "canvas-opt-arrange");
-    rt.frame(0.08);
-    assert!(rt.animating, "arrange must animate blocks instead of snapping");
-    let mid = rect(&rt, "block-callout");
-    let target_block = rt
-        .state
-        .note()
-        .unwrap()
-        .blocks
-        .iter()
-        .find(|b| b.id == "callout")
-        .unwrap()
-        .clone();
-    assert!(
-        (mid[0] - before[0]).abs() > 1. && (mid[0] - (before[0] + (target_block.x - 640.))).abs() > 1.,
-        "block-callout x should be mid-flight: before={before:?}, mid={mid:?}, target={}",
-        target_block.x
-    );
-    for _ in 0..20 {
-        rt.frame(0.05);
-    }
-    assert!(!rt.animating, "arrange animation must settle cleanly");
-    assert!(rt.state.arrange_anim_until.is_none());
 }
 
 #[test]
@@ -2459,26 +1299,26 @@ fn new_page_picker_creates_both_types_in_one_notebook_and_settings_has_no_mode_s
     type_text(&mut rt, "Unified document"); press(&mut rt, Key::Enter);
     type_text(&mut rt, "Document stays intact");
     tap(&mut rt, "editor-new-page");
-    choose_new_page(&mut rt, WorkspaceMode::Canvas);
-    let canvas = rt.state.current.clone();
-    type_text(&mut rt, "Unified canvas"); press(&mut rt, Key::Enter);
+    choose_new_page(&mut rt, WorkspaceMode::Whiteboard);
+    let whiteboard = rt.state.current.clone();
+    type_text(&mut rt, "Unified whiteboard"); press(&mut rt, Key::Enter);
     assert_eq!(rt.state.book, book);
     assert!(rt.find(&format!("note-{doc}")).is_some());
-    assert!(rt.find(&format!("note-{canvas}")).is_some());
+    assert!(rt.find(&format!("note-{whiteboard}")).is_some());
     let edge = rect(&rt, "note-list");
     tap(&mut rt, &format!("note-{doc}"));
     assert_eq!(rt.state.mode, WorkspaceMode::Document);
     assert_eq!(rect(&rt, "note-list"), edge);
     assert!(rt.state.editor.active.core.doc.to_plain_text().contains("Document stays intact"));
     tap(&mut rt, "settings");
-    assert!(rt.find("mode-canvas").is_none() && rt.find("mode-document").is_none());
+    assert!(rt.find("mode-whiteboard").is_none() && rt.find("mode-document").is_none());
     assert!(rt.find("mode-preview").is_none());
     tap(&mut rt, "settings-back");
-    tap(&mut rt, &format!("note-{canvas}"));
-    assert_eq!(rt.state.mode, WorkspaceMode::Canvas);
+    tap(&mut rt, &format!("note-{whiteboard}"));
+    assert_eq!(rt.state.mode, WorkspaceMode::Whiteboard);
     let reopened = State::from_root(f.0.clone());
-    assert_eq!(reopened.current, canvas);
-    assert_eq!(reopened.mode, WorkspaceMode::Canvas);
+    assert_eq!(reopened.current, whiteboard);
+    assert_eq!(reopened.mode, WorkspaceMode::Whiteboard);
     assert!(reopened.notes.iter().any(|n| n.id == doc && n.notebook == book));
 }
 
@@ -2629,7 +1469,7 @@ fn sidebar_collapses_and_expands_in_both_modes_and_persists() {
     assert!(rt.state.sidebar_collapsed);
     assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("sidebar") && e.inert && e.visible[2] < 0.1));
     assert!(rt.find("toggle-sidebar").is_some());
-    assert_eq!(rect(&rt, "canvas-pane")[2], 1280.);
+    assert_eq!(rect(&rt, "document-pane")[2], 1280.);
 
     // Reopen from disk and confirm collapsed state persists
     drop(rt);
@@ -2644,14 +1484,14 @@ fn sidebar_collapses_and_expands_in_both_modes_and_persists() {
     assert!(!rt.state.sidebar_collapsed);
     assert!(rt.find("sidebar").is_some());
 
-    // Also works in Canvas mode
-    rt.update(|s, _| s.choose_mode(WorkspaceMode::Canvas));
+    // Also works in Whiteboard mode
+    rt.update(|s, _| s.choose_mode(WorkspaceMode::Whiteboard));
     assert!(rt.find("sidebar").is_some());
     tap(&mut rt, "toggle-sidebar");
     rt.frame(1.);
     assert!(rt.state.sidebar_collapsed);
     assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("sidebar") && e.inert && e.visible[2] < 0.1));
-    assert_eq!(rect(&rt, "canvas")[2], 1280.);
+    assert_eq!(rect(&rt, "whiteboard")[2], 1280.);
     tap(&mut rt, "toggle-sidebar");
     rt.frame(1.);
     assert!(!rt.state.sidebar_collapsed);
@@ -2662,7 +1502,7 @@ fn sidebar_collapses_and_expands_in_both_modes_and_persists() {
 fn settings_trash_manages_both_formats_and_supports_undo() {
     let f = Fixture::new();
     let mut state = State::from_root(f.0.clone());
-    let canvas_id = state.current.clone();
+    let whiteboard_id = state.current.clone();
     state.trash_note();
     state.choose_mode(WorkspaceMode::Document);
     state.new_note();
@@ -2673,13 +1513,13 @@ fn settings_trash_manages_both_formats_and_supports_undo() {
     assert!(rt.find("book-6-toggle").is_none());
     tap(&mut rt, "settings");
     tap(&mut rt, "settings-tab-trash");
-    assert!(rt.find(&format!("trash-note-{canvas_id}")).is_some());
+    assert!(rt.find(&format!("trash-note-{whiteboard_id}")).is_some());
     assert!(rt.find(&format!("trash-note-{doc_id}")).is_some());
-    tap(&mut rt, &format!("restore-note-{canvas_id}"));
+    tap(&mut rt, &format!("restore-note-{whiteboard_id}"));
     assert_eq!(rt.state.current, current, "restoring another format must preserve the current document");
-    assert_ne!(rt.state.notes.iter().find(|n| n.id == canvas_id).unwrap().notebook, "回收站");
+    assert_ne!(rt.state.notes.iter().find(|n| n.id == whiteboard_id).unwrap().notebook, "回收站");
     command(&mut rt, 'z', false);
-    assert_eq!(rt.state.notes.iter().find(|n| n.id == canvas_id).unwrap().notebook, "回收站");
+    assert_eq!(rt.state.notes.iter().find(|n| n.id == whiteboard_id).unwrap().notebook, "回收站");
     tap(&mut rt, &format!("delete-forever-{doc_id}"));
     assert!(!rt.state.notes.iter().any(|n| n.id == doc_id));
     command(&mut rt, 'z', false);
@@ -2688,14 +1528,14 @@ fn settings_trash_manages_both_formats_and_supports_undo() {
     assert!(!rt.state.notes.iter().any(|n| n.notebook == "回收站"));
     assert!(rt.find("trash-empty").is_some());
     command(&mut rt, 'z', false);
-    assert!(rt.find(&format!("trash-note-{canvas_id}")).is_some());
+    assert!(rt.find(&format!("trash-note-{whiteboard_id}")).is_some());
     assert!(rt.find(&format!("trash-note-{doc_id}")).is_some());
     tap(&mut rt, &format!("restore-note-{doc_id}"));
     assert_eq!(rt.state.current, current, "restoring a file preserves the open page regardless of type");
     tap(&mut rt, "settings-back");
     tap(&mut rt, &format!("note-{doc_id}"));
     assert_eq!(rt.state.note().unwrap().format, crate::doc_core::NoteFormat::Document);
-    rt.update(|s, _| s.choose_mode(WorkspaceMode::Canvas));
+    rt.update(|s, _| s.choose_mode(WorkspaceMode::Whiteboard));
     assert!(rt.find("book-6").is_none());
 }
 
@@ -2909,34 +1749,34 @@ fn folder_and_note_drag_reordering_persists_across_reopen() {
 }
 
 #[test]
-fn document_and_canvas_formats_stay_strictly_isolated_without_conversion() {
+fn document_and_whiteboard_formats_stay_strictly_isolated_without_conversion() {
     let f = Fixture::new();
     let mut state = State::from_root(f.0.clone());
-    let canvas_ids: Vec<String> = state
+    let whiteboard_ids: Vec<String> = state
         .notes
         .iter()
-        .filter(|n| n.format == crate::doc_core::NoteFormat::Canvas)
+        .filter(|n| n.format == crate::doc_core::NoteFormat::Whiteboard)
         .map(|n| n.id.clone())
         .collect();
-    assert!(!canvas_ids.is_empty());
+    assert!(!whiteboard_ids.is_empty());
     assert!(state.notes.iter().all(|n| {
-        n.format != crate::doc_core::NoteFormat::Canvas || n.doc.is_none()
+        n.format != crate::doc_core::NoteFormat::Whiteboard || n.doc.is_none()
     }));
 
-    // Switch to Document mode: existing Canvas notes must NOT be converted to Document format
+    // Switch to Document mode: existing Whiteboard notes must NOT be converted to Document format
     state.choose_mode(WorkspaceMode::Document);
-    let canvas_after: Vec<String> = state
+    let whiteboard_after: Vec<String> = state
         .notes
         .iter()
-        .filter(|n| n.format == crate::doc_core::NoteFormat::Canvas)
+        .filter(|n| n.format == crate::doc_core::NoteFormat::Whiteboard)
         .map(|n| n.id.clone())
         .collect();
-    assert_eq!(canvas_after, canvas_ids);
+    assert_eq!(whiteboard_after, whiteboard_ids);
     assert!(state.notes.iter().all(|n| {
-        n.format != crate::doc_core::NoteFormat::Canvas || n.doc.is_none()
+        n.format != crate::doc_core::NoteFormat::Whiteboard || n.doc.is_none()
     }));
 
-    // Document mode only sees Document-format notes, and switching back only sees Canvas notes
+    // Document mode only sees Document-format notes, and switching back only sees Whiteboard notes
     let doc_ids: Vec<String> = state
         .notes
         .iter()
@@ -2946,14 +1786,14 @@ fn document_and_canvas_formats_stay_strictly_isolated_without_conversion() {
     assert!(!doc_ids.is_empty());
     assert!(doc_ids.contains(&state.current));
 
-    state.choose_mode(WorkspaceMode::Canvas);
-    assert!(canvas_ids.contains(&state.current));
-    assert_eq!(state.active_format(), crate::doc_core::NoteFormat::Canvas);
+    state.choose_mode(WorkspaceMode::Whiteboard);
+    assert!(whiteboard_ids.contains(&state.current));
+    assert_eq!(state.active_format(), crate::doc_core::NoteFormat::Whiteboard);
 
     drop(state);
     let reopened = State::from_root(f.0.clone());
     assert!(reopened.notes.iter().all(|n| match n.format {
-        crate::doc_core::NoteFormat::Canvas => n.doc.is_none(),
+        crate::doc_core::NoteFormat::Whiteboard => n.doc.is_none(),
         crate::doc_core::NoteFormat::Document => n.doc.is_some(),
     }));
 }
@@ -3151,18 +1991,15 @@ fn document_mode_escapes_trailing_code_block_on_external_click_and_instant_caret
 }
 
 #[test]
-fn table_text_selection_starts_on_the_first_press_in_both_editors() {
+fn table_text_selection_starts_on_the_first_press() {
     use crate::doc_core::DocBlockKind;
-    for (canvas, zoom) in [(false, 1.), (true, 0.75), (true, 1.25)] {
+    {
+        let zoom = 1.;
         let fixture = Fixture::new();
         let mut state = State::from_root(fixture.0.clone());
-        if canvas {
-            state.create_canvas_note("工作", None);
-            state.note_mut().unwrap().zoom = zoom;
-            state.create_at(80., 110.);
-        } else {
+
             state.create_doc_note("工作", None);
-        }
+
         let mut table = table_data::TableData::default();
         table.rows[0][0] = "``abcdef`` 你好".into();
         table.rows[1][0] = "first word\n第二行".into();
@@ -3187,7 +2024,7 @@ fn table_text_selection_starts_on_the_first_press_in_both_editors() {
         rt.pointer_up(x + 24. * zoom, y);
         rt.frame(0.016);
         let dragged = selected(&rt);
-        assert!(!dragged.is_empty() && "abcdef".starts_with(&dragged), "canvas={canvas}: {dragged:?}");
+        assert!(!dragged.is_empty() && "abcdef".starts_with(&dragged), ": {dragged:?}");
         rt.pointer_down(x + 24. * zoom, y);
         rt.frame(0.016);
         rt.pointer_move(x, y);
@@ -3202,7 +2039,7 @@ fn table_text_selection_starts_on_the_first_press_in_both_editors() {
             rt.pointer_up(x, y);
             rt.frame(0.016);
             let expected = ["", "first", "first word\n"][count - 1];
-            assert_eq!(selected(&rt), expected, "click {count}, canvas={canvas}, zoom={zoom}");
+            assert_eq!(selected(&rt), expected, "click {count}, , ");
         }
         type_text(&mut rt, "替换");
         let DocBlockKind::Table(t) = &rt.state.editor.active.core.block(id).unwrap().kind else { panic!() };
@@ -3326,7 +2163,6 @@ fn structured_toolbar_alignment_links_and_menu_exclusion() {
     );
 }
 
-
 #[test]
 fn structured_table_region_resize_and_undo_at_minimum_window() {
     use crate::doc_core::{DocBlockKind,DocPos};
@@ -3350,11 +2186,8 @@ fn structured_table_region_resize_and_undo_at_minimum_window() {
     assert_eq!(t.rows[1][..2], ["丙", "丁"]);
 }
 
-
 #[test]
-fn shared_insert_menu_matches_in_both_modes_and_accepts_chinese_trigger() {
-    let (_canvas_fixture, mut canvas, canvas_id) = fresh_body();
-    type_text(&mut canvas, "/");
+fn insert_menu_accepts_chinese_trigger() {
     let f = Fixture::new();
     let mut state = State::from_root(f.0.clone());
     state.choose_mode(WorkspaceMode::Document);
@@ -3366,12 +2199,10 @@ fn shared_insert_menu_matches_in_both_modes_and_accepts_chinese_trigger() {
         rt.elements().into_iter().filter_map(|e| e.key)
             .filter(|k| k.starts_with("slash-item-")).collect()
     };
-    assert_eq!(menu_keys(&canvas), menu_keys(&doc));
-    assert_eq!(menu_keys(&canvas).len(), 20);
-    assert!(menu_keys(&canvas).contains(&"slash-item-mermaid".into()));
-    assert!(menu_keys(&canvas).contains(&"slash-item-math".into()));
-    assert_eq!(rect(&canvas, "doc-slash-menu")[2], rect(&doc, "doc-slash-menu")[2]);
-    for rt in [&mut canvas, &mut doc] {
+    assert_eq!(menu_keys(&doc).len(), 20);
+    assert!(menu_keys(&doc).contains(&"slash-item-mermaid".into()));
+    assert!(menu_keys(&doc).contains(&"slash-item-math".into()));
+    { let rt = &mut doc;
         press(rt, Key::Backspace);
         type_text(rt, "、");
         type_text(rt, "h2");
@@ -3379,38 +2210,16 @@ fn shared_insert_menu_matches_in_both_modes_and_accepts_chinese_trigger() {
         press(rt, Key::Enter);
         type_text(rt, "同一个二级标题");
     }
-    assert!(canvas.state.note().unwrap().blocks.iter().find(|b| b.id == canvas_id).unwrap().body.contains("## 同一个二级标题"));
     assert!(matches!(doc.state.editor.active.core.doc.blocks[0].kind, crate::doc_core::DocBlockKind::Heading { level: 2 }));
 }
 
 #[test]
-fn canvas_slash_divider_persists_exports_and_undoes() {
-    let (f, mut rt, id) = fresh_body();
-    let count = rt.state.note().unwrap().blocks.len();
-    type_text(&mut rt, "/"); type_text(&mut rt, "divider");
-    press(&mut rt, Key::Enter);
-    assert!(rt.state.editor.active.core.doc.blocks.iter().any(|b| matches!(b.kind, crate::doc_core::DocBlockKind::Divider)));
-    assert_eq!(rt.state.note().unwrap().blocks.len(), count);
-    assert!(rt.find(&format!("block-{id}")).is_some());
-    rt.state.finish_edit(); // explicit durable boundary
-    let reopened = State::from_root(f.0.clone());
-    assert!(crate::canvas_document::session(&reopened,&id).unwrap().core.doc.blocks.iter()
-        .any(|b| matches!(b.kind, crate::doc_core::DocBlockKind::Divider)));
-    let path = f.0.join("divider.md");
-    rt.state.export_markdown(&path);
-    assert!(std::fs::read_to_string(path).unwrap().contains("---"));
-    rt.update(|s, _| crate::canvas_document::activate(s, &id));
-    command(&mut rt, 'z', false);
-    assert_eq!(embedded_text(&rt.state, &id), "/divider");
-}
-
-#[test]
 fn pane_dividers_resize_clamp_and_persist_in_both_modes() {
-    use crate::panes::{canvas_widths, document_width, Boundary};
+    use crate::panes::{pane_widths, document_width, Boundary};
     let f = Fixture::new();
     let mut rt = runtime(State::from_root(f.0.clone()), (1280., 943.));
     rt.frame(1.);
-    let before = canvas_widths(&rt.state, 1280.);
+    let before = pane_widths(&rt.state, 1280.);
     let (x, y) = rt.find("split-notes").unwrap();
     rt.pointer_move(x, y);
     rt.frame(0.01);
@@ -3418,9 +2227,9 @@ fn pane_dividers_resize_clamp_and_persist_in_both_modes() {
     assert_eq!(before[0], crate::navigation::RAIL_WIDTH);
     assert!(rt.find("split-folders").is_none(), "the compact rail has a fixed width");
     drag_key(&mut rt, "split-notes", 60., 0.);
-    assert!((canvas_widths(&rt.state, 1280.)[1] - before[1] - 60.).abs() < 0.1);
+    assert!((pane_widths(&rt.state, 1280.)[1] - before[1] - 60.).abs() < 0.1);
     drag_key(&mut rt, "split-notes", 800., 0.);
-    let widths = canvas_widths(&rt.state, 1000.);
+    let widths = pane_widths(&rt.state, 1000.);
     assert!(1000. - widths[0] - widths[1] >= 379.99, "{widths:?}");
     rt.update(|s, _| { s.choose_mode(WorkspaceMode::Document); s.pane_widths.documents = None; });
     rt.frame(1.);
@@ -3478,7 +2287,7 @@ fn document_selection_plate_targets_notes_and_folders() {
 
 #[test]
 fn navigation_mouse_release_switches_selection_across_separate_frames() {
-    for mode in [WorkspaceMode::Canvas, WorkspaceMode::Document] {
+    for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
         let f = Fixture::new();
         let mut state = State::from_root(f.0.clone());
         state.choose_mode(mode);
@@ -3531,7 +2340,7 @@ fn settings_cards_fit_compact_and_wide_windows() {
 
 #[test]
 fn shared_navigation_search_nested_pages_and_moves_work_in_both_modes() {
-    for mode in [WorkspaceMode::Canvas, WorkspaceMode::Document] {
+    for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
         let f = Fixture::new();
         let mut state = State::from_root(f.0.clone()); state.choose_mode(mode);
         let mut rt = runtime(state, (1000., 736.));
@@ -3576,18 +2385,18 @@ fn shared_navigation_search_nested_pages_and_moves_work_in_both_modes() {
 #[test]
 fn page_reordering_does_not_count_pages_from_the_other_mode() {
     let f = Fixture::new(); let mut state = State::from_root(f.0.clone());
-    let canvas_ids: Vec<_> = state.notes.iter().map(|n| n.id.clone()).collect();
+    let whiteboard_ids: Vec<_> = state.notes.iter().map(|n| n.id.clone()).collect();
     state.choose_mode(WorkspaceMode::Document);
     let a = state.create_doc_note("工作", None); let b = state.create_doc_note("工作", None);
     assert!(state.reorder_note(&a, "工作", None, 0));
     let docs: Vec<_> = crate::page_tree::children_of(&state, "工作", None).iter().map(|n| n.id.clone()).collect();
     assert!(docs.iter().position(|id| id == &a) < docs.iter().position(|id| id == &b));
-    let after: Vec<_> = state.notes.iter().filter(|n| n.format == crate::doc_core::NoteFormat::Canvas).map(|n| n.id.clone()).collect();
-    assert_eq!(canvas_ids, after);
+    let after: Vec<_> = state.notes.iter().filter(|n| n.format == crate::doc_core::NoteFormat::Whiteboard).map(|n| n.id.clone()).collect();
+    assert_eq!(whiteboard_ids, after);
 }
 
 #[test]
-fn navigation_header_remains_usable_in_a_narrow_canvas() {
+fn navigation_header_remains_usable_in_a_narrow_whiteboard() {
     let f = Fixture::new();
     let mut state = State::from_root(f.0.clone());
     state.book_names.insert("工作".into(), "非常长的工作笔记本名称".repeat(8));
@@ -3596,7 +2405,7 @@ fn navigation_header_remains_usable_in_a_narrow_canvas() {
     for collapsed in [false, true] {
         rt.update(|s, _| s.sidebar_collapsed = collapsed);
         rt.frame(1.);
-        for key in ["toggle-sidebar", "canvas-more"] {
+        for key in ["toggle-sidebar", "board-more"] {
             let [hx, hy, hw, hh] = rect(&rt, if key == "toggle-sidebar" && !collapsed { "pages-header" } else { "editor-toolbar" });
             let [x, y, w, h] = rect(&rt, key);
             assert!(x >= hx && x + w <= hx + hw + 1. && y >= hy && y + h <= hy + hh + 1., "{key} must stay in its toolbar");
@@ -3640,7 +2449,7 @@ fn language_switch_is_persistent_and_preserves_user_content() {
 #[test]
 fn english_navigation_search_and_new_pages_work_in_both_modes() {
     use crate::i18n::Language;
-    for mode in [WorkspaceMode::Canvas, WorkspaceMode::Document] {
+    for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
         let f = Fixture::new();
         let mut state = State::from_root(f.0.clone());
         state.choose_mode(mode);
@@ -3654,7 +2463,7 @@ fn english_navigation_search_and_new_pages_work_in_both_modes() {
         assert!(rt.state.search_open && rt.find("search-field").is_some());
         press(&mut rt, Key::Escape);
         create_same_type(&mut rt);
-        assert_eq!(rt.state.note().unwrap().title, if mode == WorkspaceMode::Canvas { "Untitled note" } else { "Untitled document" });
+        assert_eq!(rt.state.note().unwrap().title, if mode == WorkspaceMode::Whiteboard { "Untitled note" } else { "Untitled document" });
         for cmd in crate::insert_menu::SLASH_CMDS {
             assert!(!Language::English.text(cmd.label).is_empty());
             assert!(!Language::English.text(cmd.desc).is_empty());
@@ -3683,7 +2492,7 @@ fn structured_rename_updates_markdown_title_and_file_path() {
 
 #[test]
 fn stacked_navigation_keeps_the_editor_and_remembers_each_layout_width() {
-    for mode in [WorkspaceMode::Canvas, WorkspaceMode::Document] {
+    for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
         let f = Fixture::new();
         let mut state = State::from_root(f.0.clone());
         state.choose_mode(mode);
@@ -3704,7 +2513,7 @@ fn stacked_navigation_keeps_the_editor_and_remembers_each_layout_width() {
         assert!(spaces[1] + spaces[3] < notes[1]);
         assert_eq!(notes[2], rect(&rt, "editor-surface")[0]);
         assert_eq!(rect(&rt, "book-icon-0")[0], rect(&rt, &format!("page-marker-{current}"))[0]);
-        let split = if mode == WorkspaceMode::Canvas { "split-notes" } else { "split-documents" };
+        let split = if mode == WorkspaceMode::Whiteboard { "split-notes" } else { "split-documents" };
         drag_key(&mut rt, split, 40., 0.);
         assert_eq!(rect(&rt, "editor-surface")[0], notes[2] + 40.);
         tap(&mut rt, "toggle-layout");
@@ -3762,7 +2571,7 @@ fn stacked_navigation_scrolls_folders_separately_and_accepts_drops() {
 
 #[test]
 fn unified_sidebar_places_labels_next_to_icons_and_notes_in_the_second_column() {
-    for mode in [WorkspaceMode::Canvas, WorkspaceMode::Document] {
+    for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
         for width in [860., 1280.] {
             let f = Fixture::new();
             let mut state = State::from_root(f.0.clone());
@@ -3804,7 +2613,7 @@ fn unified_sidebar_places_labels_next_to_icons_and_notes_in_the_second_column() 
 
 #[test]
 fn editor_reaches_window_edges_and_reserves_navigation_traffic_lights() {
-    for mode in [WorkspaceMode::Canvas, WorkspaceMode::Document] {
+    for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
         for dark in [false, true] {
             for width in [860., 1280.] {
                 let f = Fixture::new();
@@ -3817,7 +2626,7 @@ fn editor_reaches_window_edges_and_reserves_navigation_traffic_lights() {
                     let toggle = rect(&rt, "toggle-sidebar");
                     let toolbar = rect(&rt, "editor-toolbar");
                     let pane = rect(&rt, "editor-surface");
-                    let body = rect(&rt, if mode == WorkspaceMode::Canvas { "canvas" } else { "canvas-pane" });
+                    let body = rect(&rt, if mode == WorkspaceMode::Whiteboard { "whiteboard" } else { "document-pane" });
                     assert_eq!(pane[1], 0.);
                     assert_eq!(pane[0] + pane[2], width);
                     assert_eq!(pane[3], 660.);
@@ -3826,7 +2635,7 @@ fn editor_reaches_window_edges_and_reserves_navigation_traffic_lights() {
                     assert_eq!(body[1] + body[3], 660.);
                     assert_eq!(toolbar[1], 0.);
                     let search = rect(&rt, "open-search");
-                    let more = rect(&rt, if mode == WorkspaceMode::Canvas { "canvas-more" } else { "doc-more" });
+                    let more = rect(&rt, if mode == WorkspaceMode::Whiteboard { "board-more" } else { "doc-more" });
                     let native = rune::Chrome { traffic_lights: Some((14., crate::ui::TRAFFIC_LIGHT_Y)), ..Default::default() }.traffic_light_rects().unwrap()[0];
                     let center = native[1] + native[3] / 2.;
                     let space = rect(&rt, "breadcrumb-space");
@@ -3900,7 +2709,7 @@ fn editor_breadcrumbs_reveal_the_current_space_and_page_without_switching_notes(
 
 #[test]
 fn navigation_settings_and_collapse_preserve_content_edge_and_actions() {
-    for mode in [WorkspaceMode::Canvas, WorkspaceMode::Document] {
+    for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
         for width in [860., 1280.] {
             let f = Fixture::new();
             let mut state = State::from_root(f.0.clone());
@@ -4017,47 +2826,6 @@ fn assert_dark_surfaces(rt: &Runtime<State>) {
 }
 
 #[test]
-fn rich_task_palette_tracks_appearance_and_keeps_check_contrast() {
-    use crate::doc_core::DocBlockKind;
-    for theme in [Theme::Light, Theme::Dark] {
-        let f = Fixture::new();
-        let mut s = State::from_root(f.0.clone());
-        s.create_doc_note("工作", None);
-        s.sidebar_material.mode = if theme.is_dark() { crate::material::LookMode::Dark } else { crate::material::LookMode::Light };
-        let todo = s.editor.active.core.doc.new_block(DocBlockKind::Todo { done: true }, "待办");
-        let id = todo.id;
-        s.editor.active.core.doc.blocks = vec![todo];
-        let mut rt = runtime(s, (1280., 943.));
-        assert!(rt.find(&format!("todo-chk-{id}")).is_some());
-        let mark = crate::ui::c(theme.choose(0xffffff, crate::ui::editor_colors(theme).raised));
-        let fill = crate::ui::c(crate::ui::accent(&rt.state));
-        let luminance = |c: rune::Color| 0.2126*c.r+0.7152*c.g+0.0722*c.b;
-        let (mark,fill) = (luminance(mark),luminance(fill));
-        assert!((mark.max(fill)+0.05)/(mark.min(fill)+0.05)>3.);
-        tap(&mut rt, &format!("todo-chk-{id}"));
-        assert!(matches!(rt.state.editor.active.core.block(id).unwrap().kind, DocBlockKind::Todo { done: false }));
-    }
-}
-
-#[test]
-fn dark_mode_covers_canvas_cards_and_settings() {
-    for kind in [Kind::Text, Kind::Tasks, Kind::Code, Kind::Callout, Kind::Table, Kind::Shape] {
-        let (_f, mut rt, _id) = isolated_block(kind, 1.);
-        let before = rt.state.notes.clone();
-        rt.update(|s, tx| { s.set_look_mode(crate::material::LookMode::Dark); tx.instant(); });
-        rt.frame(0.1);
-        assert_dark_surfaces(&rt);
-        assert_eq!(rt.state.notes, before, "appearance must not mutate note data");
-        tap(&mut rt, "settings");
-        assert_dark_surfaces(&rt);
-        for key in ["settings-tab-shortcuts", "settings-tab-data", "settings-tab-trash"] {
-            tap(&mut rt, key);
-            assert_dark_surfaces(&rt);
-        }
-    }
-}
-
-#[test]
 fn appearance_follows_system_and_explicit_modes_override_it() {
     let f = Fixture::new();
     let mut rt = runtime(State::from_root(f.0.clone()), (1000., 736.));
@@ -4101,7 +2869,6 @@ fn dark_document_formatting_and_popovers_keep_contrast() {
     }
 }
 
-
 #[test]
 fn custom_notebook_dialog_validates_and_persists_empty_books_and_pages() {
     let f = Fixture::new();
@@ -4143,8 +2910,8 @@ fn custom_notebook_dialog_validates_and_persists_empty_books_and_pages() {
 fn search_dialog_keyboard_opens_cross_mode_results_without_expanding_sidebar() {
     let f = Fixture::new();
     let mut state = State::from_root(f.0.clone());
-    let canvas = state.current.clone();
-    state.note_mut().unwrap().title = "跨模式索引 Canvas".into();
+    let whiteboard = state.current.clone();
+    state.note_mut().unwrap().title = "跨模式索引 Whiteboard".into();
     state.choose_mode(WorkspaceMode::Document);
     let doc = state.create_doc_note("产品", None);
     state.note_mut().unwrap().title = "跨模式索引 Document".into();
@@ -4157,13 +2924,13 @@ fn search_dialog_keyboard_opens_cross_mode_results_without_expanding_sidebar() {
     type_text(&mut rt, "跨模式索引");
     let ids = crate::library_ui::search_ids(&rt.state);
     assert_eq!(ids.len(), 2);
-    assert!(ids.contains(&canvas) && ids.contains(&doc));
+    assert!(ids.contains(&whiteboard) && ids.contains(&doc));
     press(&mut rt, Key::Down);
     press(&mut rt, Key::Enter);
     assert_eq!(rt.state.current, ids[1]);
     assert!(!rt.state.search_open);
     assert!(rt.state.sidebar_collapsed);
-    let expected_mode = if ids[1] == canvas { WorkspaceMode::Canvas } else { WorkspaceMode::Document };
+    let expected_mode = if ids[1] == whiteboard { WorkspaceMode::Whiteboard } else { WorkspaceMode::Document };
     assert_eq!(rt.state.mode, expected_mode);
     command(&mut rt, 'k', false);
     type_text(&mut rt, "不存在的搜索词");
@@ -4182,7 +2949,7 @@ fn notebook_delete_requires_confirmation_and_moves_both_formats_to_trash() {
     let doc = state.create_doc_note("工作", None);
     let child = state.create_doc_note("工作", Some(doc.clone()));
     let ids: Vec<_> = state.notes.iter().filter(|n| n.notebook == "工作").map(|n| n.id.clone()).collect();
-    assert!(state.notes.iter().any(|n| n.notebook == "工作" && n.format == crate::doc_core::NoteFormat::Canvas));
+    assert!(state.notes.iter().any(|n| n.notebook == "工作" && n.format == crate::doc_core::NoteFormat::Whiteboard));
     let mut rt = runtime(state, (1000., 736.));
     let open = |rt: &mut Runtime<State>| {
         let slot = rt.state.book_order.iter().position(|b| b == "工作").unwrap();
@@ -4306,7 +3073,7 @@ fn native_window_material_follows_appearance_without_rewriting_saved_colors() {
 
 #[test]
 fn window_glow_is_fixed_and_the_whole_workspace_uses_translucent_surfaces() {
-    for mode in [WorkspaceMode::Document, WorkspaceMode::Canvas] {
+    for mode in [WorkspaceMode::Document, WorkspaceMode::Whiteboard] {
         let f = Fixture::new();
         let mut state = State::from_root(f.0.clone());
         state.choose_mode(mode);
@@ -4323,7 +3090,7 @@ fn window_glow_is_fixed_and_the_whole_workspace_uses_translucent_surfaces() {
         assert!(paper.inert && paper.fill.a > 0. && paper.fill.a < sheet.fill.a);
         assert!(sheet.fill.a > 0.6 && sheet.fill.a < 1.);
         assert_eq!(sheet.opacity, 1.);
-        let inner = if mode == WorkspaceMode::Canvas { "canvas" } else { "canvas-pane" };
+        let inner = if mode == WorkspaceMode::Whiteboard { "whiteboard" } else { "document-pane" };
         for key in ["sidebar", "note-list", "editor-top-bar", inner] {
             assert_eq!(get(key).fill.a, 0., "{key} must not cover the shared backdrop");
         }
@@ -4359,7 +3126,7 @@ fn window_material_does_not_paint_a_second_coating_in_metal() {
         rt.frame(1.); no_coating(&rt);
         rt.update(|s,tx| {s.pane_widths.documents=Some(440.);tx.instant();}); rt.frame(1.);
         no_coating(&rt);
-        for mode in [WorkspaceMode::Document, WorkspaceMode::Canvas] {
+        for mode in [WorkspaceMode::Document, WorkspaceMode::Whiteboard] {
             rt.update(move|s,tx| {s.mode=mode;tx.instant();});rt.frame(1.);
             for key in ["sidebar", "note-list", "pages-header"] {
                 let e=rt.elements().into_iter().find(|e|e.key.as_deref()==Some(key)).unwrap();
@@ -4373,13 +3140,13 @@ fn window_material_does_not_paint_a_second_coating_in_metal() {
 
 #[test]
 fn sidebar_toggle_animates_and_reverses_without_remounting_the_editor() {
-    for mode in [WorkspaceMode::Canvas, WorkspaceMode::Document] {
+    for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
         let f = Fixture::new();
         let mut state = State::from_root(f.0.clone());
         state.choose_mode(mode);
         let mut rt = runtime(state, (1280., 943.));
         rt.frame(1.);
-        let pane = if mode == WorkspaceMode::Canvas { "canvas" } else { "canvas-pane" };
+        let pane = if mode == WorkspaceMode::Whiteboard { "whiteboard" } else { "document-pane" };
         let before = rect(&rt, pane);
         let notes = rt.state.notes.clone();
         tap(&mut rt, "toggle-sidebar");
@@ -4414,7 +3181,7 @@ fn sidebar_toggle_animates_and_reverses_without_remounting_the_editor() {
 
 #[test]
 fn search_panel_animates_both_directions_and_keeps_typing_layout_stable() {
-    for mode in [WorkspaceMode::Canvas, WorkspaceMode::Document] {
+    for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
         for dark in [false, true] {
             let f = Fixture::new();
             let mut state = State::from_root(f.0.clone());
@@ -4454,7 +3221,7 @@ fn search_panel_animates_both_directions_and_keeps_typing_layout_stable() {
 
 #[test]
 fn page_drag_tracks_pointer_without_reflow_and_cancels_outside_or_on_escape() {
-    for mode in [WorkspaceMode::Canvas, WorkspaceMode::Document] {
+    for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
         let f = Fixture::new();
         let mut state = State::from_root(f.0.clone()); state.choose_mode(mode);
         let mut rt = runtime(state, (1000., 736.));
@@ -4490,34 +3257,33 @@ fn page_drag_tracks_pointer_without_reflow_and_cancels_outside_or_on_escape() {
     }
 }
 
-
 #[test]
 fn mixed_page_tree_reorders_moves_subtrees_and_restores_file_types() {
     use crate::doc_core::NoteFormat;
     let f = Fixture::new();
     let mut s = State::from_root(f.0.clone());
-    let canvas = s.current.clone();
+    let whiteboard = s.current.clone();
     let doc = s.create_doc_note("工作", None);
-    let child = s.create_canvas_note("工作", Some(doc.clone()));
+    let child = s.create_board("工作", Some(doc.clone()));
     s.end_rename(true);
     let grandchild = s.create_doc_note("工作", Some(child.clone()));
     assert!(crate::page_tree::children_of(&s, "工作", Some(&doc)).iter().any(|n| n.id == child));
     assert!(crate::page_tree::children_of(&s, "工作", Some(&child)).iter().any(|n| n.id == grandchild));
     assert!(!s.reorder_note(&doc, "工作", Some(grandchild.clone()), 0), "cycles are rejected across file types");
-    assert!(s.reorder_note(&canvas, "工作", None, 0));
-    assert_eq!(crate::page_tree::children_of(&s, "工作", None)[0].id, canvas);
+    assert!(s.reorder_note(&whiteboard, "工作", None, 0));
+    assert_eq!(crate::page_tree::children_of(&s, "工作", None)[0].id, whiteboard);
     assert!(s.move_note_to_book(&doc, "学习"));
     assert_eq!(s.current, grandchild);
     assert_eq!(s.book, "学习", "moving an ancestor keeps its selected descendant in view");
     for id in [&doc, &child, &grandchild] { assert_eq!(s.notes.iter().find(|n| &n.id == id).unwrap().notebook, "学习"); }
     s.select_note(&child);
-    assert_eq!(s.mode, WorkspaceMode::Canvas);
+    assert_eq!(s.mode, WorkspaceMode::Whiteboard);
     s.store.set_preference("workspace_mode", "document").unwrap();
     drop(s);
     let mut s = State::from_root(f.0.clone());
     assert_eq!(s.current, child);
-    assert_eq!(s.mode, WorkspaceMode::Canvas, "legacy global mode cannot override a file's type");
-    assert_eq!(s.note().unwrap().format, NoteFormat::Canvas);
+    assert_eq!(s.mode, WorkspaceMode::Whiteboard, "legacy global mode cannot override a file's type");
+    assert_eq!(s.note().unwrap().format, NoteFormat::Whiteboard);
     s.select_note(&grandchild);
     assert_eq!(s.mode, WorkspaceMode::Document);
     assert_eq!(s.note().unwrap().parent_id.as_deref(), Some(child.as_str()));
@@ -4540,10 +3306,10 @@ fn new_page_dialog_keyboard_works_in_english_and_dark_appearance() {
     command(&mut rt, 'n', false);
     press(&mut rt, Key::Tab);
     press(&mut rt, Key::Enter);
-    assert_eq!(rt.state.mode, WorkspaceMode::Canvas);
-    type_text(&mut rt, "Keyboard canvas");
+    assert_eq!(rt.state.mode, WorkspaceMode::Whiteboard);
+    type_text(&mut rt, "Keyboard whiteboard");
     press(&mut rt, Key::Enter);
-    assert_eq!(rt.state.note().unwrap().title, "Keyboard canvas");
+    assert_eq!(rt.state.note().unwrap().title, "Keyboard whiteboard");
 }
 
 #[test]
@@ -4584,7 +3350,7 @@ fn existing_library_survives_unified_navigation_byte_for_byte() {
     assert_eq!(reopened.notes, originals);
     let mut after = BTreeMap::new(); files(&f.0, &f.0, &mut after);
     let content = |path: &PathBuf| path.extension().is_some_and(|ext| ext == "md")
-        || path.to_string_lossy().ends_with(".canvas.json") || path.starts_with("images");
+        || path.to_string_lossy().ends_with(".board.json") || path.starts_with("images");
     let original_content: BTreeMap<_,_> = before.iter().filter(|(p,_)| content(p)).collect();
     let resulting_content: BTreeMap<_,_> = after.iter().filter(|(p,_)| content(p)).collect();
     assert_eq!(original_content.keys().collect::<Vec<_>>(), resulting_content.keys().collect::<Vec<_>>(), "content file list is unchanged");
@@ -4593,7 +3359,6 @@ fn existing_library_survives_unified_navigation_byte_for_byte() {
     }
     eprintln!("Verified {} notes and {} content files on an isolated copy", originals.len(), original_content.len());
 }
-
 
 fn assert_overlay_entering(rt: &mut Runtime<State>, key: &str) {
     rt.frame(0.035);
@@ -4674,7 +3439,6 @@ fn document_overlay_family_animates_and_stays_inside_editor() {
     assert_overlay_entering(&mut rt,"message"); tap(&mut rt,"message-close"); assert_overlay_exiting(&mut rt,"message");
 }
 
-
 #[test]
 fn unified_appearance_controls_fit_both_languages_and_display_modes() {
     for english in [true, false] {
@@ -4740,11 +3504,10 @@ fn appearance_accents_keep_contrast_in_both_modes() {
     }
 }
 
-
 #[test]
 fn page_creation_toolbar_and_tree_disclosure_geometry() {
     for english in [false, true] {
-        for mode in [WorkspaceMode::Canvas, WorkspaceMode::Document] {
+        for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
             let f = Fixture::new();
             let mut s = State::from_root(f.0.clone());
             s.language = if english { crate::i18n::Language::English } else { crate::i18n::Language::Chinese };
@@ -4758,7 +3521,7 @@ fn page_creation_toolbar_and_tree_disclosure_geometry() {
                 note.id = format!("navigation-overflow-{i}");
                 s.notes.push(note);
             }
-            if mode == WorkspaceMode::Canvas { s.select_note("sample-0"); }
+            if mode == WorkspaceMode::Whiteboard { s.select_note("sample-0"); }
             let mut rt = runtime(s, (860., 660.));
             rt.frame(0.5);
             let center = |r: [f32; 4]| r[0] + r[2] / 2.;
@@ -4772,7 +3535,7 @@ fn page_creation_toolbar_and_tree_disclosure_geometry() {
             assert_eq!(nested[1] - marker[1], 31.);
             assert!(heading[0] + heading[2] <= search[0]);
             assert!(rt.find("new-page-inline").is_none());
-            let more = rect(&rt, if mode == WorkspaceMode::Canvas { "canvas-more" } else { "doc-more" });
+            let more = rect(&rt, if mode == WorkspaceMode::Whiteboard { "board-more" } else { "doc-more" });
             assert!(create[0] + create[2] < more[0]);
             assert!((create[1] + create[3]/2. - more[1] - more[3]/2.).abs() < 0.1);
             assert!((center(nested) - center(marker) - 14.).abs() < 0.1);
@@ -4796,7 +3559,7 @@ fn page_creation_toolbar_and_tree_disclosure_geometry() {
             tap(&mut rt,"editor-new-page");
             assert!(rt.state.library_dialogs.new_page.is_some());
             assert!(rt.find("new-page-document").is_some());
-            assert!(rt.find("new-page-canvas").is_some());
+            assert!(rt.find("new-page-whiteboard").is_some());
         }
     }
 }
@@ -4804,7 +3567,7 @@ fn page_creation_toolbar_and_tree_disclosure_geometry() {
 #[test]
 fn new_page_notebook_select_routes_creation_and_preserves_cancel() {
     for dark in [false, true] {
-        for mode in [WorkspaceMode::Document, WorkspaceMode::Canvas] {
+        for mode in [WorkspaceMode::Document, WorkspaceMode::Whiteboard] {
             let f = Fixture::new();
             let mut s = State::from_root(f.0.clone());
             s.sidebar_material.mode = if dark { crate::material::LookMode::Dark } else { crate::material::LookMode::Light };
@@ -4815,11 +3578,11 @@ fn new_page_notebook_select_routes_creation_and_preserves_cancel() {
             assert_eq!(rt.state.library_dialogs.new_page.as_ref().unwrap().book, "工作");
             let field = rect(&rt, "new-page-notebook-trigger");
             let document = rect(&rt, "new-page-document");
-            let canvas = rect(&rt, "new-page-canvas");
+            let whiteboard = rect(&rt, "new-page-whiteboard");
             assert!((document[0] - field[0]).abs() < 1.);
-            assert!((document[2] - canvas[2]).abs() < 1.);
-            assert!((document[1] - canvas[1]).abs() < 1.);
-            assert!((canvas[0] + canvas[2] - field[0] - field[2]).abs() < 1.);
+            assert!((document[2] - whiteboard[2]).abs() < 1.);
+            assert!((document[1] - whiteboard[1]).abs() < 1.);
+            assert!((whiteboard[0] + whiteboard[2] - field[0] - field[2]).abs() < 1.);
             tap(&mut rt, "new-page-notebook-trigger");
             assert!(rt.find("new-page-notebook-content").is_some());
             let listbox = rect(&rt, "new-page-notebook-content");
@@ -4880,8 +3643,6 @@ fn sidebar_footer_and_settings_return_keep_bottom_padding() {
     }
 }
 
-
-
 #[test]
 fn shared_inline_toolbar_structured_colours_clear_and_undo() {
     use crate::doc_core::{DocBlockKind,DocPos,DocSel};
@@ -4900,10 +3661,6 @@ fn shared_inline_toolbar_structured_colours_clear_and_undo() {
     command(&mut rt,'z',false);
     assert!(rt.state.editor.active.core.text_of(bid).unwrap().all_have(0..len,|m|m.bg.as_deref()==Some("yellow")));
 }
-
-
-
-
 
 #[test]
 fn code_copy_preserves_source_from_button_and_keyboard() {
@@ -4940,27 +3697,6 @@ fn code_copy_preserves_source_from_button_and_keyboard() {
 }
 
 #[test]
-fn shared_rich_clipboard_preserves_colours_between_document_and_canvas() {
-    use crate::doc_core::{DocCore,DocDocument,DocPos,DocSel};
-    let mut core=DocCore::new(DocDocument::empty());let id=core.doc.blocks[0].id;
-    core.sel=DocSel::caret(DocPos::new(id,0));core.insert_text("中文 <&> 😀");
-    let len=core.len_of(id);core.sel=DocSel{anchor:DocPos::new(id,0),head:DocPos::new(id,len)};
-    core.update_selected_marks(|m|{m.bold=true;m.color=Some("red".into());m.bg=Some("yellow".into());m.link=Some("https://example.com?a=1&b=2".into());});
-    let clipboard=core.clipboard_content();let native=rune::TextEdit::from_html(clipboard.html().unwrap());
-    assert_eq!(native.text,"中文 <&> 😀");
-    assert!(native.marks().iter().any(|m|m.mark==rune::Mark::Color(0xe22e28)));
-    let mut destination=DocCore::new(DocDocument::empty());let dest=destination.doc.blocks[0].id;
-    destination.sel=DocSel::caret(DocPos::new(dest,0));destination.paste_native(&native);
-    let text=destination.text_of(dest).unwrap();assert_eq!(text.text,native.text);
-    assert!(text.all_have(0..text.len(),|m|m.bold&&m.color.as_deref()==Some("#e22e28")&&m.bg.as_deref()==Some("#fff5c2")&&m.link.is_some()));
-    assert!(destination.undo());assert!(destination.text_of(dest).unwrap().is_empty());
-    assert!(destination.redo());assert_eq!(destination.text_of(dest).unwrap().text,native.text);
-    assert_eq!(crate::editor_palette::text_color_hex("#e22e28",Theme::Dark),Some(0xff8d86));
-}
-
-
-
-#[test]
 fn navigation_destinations_fade_as_one_surface_and_remain_responsive() {
     for dark in [false, true] {
         let f = Fixture::new();
@@ -4975,7 +3711,7 @@ fn navigation_destinations_fade_as_one_surface_and_remain_responsive() {
         let surface = |rt: &Runtime<State>, key: &str| rt.elements().into_iter()
             .find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap();
         // A focused editor used to turn the whole navigation commit into an instant cut.
-        tap(&mut rt, "body-intro");
+        tap(&mut rt, "board-surface");
         for id in [document.as_str(), "sample-4", document.as_str()] {
             let (x, y) = rt.find(&format!("note-{id}")).unwrap();
             rt.pointer_down(x, y);
@@ -5034,83 +3770,6 @@ fn navigation_destination_fade_respects_reduced_motion_and_empty_books() {
     }
 }
 
-
-// Assert against the shared model after the native editor has been retired.
-fn embedded_active_kind(s: &State, owner: &str) -> rune::Block {
-    use crate::doc_core::DocBlockKind as K;
-    let core = &crate::canvas_document::session(s, owner).expect("embedded editor").core;
-    match &core.block(core.sel.head.block).expect("selected body block").kind {
-        K::Text => rune::Block::Paragraph,
-        K::Heading { level } => rune::Block::Heading(*level),
-        K::Todo { done } => rune::Block::Task(0, *done),
-        K::Code { .. } => rune::Block::Code,
-        k => panic!("unexpected kind {k:?}"),
-    }
-}
-fn embedded_text(s: &State, owner: &str) -> String {
-    let core = &crate::canvas_document::session(s, owner).expect("embedded editor").core;
-    core.units().iter().filter_map(|u| core.text_of(u.id).map(|t| t.text.clone()))
-        .collect::<Vec<_>>().join("\n")
-}
-
-#[test]
-fn unified_canvas_all_slash_items_match_document_and_keep_outer_geometry() {
-    use crate::doc_core::{DocDocument, DocCore, DocPos, DocSel};
-    for command in crate::insert_menu::SLASH_CMDS {
-        let f = Fixture::new();
-        let mut state = State::from_root(f.0.clone());
-        state.create_canvas_note("工作", None);
-        let id = state.create_at(52., 154.);
-        let old = state.note().unwrap().blocks[0].clone();
-        let mut rt = runtime(state, (1420., 1046.));
-        type_text(&mut rt, "/");
-        let query = if command.id == "inline_code" { "行内代码" } else { command.label };
-        for ch in query.chars() { type_text(&mut rt, &ch.to_string()); }
-        rt.frame(0.4);
-        let key = format!("slash-item-{}", command.id);
-        let (x,y) = rt.find(&key).unwrap_or_else(|| panic!("{} menu missing focused={} slash={:?} caret={:?} vp={:?} text={} keys={:?}",command.id,rt.state.editor.active.focused,rt.state.editor.active.slash,rt.state.editor.active.caret_window_rect(),rt.state.editor.active.viewport_rect,embedded_text(&rt.state,&id),rt.elements().iter().filter_map(|e|e.key.clone()).collect::<Vec<_>>()));
-        rt.pointer_down(x,y);rt.frame(0.05);rt.pointer_up(x,y);rt.frame(0.3);
-        if command.id == "image" {
-            assert!(rt.file_dialog().is_some());
-            let source = f.0.join("slash-image.png");
-            std::fs::write(&source,include_bytes!("../assets/architecture.png")).unwrap();
-            rt.resolve_file_dialog(Some(source)).unwrap();rt.frame(0.2);
-        }
-        let outer = &rt.state.note().unwrap().blocks;
-        assert_eq!(outer.len(),1,"{} must stay in current card",command.id);
-        assert_eq!((&outer[0].id,outer[0].x,outer[0].y,outer[0].w),(&old.id,old.x,old.y,old.w));
-        // Compare command results directly with the same action on a full document.
-        if command.id != "image" {
-            let mut doc = DocDocument::empty();
-            let bid = doc.blocks[0].id;
-            doc.blocks[0].text.text=format!("/{query}");
-            let mut reference = State::from_root(Fixture::new().0.clone());
-            reference.mode=WorkspaceMode::Document;
-            reference.editor.active.core=DocCore::new(doc);
-            reference.editor.active.core.sel=DocSel::caret(DocPos::new(bid,query.len()+1));
-            reference.editor.active.slash=Some(crate::doc_editor::DocSlash{
-                block:bid,trigger_offset:0,trigger:'/',query:query.into(),selected:0});
-            crate::doc_editor::execute_slash_cmd(&mut reference,command.id,&mut rune::Tx::default());
-            let mut actual=rt.state.editor.active.core.doc.clone();
-            actual.next_id=reference.editor.active.core.doc.next_id;
-            fn shape(blocks:&[crate::doc_core::DocBlock])->Vec<(String,String,usize)> {
-                let mut out=Vec::new();
-                fn walk(bs:&[crate::doc_core::DocBlock],depth:usize,out:&mut Vec<(String,String,usize)>){
-                    for b in bs {out.push((format!("{:?}",b.kind),b.text.text.clone(),depth));walk(&b.children,depth+1,out);}
-                }
-                walk(blocks,0,&mut out);out
-            }
-            assert_eq!(shape(&actual.blocks),shape(&reference.editor.active.core.doc.blocks),"{}",command.id);
-            assert_eq!(rt.state.editor.active.core.pending_marks,reference.editor.active.core.pending_marks,"{}",command.id);
-        }
-        type_text(&mut rt,"继续写");
-        rt.state.finish_edit();
-        let reopened=State::from_root(f.0.clone());
-        let loaded=crate::canvas_document::session(&reopened,&id).expect("saved embedded content");
-        assert!(loaded.core.doc.preview_text().contains("继续写"),"{}",command.id);
-    }
-}
-
 #[test]
 fn welcome_library_initializes_once_and_deleted_examples_stay_deleted() {
     let root=std::env::temp_dir().join(format!("echo-welcome-ui-{}",uid()));
@@ -5126,17 +3785,9 @@ fn welcome_library_initializes_once_and_deleted_examples_stay_deleted() {
     let mut rt=runtime(s,(1280.,943.));
     rt.frame(0.4);
     assert!(rt.find("doc-text-0").is_some());
-    rt.update(|s,_|s.select_note("welcome-canvas"));
+    rt.update(|s,_|s.select_note("welcome-board"));
     for _ in 0..30 { rt.frame(1./60.); }
-    assert!(rt.find("block-welcome-card-0").is_some());
-    let bs=&rt.state.note().unwrap().blocks;
-    for b in bs { println!("{} y={} h={} w={}",b.id,b.y,b.h,b.w); }
-    for (i,a) in bs.iter().enumerate() {
-        for b in &bs[i+1..] {
-            assert!(a.x+a.w<=b.x || b.x+b.w<=a.x || a.y+a.h<=b.y || b.y+b.h<=a.y,
-                "{} overlaps {}",a.id,b.id);
-        }
-    }
+    assert!(rt.find("board-surface").is_some());
     rt.update(|s,_| {
         s.finish_edit();
         s.notes.clear();s.book_order.clear();s.current.clear();
@@ -5148,133 +3799,14 @@ fn welcome_library_initializes_once_and_deleted_examples_stay_deleted() {
 }
 
 #[test]
-fn unified_canvas_zoom_clicks_ime_selection_and_card_switch_stay_scoped() {
-    use crate::doc_core::{DocBlockKind, DocPos, DocSel};
-    for zoom in [0.65, 1., 1.4] {
-        let f=Fixture::new();
-        let mut s=State::from_root(f.0.clone());
-        s.create_canvas_note("工作",None);
-        s.note_mut().unwrap().zoom=zoom;
-        let first=s.create_at(40.,150.);
-        let mut rt=runtime(s,(1420.,1046.));
-        type_text(&mut rt,"/");type_text(&mut rt,"code");press(&mut rt,Key::Enter);
-        type_text(&mut rt,"let value = 123;");
-        let code=rt.state.editor.active.core.doc.blocks[0].id;
-        let mut second=String::new();
-        rt.update(|s,_|second=s.create_at(450.,150.));
-        rt.frame(0.3);type_text(&mut rt,"/");type_text(&mut rt,"todo");press(&mut rt,Key::Enter);
-        type_text(&mut rt,"中文测试内容");
-        let todo=rt.state.editor.active.core.doc.blocks[0].id;
-        assert_ne!(code,todo);
-        tap(&mut rt,&format!("code-wrap-{code}"));
-        assert_eq!(rt.state.editor.canvas_owner(),Some(first.as_str()));
-        assert!(matches!(&rt.state.editor.active.core.block(code).unwrap().kind,DocBlockKind::Code{wrap:false,..}));
-        let meta=crate::canvas_document::session(&rt.state,&second).unwrap().text_layout(todo).unwrap();
-        let local=rune::text::doc_text::caret_rect(&meta.display_text,&meta.spans,meta.style.clone(),meta.max_width,meta.align,6);
-        let (x,y)=(meta.rect[0]+local[0]*zoom+0.2,meta.rect[1]+(local[1]+local[3]*0.5)*zoom);
-        rt.pointer_down(x,y);rt.pointer_up(x,y);rt.frame(0.1);
-        assert_eq!(rt.state.editor.canvas_owner(),Some(second.as_str()));
-        assert_eq!(rt.state.editor.active.core.sel,DocSel::caret(DocPos::new(todo,6)),"zoom {zoom}");
-        rt.update(|s,tx|{assert!(crate::doc_editor::on_ime(s,&rune::Ime::Preedit("nihao".into(),Some((5,5)), Vec::new()),tx));});
-        rt.update(|s,tx|{assert!(crate::doc_editor::on_ime(s,&rune::Ime::Commit("你好".into()),tx));});
-        assert_eq!(embedded_text(&rt.state,&second),"中文你好测试内容");
-        command(&mut rt,'a',false);
-        assert!(rt.state.editor.active.core.sel.anchor.block!=0);
-        assert!(rt.find("doc-sel-toolbar").is_some());
-        rt.paste("替换");rt.frame(0.1);
-        assert_eq!(embedded_text(&rt.state,&second),"替换");
-        assert_eq!(embedded_text(&rt.state,&first),"let value = 123;");
-        rt.state.finish_edit();
-        let reopened=State::from_root(f.0.clone());
-        assert_eq!(embedded_text(&reopened,&first),"let value = 123;");
-        assert_eq!(embedded_text(&reopened,&second),"替换");
-    }
-}
-
-#[test]
-fn reopening_a_canvas_card_expands_legacy_folded_headings() {
+fn heading_drag_keeps_sections() {
     use crate::doc_core::DocBlockKind::{Heading, Text};
-    let fixture = Fixture::new();
-    let mut state = State::from_root(fixture.0.clone());
-    state.create_canvas_note("工作", None);
-    let owner = state.create_at(100., 150.);
-    let doc = &mut state.editor.active.core.doc;
-    let mut first = doc.new_block(Heading { level: 1 }, "旧标题");
-    let mut second = doc.new_block(Heading { level: 2 }, "旧副标题");
-    first.folded = true;
-    second.folded = true;
-    doc.blocks = vec![first, second, doc.new_block(Text, "以前折叠的正文")];
-    state.editor.active.core.dirty = true;
-    crate::doc_editor::sync_to_state(&mut state);
-    state.finish_edit();
-    let rt = runtime(State::from_root(fixture.0.clone()), (1420., 1046.));
-    let core = &crate::canvas_document::session(&rt.state, &owner).unwrap().core;
-    assert_eq!(core.units().len(), 3);
-    for block in &core.doc.blocks {
-        assert!(!block.folded);
-        assert!(rt.find(&format!("doc-text-{}", block.id)).is_some());
-        assert!(rt.find(&format!("fold-{}", block.id)).is_none());
-    }
-}
-
-#[test]
-fn embedded_heading_controls_fit_the_card_at_each_zoom() {
-    for zoom in [0.65, 1., 1.4] {
+    for folded in [false, true] {
         let fixture = Fixture::new();
         let mut state = State::from_root(fixture.0.clone());
-        state.create_canvas_note("工作", None);
-        state.note_mut().unwrap().zoom = zoom;
-        let card_id = state.create_at(100., 150.);
-        let mut rt = runtime(state, (1420., 1046.));
-        type_text(&mut rt, "/");
-        type_text(&mut rt, "二级标题");
-        press(&mut rt, Key::Enter);
-        type_text(&mut rt, "标题");
-        press(&mut rt, Key::Enter);
-        type_text(&mut rt, "正文");
-        let block_id = rt.state.editor.active.core.doc.blocks[0].id;
-        let paragraph_id = rt.state.editor.active.core.doc.blocks[1].id;
-        let text_key = format!("doc-text-{block_id}");
-        let (x, y) = rt.find(&text_key).unwrap();
-        rt.pointer_move(x, y);
-        rt.frame(0.2);
-        let card = rect(&rt, &format!("block-{card_id}"));
-        let grip_key = format!("doc-handle-{block_id}");
-        let grip = rect(&rt, &grip_key);
-        let text = rect(&rt, &text_key);
-        assert!(grip[0] >= card[0] && grip[0] + grip[2] <= text[0]);
-        assert!(rt.find(&format!("fold-{block_id}")).is_none());
-        assert!(rt.find(&format!("doc-blk-{paragraph_id}")).is_some());
-        tap(&mut rt, &grip_key);
-        assert!(rt.find("doc-block-menu").is_some());
-        press(&mut rt, Key::Escape);
-        let [_, top, _, height] = rect(&rt, &format!("doc-blk-{paragraph_id}"));
-        rt.pointer_move(x, y);
-        rt.frame(0.1);
-        let (sx, sy) = rt.find(&grip_key).unwrap();
-        let drop_y = top + height * 0.8;
-        rt.pointer_down(sx, sy);
-        rt.pointer_move(sx, drop_y);
-        rt.frame(0.05);
-        rt.pointer_up(sx, drop_y);
-        rt.frame(0.05);
-        assert_eq!(rt.state.editor.active.core.doc.blocks[0].id, block_id);
-        assert_eq!(rt.state.editor.active.core.doc.blocks[1].id, paragraph_id);
-    }
-}
 
-#[test]
-fn heading_drag_keeps_sections_in_both_editors() {
-    use crate::doc_core::DocBlockKind::{Heading, Text};
-    for (canvas, folded) in [(false, false), (false, true), (true, false)] {
-        let fixture = Fixture::new();
-        let mut state = State::from_root(fixture.0.clone());
-        if canvas {
-            state.create_canvas_note("工作", None);
-            state.create_at(100., 150.);
-        } else {
             state.choose_mode(WorkspaceMode::Document);
-        }
+
         let doc = &mut state.editor.active.core.doc;
         let mut a = doc.new_block(Heading { level: 1 }, "甲");
         a.folded = folded;
@@ -5295,7 +3827,7 @@ fn heading_drag_keeps_sections_in_both_editors() {
         let (x, y) = rt.find(&format!("doc-text-{block_a}")).unwrap();
         rt.pointer_move(x, y);
         rt.frame(0.1);
-        let control = if canvas || folded { grip_key } else { format!("fold-{block_a}") };
+        let control = if folded { grip_key } else { format!("fold-{block_a}") };
         let (sx, sy) = rt.find(&control).unwrap();
         let target = rect(&rt, &format!("doc-blk-{block_b}"));
         let (tx, ty) = (target[0] + 8., target[1] + target[3] * 0.85);
@@ -5303,7 +3835,7 @@ fn heading_drag_keeps_sections_in_both_editors() {
         rt.pointer_down(sx, sy);
         rt.pointer_move(tx, ty);
         rt.frame(0.05);
-        assert!(rt.find("doc-drop-indicator").is_some(), "canvas={canvas} folded={folded}");
+        assert!(rt.find("doc-drop-indicator").is_some(), " folded={folded}");
         let line = rect(&rt, "doc-drop-indicator");
         assert!((line[1] + line[3] - boundary[1] - boundary[3]).abs() < 1.5);
         assert_eq!(rect(&rt, &format!("doc-blk-{block_b}")), target, "indicator moved the text");
@@ -5374,15 +3906,12 @@ fn editor_audit_folded_heading_enter_keeps_body_and_visible_caret() {
 #[test]
 fn editor_audit_drag_then_enter_edits_moved_block_in_both_modes() {
     use crate::doc_core::{DocBlockKind as K, DocPos};
-    for canvas in [false, true] {
+    {
         let fixture = Fixture::new();
         let mut state = State::from_root(fixture.0.clone());
-        if canvas {
-            state.create_canvas_note("工作", None);
-            state.create_at(100., 150.);
-        } else {
+
             state.choose_mode(WorkspaceMode::Document);
-        }
+
         let doc = &mut state.editor.active.core.doc;
         let table = doc.new_block(K::Table(crate::table_data::TableData::default()), "");
         let source = doc.new_block(K::Todo { done: true }, "拖走的待办");
@@ -5405,7 +3934,7 @@ fn editor_audit_drag_then_enter_edits_moved_block_in_both_modes() {
         rt.frame(0.05);
         let core = &rt.state.editor.active.core;
         assert_eq!(core.doc.blocks[1..], [target, source.clone()]);
-        assert_eq!(core.sel.head, DocPos::new(source_id, source.text.len()), "canvas={canvas}");
+        assert_eq!(core.sel.head, DocPos::new(source_id, source.text.len()), "");
         press(&mut rt, Key::Enter);
         type_text(&mut rt, "继续");
         let next = &rt.state.editor.active.core.doc.blocks[3];
@@ -5499,16 +4028,13 @@ fn editor_audit_enter_at_unicode_boundaries_and_rendered_line_breaks() {
 #[test]
 fn editor_audit_repeated_breaks_keep_caret_inside_viewport() {
     use crate::doc_core::{DocBlockKind as K, DocPos};
-    for canvas in [false, true] {
+    {
         for code in [false, true] {
             let fixture = Fixture::new();
             let mut state = State::from_root(fixture.0.clone());
-            if canvas {
-                state.create_canvas_note("工作", None);
-                state.create_at(100., 150.);
-            } else {
+
                 state.choose_mode(WorkspaceMode::Document);
-            }
+
             let doc = &mut state.editor.active.core.doc;
             let kind = if code { K::Code { lang: "Rust".into(), wrap: true } } else { K::Text };
             let b = doc.new_block(kind, "字");
@@ -5525,7 +4051,7 @@ fn editor_audit_repeated_breaks_keep_caret_inside_viewport() {
             let caret = rect(&rt, "doc-caret");
             let vp = rt.state.editor.active.viewport_rect.unwrap();
             assert!(caret[1] >= vp[1] - 1. && caret[1] + caret[3] <= vp[1] + vp[3] + 1.,
-                "canvas={canvas}, code={code}, caret={caret:?}, viewport={vp:?}");
+                ", code={code}, caret={caret:?}, viewport={vp:?}");
         }
     }
 }
@@ -5617,15 +4143,12 @@ fn editor_audit_nested_caret_remains_visible_after_move_fold_and_enter() {
 #[test]
 fn editor_audit_folded_rows_release_their_drag_handles() {
     use crate::doc_core::DocBlockKind as K;
-    for canvas in [false, true] {
+    {
         let fixture = Fixture::new();
         let mut state = State::from_root(fixture.0.clone());
-        if canvas {
-            state.create_canvas_note("工作", None);
-            state.create_at(100., 150.);
-        } else {
+
             state.choose_mode(WorkspaceMode::Document);
-        }
+
         let doc = &mut state.editor.active.core.doc;
         let title = doc.new_block(K::Heading { level: 2 }, "折叠");
         let next = doc.new_block(K::Heading { level: 2 }, "另一节");
@@ -5635,109 +4158,28 @@ fn editor_audit_folded_rows_release_their_drag_handles() {
         crate::doc_editor::sync_to_state(&mut state);
         let mut rt = runtime(state, (1420., 1046.));
         let arrow = format!("fold-{fold}");
-        if canvas {
-            let (x, y) = rt.find(&format!("doc-text-{fold}")).unwrap();
-            rt.pointer_move(x, y);
-            rt.frame(0.1);
-            assert!(rt.find(&arrow).is_none());
-            assert!(rt.find(&format!("doc-handle-{fold}")).is_some());
-            continue;
-        }
         let opacity = |rt: &Runtime<State>| rt.elements().into_iter()
             .find(|element| element.key.as_deref() == Some(&arrow)).unwrap().opacity;
-        assert!(opacity(&rt) < 0.01, "canvas={canvas}");
+        assert!(opacity(&rt) < 0.01, "");
         let (x, y) = rt.find(&format!("doc-text-{fold}")).unwrap();
         rt.pointer_move(x, y);
         for _ in 0..12 { rt.frame(1. / 60.); }
-        assert!(opacity(&rt) > 0.99, "悬停标题时应显示箭头，canvas={canvas}");
+        assert!(opacity(&rt) > 0.99, "悬停标题时应显示箭头，");
         let [left, top, width, height] = rect(&rt, &arrow);
         let mid_y = top + height / 2.;
         let text_left = rect(&rt, &format!("doc-text-{fold}"))[0];
         for x in [(left + width + text_left) / 2., left + width / 2.] {
             rt.pointer_move(x, mid_y);
             for _ in 0..12 { rt.frame(1. / 60.); }
-            assert!(opacity(&rt) > 0.99, "canvas={canvas}, x={x}");
+            assert!(opacity(&rt) > 0.99, ", x={x}");
         }
         tap(&mut rt, &arrow);
         assert!(rt.state.editor.active.core.block(fold).unwrap().folded);
         let (x, y) = rt.find(&format!("doc-text-{next_id}")).unwrap();
         rt.pointer_move(x, y);
         for _ in 0..12 { rt.frame(1. / 60.); }
-        assert!(opacity(&rt) < 0.01, "canvas={canvas}");
-        assert!(rt.find(&format!("doc-handle-{next_id}")).is_some(), "canvas={canvas}");
-    }
-}
-
-#[test]
-fn canvas_block_menu_converts_with_separate_pointer_frames() {
-    use crate::doc_core::DocBlockKind;
-    let choices = [
-        ("正文", DocBlockKind::Text),
-        ("一级标题", DocBlockKind::Heading { level: 1 }),
-        ("二级标题", DocBlockKind::Heading { level: 2 }),
-        ("三级标题", DocBlockKind::Heading { level: 3 }),
-        ("无序列表", DocBlockKind::Bullet),
-        ("有序列表", DocBlockKind::Ordered { start: None }),
-        ("待办", DocBlockKind::Todo { done: false }),
-        ("引用", DocBlockKind::Quote),
-        ("高亮块", DocBlockKind::Callout { emoji: "💡".into(), palette: "orange".into() }),
-        ("代码块", DocBlockKind::Code { lang: "Plain Text".into(), wrap: true }),
-    ];
-    for (source_name, source) in &choices {
-        for (title, kind) in &choices {
-            let fixture = Fixture::new();
-            let mut state = State::from_root(fixture.0.clone());
-            state.create_canvas_note("工作", None);
-            let owner = state.create_at(100., 150.);
-            let mut rt = runtime(state, (1420., 1046.));
-            type_text(&mut rt, "需要转换的正文");
-            rt.update(|s, tx| {
-                let id = s.editor.active.core.doc.blocks[0].id;
-                s.editor.active.core.turn_into(&[id], source.clone());
-                crate::doc_editor::sync_to_state(s);
-                tx.instant();
-            });
-            rt.frame(0.2);
-            let before = rt.state.editor.active.core.doc.clone();
-            let id = before.blocks[0].id;
-            rt.update(|s, tx| {
-                s.create_at(700., 150.);
-                s.editor.active.core.insert_text("另一张卡片");
-                crate::doc_editor::sync_to_state(s);
-                tx.instant();
-            });
-            rt.frame(0.2);
-            let (x,y) = rt.find(&format!("doc-blk-{id}")).unwrap();
-            rt.pointer_move(x,y); rt.frame(0.2);
-            tap(&mut rt, &format!("doc-handle-{id}"));
-            let key = format!("block-type-{title}");
-            let (x,y) = rt.find(&key).unwrap();
-            rt.pointer_move(x,y); rt.frame(0.1);
-            rt.pointer_down(x,y); rt.frame(0.1);
-            rt.pointer_up(x,y); rt.frame(0.1);
-            assert_eq!(&rt.state.editor.active.core.doc.blocks[0].kind, kind, "{source_name} -> {title}");
-            assert_eq!(rt.state.editor.canvas_owner(), Some(owner.as_str()));
-            assert!(rt.state.editor.active.popover.is_none());
-            let converted = rt.state.editor.active.core.doc.clone();
-            if kind.is_container() {
-                assert_eq!(converted.blocks[0].children.len(), 1);
-                let expected = if source.is_container() { &DocBlockKind::Text } else { source };
-                assert_eq!(&converted.blocks[0].children[0].kind, expected);
-            }
-            assert!(rt.state.editor.active.core.undo());
-            assert_eq!(rt.state.editor.active.core.doc, before);
-            assert!(rt.state.editor.active.core.redo());
-            assert_eq!(rt.state.editor.active.core.doc, converted);
-            crate::doc_editor::sync_to_state(&mut rt.state);
-            rt.state.finish_edit();
-            let reopened = State::from_root(fixture.0.clone());
-            let session = crate::canvas_document::session(&reopened, &owner).unwrap();
-            assert_eq!(&session.core.doc.blocks[0].kind, kind);
-            assert!(session.core.doc.to_plain_text().contains("需要转换的正文"));
-            assert_eq!(reopened.note().unwrap().blocks.len(), 2);
-            let other = reopened.note().unwrap().blocks.iter().find(|b| b.id != owner).unwrap();
-            assert!(other.body.contains("另一张卡片"));
-        }
+        assert!(opacity(&rt) < 0.01, "");
+        assert!(rt.find(&format!("doc-handle-{next_id}")).is_some(), "");
     }
 }
 
@@ -5771,249 +4213,12 @@ fn container_conversion_preserves_rich_text_tables_and_nested_children() {
     assert_eq!(core.doc, before);
 }
 
-#[test]
-fn canvas_structural_blocks_offer_conversions_that_preserve_their_content() {
-    use crate::doc_core::DocBlockKind as K;
-    for source in [
-        K::Table(crate::table_data::TableData::default()),
-        K::Image { src: "images/example.png".into(), width: None, caption: "图片说明".into() },
-        K::Divider,
-    ] {
-        let f = Fixture::new();
-        let mut state = State::from_root(f.0.clone());
-        state.create_canvas_note("工作", None);
-        state.create_at(100., 150.);
-        state.editor.active.core.doc.blocks[0].kind = source.clone();
-        state.editor.active.core.dirty = true;
-        crate::doc_editor::sync_to_state(&mut state);
-        let mut rt = runtime(state, (1420., 1046.));
-        let id = rt.state.editor.active.core.doc.blocks[0].id;
-        let (x,y) = rt.find(&format!("doc-blk-{id}")).unwrap();
-        rt.pointer_move(x,y); rt.frame(0.2);
-        tap(&mut rt, &format!("doc-handle-{id}"));
-        assert!(rt.find("block-type-正文").is_none());
-        assert!(rt.find("block-type-代码块").is_none());
-        assert!(rt.find("block-type-引用").is_some());
-        assert!(rt.find("block-type-高亮块").is_some());
-        tap(&mut rt, "block-type-引用");
-        assert_eq!(rt.state.editor.active.core.doc.blocks[0].kind, K::Quote);
-        assert_eq!(rt.state.editor.active.core.doc.blocks[0].children[0].kind, source);
-    }
-}
-
-#[test]
-fn canvas_inner_grips_reorder_every_kind_without_moving_the_card() {
-    use crate::doc_core::DocBlockKind as K;
-    for kind in [
-        K::Text, K::Heading { level: 1 }, K::Heading { level: 3 },
-        K::Bullet, K::Ordered { start: Some(3) }, K::Todo { done: false },
-        K::Quote, K::Callout { emoji: "💡".into(), palette: "orange".into() },
-        K::Code { lang: "Plain Text".into(), wrap: true },
-        K::Table(crate::table_data::TableData::default()), K::Divider,
-        K::Image { src: "images/example.png".into(), width: Some(100.), caption: "图片".into() },
-    ] {
-        for zoom in [0.65, 1., 1.4] {
-            let f = Fixture::new();
-            let mut state = State::from_root(f.0.clone());
-            state.create_canvas_note("工作", None);
-            let owner = state.create_at(100., 150.);
-            state.note_mut().unwrap().zoom = zoom;
-            let doc = &mut state.editor.active.core.doc;
-            let mut source = doc.new_block(kind.clone(), if kind.has_text() { "拖动内容" } else { "" });
-            if kind.is_container() { source.children.push(doc.new_block(K::Text, "容器内文")); }
-            let target = doc.new_block(K::Heading { level: 1 }, "放到这里以后");
-            let (id, target_id) = (source.id, target.id);
-            doc.blocks = vec![source.clone(), target.clone()];
-            state.editor.active.core.dirty = true;
-            crate::doc_editor::sync_to_state(&mut state);
-            let mut rt = runtime(state, (1420., 1046.));
-            let card = rt.state.note().unwrap().blocks.iter().find(|b| b.id == owner).unwrap();
-            let initial_position = [card.x, card.y];
-            let (x,y) = rt.find(&format!("doc-blk-{id}")).unwrap();
-            rt.pointer_move(x,y); rt.frame(0.2);
-            let (sx,sy) = rt.find(&format!("doc-handle-{id}")).unwrap();
-            rt.pointer_move(sx,sy); rt.frame(0.1);
-            rt.pointer_down(sx,sy); rt.frame(0.05);
-            let [_,y,_,h] = rect(&rt, &format!("doc-blk-{target_id}"));
-            rt.pointer_move(sx,y+h*0.8); rt.frame(0.05);
-            assert!(rt.find("doc-drop-indicator").is_some(), "{kind:?}, {zoom}");
-            rt.pointer_up(sx,y+h*0.8); rt.frame(0.05);
-            assert_eq!(rt.state.editor.active.core.doc.blocks, vec![target,source], "{kind:?}, {zoom}");
-            let card = rt.state.note().unwrap().blocks.iter().find(|b| b.id==owner).unwrap();
-            assert_eq!([card.x,card.y], initial_position);
-        }
-    }
-}
-
-
-#[test]
-fn canvas_card_drag_regions_move_each_card_with_separate_pointer_frames() {
-    use crate::doc_core::DocBlockKind as K;
-    for kind in [K::Text, K::Heading { level: 1 }, K::Bullet, K::Todo { done: false },
-        K::Quote, K::Callout { emoji: "💡".into(), palette: "orange".into() },
-        K::Code { lang: "Plain Text".into(), wrap: true },
-        K::Table(crate::table_data::TableData::default()), K::Divider,
-        K::Image { src: "images/example.png".into(), width: Some(100.), caption: "图片".into() }] {
-        for zoom in [0.65, 1., 1.4] {
-            let f = Fixture::new();
-            let mut state = State::from_root(f.0.clone());
-            state.create_canvas_note("工作", None);
-            let owner = state.create_at(142., 205.);
-            let doc = &mut state.editor.active.core.doc;
-            let mut source = doc.new_block(kind.clone(), if kind.has_text() { "需要移动的卡片" } else { "" });
-            if kind.is_container() { source.children.push(doc.new_block(K::Text, "容器内文")); }
-            doc.blocks = vec![source];
-            state.editor.active.core.dirty = true;
-            crate::doc_editor::sync_to_state(&mut state);
-            state.finish_edit();
-            let other = state.create_at(142., 505.);
-            state.editor.active.core.doc.blocks[0].text = crate::doc_core::RichText::plain("另一张卡片");
-            state.editor.active.core.dirty = true;
-            crate::doc_editor::sync_to_state(&mut state);
-            state.finish_edit();
-            state.note_mut().unwrap().zoom = zoom;
-            state.selected = Some(other.clone());
-            let mut rt = runtime(state, (1420., 1046.));
-            for (id, region) in [(&owner, "move-edge-left"), (&other, "move-edge-right"),
-                (&owner, "move-edge-top"), (&owner, "move-edge-bottom"), (&owner, "move-handle")] {
-                let before = rt.state.note().unwrap().blocks.iter().find(|b| &b.id==id).unwrap().clone();
-                let [x,y,w,_] = rect(&rt, &format!("block-{id}"));
-                rt.pointer_move(x+w*0.5,y+8.*zoom); rt.frame(0.2);
-                let key = format!("{region}-{id}");
-                let (sx,sy) = rt.find(&key).unwrap_or_else(|| panic!("missing handle: {kind:?} {zoom} {id}"));
-                rt.pointer_move(sx,sy); rt.frame(0.1);
-                assert!(rt.find(&key).is_some(), "handle lost: {kind:?} {zoom}");
-                assert_eq!(rt.cursor(), rune::Cursor::Move, "{kind:?} {zoom} {region}");
-                rt.pointer_down(sx,sy); rt.frame(0.05);
-                rt.pointer_move(sx+50.*zoom,sy+30.*zoom); rt.frame(0.05);
-                rt.pointer_up(sx+50.*zoom,sy+30.*zoom); rt.frame(0.1);
-                let after = rt.state.note().unwrap().blocks.iter().find(|b| &b.id==id).unwrap();
-                assert!((after.x-before.x-50.).abs()<1. && (after.y-before.y-30.).abs()<1.,
-                    "{kind:?} zoom={zoom} {id} {region}: before={},{} after={},{}", before.x,before.y,after.x,after.y);
-            }
-        }
-    }
-}
-
-
-#[test]
-fn canvas_scrolled_card_borders_keep_dragging_after_editing() {
-    use crate::doc_core::DocBlockKind as K;
-    for zoom in [0.65, 1., 1.4] {
-        for active in [false, true] {
-            for side in ["left", "right"] {
-                let f = Fixture::new();
-                let mut state = State::from_root(f.0.clone());
-                state.create_canvas_note("工作", None);
-                let owner = state.create_at(242., 205.);
-                let doc = &mut state.editor.active.core.doc;
-                let mut table = crate::table_data::TableData::default();
-                table.rows = vec![vec!["表格内容".into();3];30];
-                doc.blocks = vec![doc.new_block(K::Table(table), "")];
-                state.editor.active.core.dirty = true;
-                crate::doc_editor::sync_to_state(&mut state);
-                state.finish_edit();
-                state.note_mut().unwrap().zoom = zoom;
-                state.pending_scroll = Some([0., 500.*zoom]);
-                let mut rt = runtime(state, (1420., 1046.));
-                for _ in 0..10 { rt.frame(0.05); }
-                if active {
-                    let cell = rt.elements().into_iter().find(|e| e.key.as_deref().is_some_and(|k|k.starts_with("doc-cell-")) && e.rect[1]>250. && e.rect[1]<700.).unwrap();
-                    tap(&mut rt, cell.key.as_ref().unwrap());
-                    type_text(&mut rt, "新内容");
-                }
-                let before = rt.state.note().unwrap().blocks[0].clone();
-                let [x,y,w,h] = rect(&rt, &format!("block-{owner}"));
-                let [_,vy,_,vh] = rect(&rt, &rt.state.scroll_key());
-                let sx = if side=="left" {x} else {x+w};
-                let visible_top = y.max(vy);
-                let visible_bottom = (y+h).min(vy+vh);
-                assert!(visible_bottom > visible_top);
-                let sy = (visible_top + visible_bottom) * 0.5;
-                rt.pointer_move(sx,sy); rt.frame(1.);
-                assert_eq!(rt.cursor(), rune::Cursor::Move, "{zoom} {active} {side}");
-                rt.pointer_down(sx,sy); rt.frame(0.05);
-                for step in 1..=10 {
-                    rt.pointer_move(sx+step as f32*5.*zoom, sy+step as f32*3.*zoom); rt.frame(0.02);
-                }
-                rt.pointer_up(sx+50.*zoom,sy+30.*zoom); rt.frame(0.1);
-                let after = &rt.state.note().unwrap().blocks[0];
-                assert!((after.x-before.x-50.).abs()<1. && (after.y-before.y-30.).abs()<1.,
-                    "zoom={zoom} active={active} {side}: before={},{} after={},{}", before.x,before.y,after.x,after.y);
-            }
-        }
-    }
-}
-
-
-#[test]
-fn selected_canvas_card_border_wins_over_overlapping_editors() {
-    for zoom in [0.65, 1., 1.4] {
-      for editing in [false, true] {
-       for table in [false, true] {
-        let f = Fixture::new();
-        let mut state = State::from_root(f.0.clone());
-        state.create_canvas_note("工作", None);
-        let first = state.create_at(142., 205.);
-        state.editor.active.core.doc.blocks[0].text = crate::doc_core::RichText::plain("先创建的卡片");
-        state.editor.active.core.dirty = true;
-        crate::doc_editor::sync_to_state(&mut state);
-        state.finish_edit();
-        let second = state.create_at(342., 205.);
-        state.editor.active.core.doc.blocks[0].text = crate::doc_core::RichText::plain("后创建的卡片");
-        state.editor.active.core.dirty = true;
-        crate::doc_editor::sync_to_state(&mut state);
-        if table {
-            state.editor.active.core.doc.blocks[0].kind = crate::doc_core::DocBlockKind::Table(crate::table_data::TableData::default());
-            state.editor.active.core.dirty = true;
-            crate::doc_editor::sync_to_state(&mut state);
-        }
-        state.finish_edit();
-        for b in &mut state.note_mut().unwrap().blocks { b.min_h = 180.; }
-        state.note_mut().unwrap().zoom = zoom;
-        let mut rt = runtime(state, (1420.,1046.));
-        // Select the exposed left edge, then grab its visible right border where the cards overlap.
-        if editing {
-            let id = crate::canvas_document::session(&rt.state, &first).unwrap().core.doc.blocks[0].id;
-            let [x,y,_,h] = rect(&rt, &format!("doc-text-{id}"));
-            rt.pointer_down(x+10.,y+h*0.5); rt.pointer_up(x+10.,y+h*0.5); rt.frame(0.1);
-            assert!(crate::containers::is_focused(&rt.state, &rt.state.note().unwrap().blocks[0]));
-        } else {
-            tap(&mut rt, &format!("move-edge-left-{first}"));
-            assert_eq!(rt.state.selected.as_deref(), Some(first.as_str()));
-        }
-        let original = rt.state.note().unwrap().blocks.clone();
-        let (x,y) = rt.find(&format!("move-edge-right-{first}")).unwrap();
-        rt.pointer_move(x,y); rt.frame(0.2);
-        assert_eq!(rt.cursor(), rune::Cursor::Move);
-        rt.pointer_down(x,y); rt.frame(0.05);
-        rt.pointer_move(x+50.*zoom,y+30.*zoom); rt.frame(0.05);
-        rt.pointer_up(x+50.*zoom,y+30.*zoom); rt.frame(0.05);
-        let blocks = &rt.state.note().unwrap().blocks;
-        assert!((blocks[0].x-original[0].x-50.).abs()<1. && (blocks[0].y-original[0].y-30.).abs()<1.,
-            "selected border lost the drag at zoom {zoom}: selected={:?}", rt.state.selected);
-        assert_eq!(blocks[1], original[1], "overlapping card {second} changed");
-        assert_eq!(blocks[0].body, original[0].body);
-        let moved = blocks.clone();
-        rt.state.undo(false); rt.frame(0.1);
-        assert_eq!(rt.state.note().unwrap().blocks, original);
-        rt.state.undo(true); rt.frame(0.1);
-        assert_eq!(rt.state.note().unwrap().blocks, moved);
-        rt.state.finish_edit();
-        drop(rt);
-        let reopened = State::from_root(f.0.clone());
-        assert_eq!(reopened.note().unwrap().blocks, moved);
-       }
-      }
-    }
-}
-
 #[path = "editor_regression.rs"]
 mod editor_regression;
 
 #[test]
 fn integrated_windows_chrome_reserves_caption_space_and_keeps_toolbar_actions() {
-    for mode in [WorkspaceMode::Document, WorkspaceMode::Canvas] {
+    for mode in [WorkspaceMode::Document, WorkspaceMode::Whiteboard] {
         for width in [1000., 1280.] {
             for scale in [1_f32, 1.25, 1.5, 2.] {
                 let f = Fixture::new();
@@ -6032,7 +4237,7 @@ fn integrated_windows_chrome_reserves_caption_space_and_keeps_toolbar_actions() 
                     assert_eq!(page[0] + page[2], width);
                     assert_eq!(page[3], 736.);
                     assert!(rect(&rt, "editor-viewport")[1] >= chrome.height);
-                    for key in ["editor-new-page", if mode == WorkspaceMode::Document { "doc-more" } else { "canvas-more" }] {
+                    for key in ["editor-new-page", if mode == WorkspaceMode::Document { "doc-more" } else { "board-more" }] {
                         let r = rect(&rt, key);
                         assert!(r[0] + r[2] < width - chrome.trailing, "{key}: {r:?}");
                         assert!(r[1] >= 0. && r[1] + r[3] <= chrome.height);
@@ -6065,72 +4270,62 @@ fn integrated_windows_chrome_reserves_caption_space_and_keeps_toolbar_actions() 
     }
 }
 
-
 #[test]
-fn right_pane_cancelled_canvas_gestures_preserve_history_and_redo() {
-    for handle in ["move-edge-top", "size-handle"] {
-        let (_fixture, mut rt, id) = isolated_block(Kind::Shape, 1.);
-        let edge = format!("move-edge-top-{id}");
-        drag_key(&mut rt, &edge, 40., 24.);
-        let end_x = rt.state.block_mut(&id).unwrap().x;
-        command(&mut rt, 'z', false);
-        assert_ne!(rt.state.block_mut(&id).unwrap().x, end_x);
-        let depth = (rt.state.undo.len(), rt.state.redo.len());
-        tap(&mut rt, &edge);
-        assert_eq!((rt.state.undo.len(), rt.state.redo.len()), depth, "border click");
-        let (x, y) = rt.find(&format!("{handle}-{id}")).unwrap();
-        rt.pointer_down(x, y);
-        rt.pointer_move(x + 30., y + 20.);
-        rt.frame(0.02);
-        press(&mut rt, Key::Escape);
-        rt.pointer_up(x + 30., y + 20.);
-        rt.frame(0.02);
-        assert_eq!((rt.state.undo.len(), rt.state.redo.len()), depth, "cancel {handle}");
-        command(&mut rt, 'z', true);
-        assert_eq!(rt.state.block_mut(&id).unwrap().x, end_x);
-    }
-}
-
-#[test]
-fn right_pane_canvas_rename_reveals_the_input_with_sidebar_collapsed() {
-    let (_fixture, mut rt, _) = isolated_block(Kind::Shape, 1.);
-    rt.update(|s, _| s.toggle_sidebar());
-    for _ in 0..40 { rt.frame(1. / 60.); }
-    tap(&mut rt, "canvas-more");
-    rt.frame(0.02);
-    tap(&mut rt, "canvas-opt-rename");
-    for _ in 0..40 { rt.frame(1. / 60.); }
-    let [x, y, w, h] = rect(&rt, "rename-field");
-    assert!(x >= 0. && w > 0. && y >= 0. && h > 0., "input is offscreen at {x},{y}");
-    type_text(&mut rt, "画布已更名");
-    press(&mut rt, Key::Enter);
-    assert_eq!(rt.state.note().unwrap().title, "画布已更名");
-}
-
-
-#[test]
-fn right_pane_shift_drag_merge_undo_restores_original_positions() {
+fn whiteboard_draw_edit_and_reopen() {
     let f = Fixture::new();
-    let mut s = State::from_root(f.0.clone());
-    s.create_canvas_note("工作", None);
-    let left = s.create_at(60., 160.);
-    s.editor.active.core.insert_text("左侧");
-    crate::doc_editor::sync_to_state(&mut s);
-    let right = s.create_at(580., 160.);
-    s.editor.active.core.insert_text("右侧");
-    crate::doc_editor::sync_to_state(&mut s);
-    s.finish_edit();
-    let mut rt = runtime(s, (1420., 1046.));
-    let start = rt.state.block_mut(&right).unwrap().x;
-    let delta = rt.state.block_mut(&left).unwrap().x - start + 30.;
-    let depth = rt.state.undo.len();
-    rt.physical_input(rune::PhysicalInput::Modifiers(Mods { shift: true, ..Default::default() }));
-    drag_key(&mut rt, &format!("move-edge-top-{right}"), delta, 5.);
-    rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
-    assert_eq!(rt.state.note().unwrap().blocks.len(), 1);
-    assert_eq!(rt.state.undo.len(), depth + 1);
-    command(&mut rt, 'z', false);
-    assert_eq!(rt.state.block_mut(&right).unwrap().x, start);
-    assert_eq!(embedded_text(&rt.state, &right), "右侧");
-    assert_eq!(embedded_text(&rt.state, &left), "左侧");
+    let mut rt = runtime(State::from_root(f.0.clone()), (1280., 943.));
+    rt.frame(1.);
+    let [x, y, _, _] = rect(&rt, "board-surface");
+    let scene = |rt: &Runtime<State>| rt.state.note().unwrap().board.clone().unwrap();
+    let draw = |rt: &mut Runtime<State>, a: f32, b: f32, c: f32, d: f32| {
+        rt.pointer_down(x + a, y + b);
+        rt.frame(0.02);
+        rt.pointer_move(x + c, y + d);
+        rt.frame(0.02);
+        rt.pointer_up(x + c, y + d);
+        rt.frame(0.02);
+    };
+    tap(&mut rt, "tool-r");
+    draw(&mut rt, 150., 210., 310., 300.);
+    assert_eq!(scene(&rt).items.len(), 1);
+    tap(&mut rt, "ink-2");
+    tap(&mut rt, "board-fill");
+    let rectangle = scene(&rt);
+    draw(&mut rt, 220., 250., 270., 350.);
+    assert_ne!(scene(&rt), rectangle);
+    tap(&mut rt, "board-undo");
+    assert_eq!(scene(&rt), rectangle);
+    tap(&mut rt, "board-redo");
+    press(&mut rt, Key::Escape);
+    tap(&mut rt, "tool-t");
+    draw(&mut rt, 450., 220., 450., 220.);
+    assert!(rt.find("board-text").is_some());
+    type_text(&mut rt, "沿河散步");
+    press(&mut rt, Key::Enter);
+    assert_eq!(scene(&rt).items[1].text, "沿河散步");
+    tap(&mut rt, "tool-p");
+    draw(&mut rt, 220., 480., 400., 620.);
+    assert_eq!(scene(&rt).items.len(), 3);
+    tap(&mut rt, "tool-e");
+    draw(&mut rt, 310., 540., 310., 570.);
+    assert_eq!(scene(&rt).items.len(), 2);
+    tap(&mut rt, "zoom-in");
+    let saved = scene(&rt);
+    let svg = saved.svg();
+    assert!(svg.contains("<polygon") && svg.contains("沿河散步</text>"));
+    let board = rt.state.current.clone();
+    rt.update(|s, _| { s.create_doc_note("工作", None); });
+    assert_eq!(rt.state.mode, WorkspaceMode::Document);
+    rt.update(|s, _| s.select_note(&board));
+    assert_eq!(scene(&rt), saved);
+    // Run the same edit flush and library save as the window close handler.
+    rt.update(|s, _| {
+        s.finish_edit();
+        s.save();
+        assert!(!s.document_save_failed);
+    });
+    drop(rt);
+    let reopened = State::from_root(f.0.clone());
+    assert_eq!(reopened.current, board);
+    assert_eq!(reopened.note().unwrap().board.as_ref(), Some(&saved));
 }

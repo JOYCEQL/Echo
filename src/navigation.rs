@@ -2,6 +2,7 @@
 use crate::{
     icons::*,
     model::{NavDrag, PageMenu, RenameTarget, State},
+    tokens::{control, radius, text, weight},
     ui::{c, label},
 };
 use rune::{Cursor, El, Phase, PopupItem, PopupMenu, ScrollSpec, Transition, Tx, col, el, row};
@@ -9,14 +10,14 @@ use rune::{Cursor, El, Phase, PopupItem, PopupMenu, ScrollSpec, Transition, Tx, 
 pub const RAIL_WIDTH: f32 = 168.;
 pub(crate) const RAIL_INSET: f32 = 14.;
 pub(crate) const ROW_GAP: f32 = 1.;
-pub(crate) const ROW_RADIUS: f32 = 9.;
+pub(crate) const ROW_RADIUS: f32 = radius::MD;
 const LIST_TOP: f32 = 6.;
 // Shared page-navigation grid: disclosure gutter, marker and title stay aligned.
 pub const PAGE_GUTTER: f32 = 10.;
 pub const PAGE_ROW_PADDING: f32 = 16.;
 pub const PAGE_DISCLOSURE: f32 = 12.;
 pub const PAGE_GAP: f32 = 2.;
-pub const PAGE_MARKER: f32 = 18.;
+pub const PAGE_MARKER: f32 = control::ICON_LG;
 pub const PAGE_TITLE_GAP: f32 = 10.;
 pub const PAGE_ROW_HEIGHT: f32 = 30.;
 pub const PAGE_ROW_PITCH: f32 = PAGE_ROW_HEIGHT + ROW_GAP;
@@ -31,14 +32,14 @@ pub fn page_marker(s: &State, note: &crate::model::Note, has_children: bool) -> 
         crate::notebook_icons::page_icon(format, PAGE_MARKER, ink)
     };
     el().size(PAGE_MARKER, PAGE_MARKER).center().inert().child(marker)
-        .help(s.tr(if document { "结构化文档" } else { "自由画布" }))
+        .help(s.tr(if document { "结构化文档" } else { "白板" }))
 }
 
-pub(crate) const RAIL_GLYPH_SIZE: f32 = 18.;
+pub(crate) const RAIL_GLYPH_SIZE: f32 = control::ICON_LG;
 
 pub(crate) fn rail_row(key: &str) -> El {
     row().key(key).w_full().h(PAGE_ROW_HEIGHT)
-        .px(7.).gap(PAGE_TITLE_GAP).radius(ROW_RADIUS).center_y()
+        .px(8.).gap(PAGE_TITLE_GAP).radius(ROW_RADIUS).center_y()
 }
 
 pub(crate) fn rail_action(key: &str, title: &str) -> El {
@@ -48,13 +49,13 @@ fn rail_button(s: &State, key: &str, title: &str, glyph: &'static rune::Icon) ->
     rail_action(key, title).cursor(Cursor::Pointer).focusable(true).role("button")
         .hover(crate::ui::nav_hover(s))
         .child(ico(glyph, RAIL_GLYPH_SIZE).key(format!("{key}-glyph")).color(c(crate::ui::nav_icon(s.theme()))))
-        .child(label(title, 13., 430., crate::ui::nav_label(s, false)).key(format!("{key}-label")).truncate())
+        .child(label(title, text::BASE, weight::REGULAR, crate::ui::nav_label(s, false)).key(format!("{key}-label")).truncate())
 }
 pub fn search_button(s: &State) -> El {
-    el().key("open-search").size(28., 28.).radius(7.).center()
+    el().key("open-search").size(control::ICON_BTN_MD, control::ICON_BTN_MD).radius(radius::SM).center()
         .cursor(Cursor::Pointer).focusable(true).role("button")
         .label(s.tr("搜索笔记 · ⌘K")).hover(crate::ui::nav_hover(s))
-        .child(ico(&SEARCH, RAIL_GLYPH_SIZE).color(c(crate::ui::nav_icon(s.theme()))))
+        .child(ico(&SEARCH, control::ICON_MD).color(c(crate::ui::nav_icon(s.theme()))))
         .help(s.tr("搜索标题或正文…"))
         .on_press_tx(crate::library_ui::open_search)
 }
@@ -66,11 +67,11 @@ fn pages_header(s: &State) -> El {
         let tip = s.tr(if stacked { "切换到三栏布局" } else { "切换到两栏布局" });
         header = header
             .child(if stacked { el().grow(1.) } else {
-                label(s.tr("笔记"), 13., 570., crate::ui::nav_ink(s))
+                label(s.tr("笔记"), text::BASE, weight::SEMIBOLD, crate::ui::nav_ink(s))
                     .key("notes-heading").grow(1.).min_w(0.).truncate()
             })
             .child(search_button(s))
-            .child(el().key("toggle-layout").size(28., 28.).radius(7.).center()
+            .child(el().key("toggle-layout").size(control::ICON_BTN_MD, control::ICON_BTN_MD).radius(radius::SM).center()
                 .cursor(Cursor::Pointer).focusable(true).role("button")
                 .label(tip).help(tip).hover(crate::ui::nav_hover(s))
                 .child(crate::notebook_icons::layout_switch(s.theme(), stacked))
@@ -80,11 +81,11 @@ fn pages_header(s: &State) -> El {
     header
 }
 pub fn sidebar_toggle(s: &State) -> El {
-    el().key("toggle-sidebar").size(28., 28.).radius(7.).center()
+    el().key("toggle-sidebar").size(control::ICON_BTN_MD, control::ICON_BTN_MD).radius(radius::SM).center()
         .cursor(Cursor::Pointer).focusable(true).role("button")
         .label(if s.sidebar_collapsed { s.tr("展开侧边栏 · ⌘\\") } else { s.tr("收起侧边栏 · ⌘\\") })
         .hover(crate::ui::nav_hover(s))
-        .child(ico(&SIDEBAR_LEFT, RAIL_GLYPH_SIZE).color(c(crate::ui::nav_icon(s.theme()))))
+        .child(ico(&SIDEBAR_LEFT, control::ICON_MD).color(c(crate::ui::nav_icon(s.theme()))))
         .keeps_text_selection()
         .on_press_tx(|s: &mut State, tx| { s.toggle_sidebar(); tx.animated(); })
 }
@@ -113,7 +114,7 @@ fn space_item(s: &State, i: usize, item_width: f32) -> El {
     }
     let ink = crate::ui::nav_label(s, active);
     let mut item = rail_row(&format!("book-{i}")).w(item_width)
-        .pl(if s.pane_widths.stacked { PAGE_ROW_PADDING } else { 7. })
+        .pl(if s.pane_widths.stacked { PAGE_ROW_PADDING } else { 8. })
         .instant_changes()
         .motion(rune::Spring::NONE)
         .cursor(Cursor::Pointer)
@@ -126,7 +127,7 @@ fn space_item(s: &State, i: usize, item_width: f32) -> El {
         .hover(if active { rune::Color::TRANSPARENT } else { crate::ui::nav_hover(s) })
         .opacity(if dragging { 0.4 } else { 1. })
         .child(crate::notebook_icons::space(s.theme()).key(format!("book-icon-{i}")))
-        .child(label(s.book_name(&book), 13., if active { 500. } else { 430. }, ink)
+        .child(label(s.book_name(&book), text::BASE, if active { weight::MEDIUM } else { weight::REGULAR }, ink)
             .key(format!("book-label-{i}")).grow(1.).min_w(0.).truncate())
         .on_drawn_layout_tx(move |s: &mut State, r, tx| {
             s.nav_row_rects.insert(format!("book:{layout_book}"), r);
@@ -263,22 +264,22 @@ fn footer(s: &State) -> El {
 
 fn section_header(s: &State, key: &str, title: &str, action: El) -> El {
     row().w_full().h(28.).pl(PAGE_GUTTER + PAGE_ROW_PADDING).pr(12.).center_y()
-        .child(label(title, 12., 560., crate::ui::nav_muted(s)).key(key).grow(1.))
+        .child(label(title, text::SM, weight::SEMIBOLD, crate::ui::nav_muted(s)).key(key).grow(1.))
         .child(action)
 }
 
 /// Reserve whole rows for spaces. Long lists scroll above the divider.
 pub fn stacked(s: &State, width: f32, height: f32) -> El {
-    let add = |key: &str, tip: &str| el().key(key).size(24., 24.).center().radius(6.)
+    let add = |key: &str, tip: &str| el().key(key).size(control::ICON_BTN_SM, control::ICON_BTN_SM).center().radius(radius::SM)
         .cursor(Cursor::Pointer).role("button").focusable(true).label(tip).help(tip)
         .hover(crate::ui::nav_hover(s))
-        .child(ico(&PLUS, 16.).color(c(crate::ui::nav_muted(s))));
+        .child(ico(&PLUS, control::ICON_SM).color(c(crate::ui::nav_muted(s))));
     let mut sidebar = col().key("sidebar").size(width, height)
         .child(pages_header(s))
         .child(section_header(s, "spaces-heading", s.tr("空间"),
             add("new-notebook", s.tr("新建空间")).on_press_tx(crate::library_ui::open_new_notebook)).mt(8.));
     if s.book_order.is_empty() {
-        sidebar = sidebar.child(label(s.tr("创建空间，开始记录"), 13., 400., crate::ui::nav_muted(s))
+        sidebar = sidebar.child(label(s.tr("创建空间，开始记录"), text::BASE, weight::REGULAR, crate::ui::nav_muted(s))
             .ml(PAGE_GUTTER + PAGE_ROW_PADDING).mt(8.).grow(1.));
     } else {
         let max_rows = ((height * 0.36 + ROW_GAP) / PAGE_ROW_PITCH).floor().max(1.);
@@ -296,7 +297,7 @@ pub fn stacked(s: &State, width: f32, height: f32) -> El {
                     })))
                 .child(notes(s, width, height)));
     }
-    col().child(sidebar.child(col().w_full().px(PAGE_GUTTER + PAGE_ROW_PADDING - 7.).child(footer(s))))
+    col().child(sidebar.child(col().w_full().px(PAGE_GUTTER + PAGE_ROW_PADDING - 8.).child(footer(s))))
 }
 pub fn rail(s: &State, width: f32, height: f32) -> El {
     col()
@@ -313,14 +314,17 @@ pub fn rail(s: &State, width: f32, height: f32) -> El {
 
 pub fn pages(s: &State, width: f32, height: f32) -> El {
     if s.book_order.is_empty() {
-        return col().key("note-list").size(width,height).gap(16.)
+        return col().key("note-list").size(width,height).gap(12.)
             .child(pages_header(s))
-            .child(label(s.tr("创建空间，开始记录"),13.,400.,crate::ui::nav_muted(s)).wrap())
-            .child(row().key("empty-new-notebook").h(36.).gap(8.).center_y().role("button").focusable(true)
-                .cursor(Cursor::Pointer).label(s.tr("新建空间"))
-                .child(ico(&PLUS,16.).color(c(crate::ui::nav_muted(s))))
-                .child(label(s.tr("新建空间"),13.,500.,crate::ui::nav_ink(s)))
-                .on_press_tx(crate::library_ui::open_new_notebook));
+            .child(col().w_full().px(PAGE_GUTTER + PAGE_ROW_PADDING).gap(12.)
+                .child(label(s.tr("创建空间，开始记录"), text::BASE, weight::REGULAR, crate::ui::nav_muted(s)).wrap())
+                .child(row().key("empty-new-notebook").h(control::BTN_MD_H).px(control::BTN_MD_PX).gap(control::BTN_MD_GAP)
+                    .radius(radius::MD).center_y().role("button").focusable(true)
+                    .hover(crate::ui::nav_hover(s))
+                    .cursor(Cursor::Pointer).label(s.tr("新建空间"))
+                    .child(ico(&PLUS, control::ICON_MD).color(c(crate::ui::nav_muted(s))))
+                    .child(label(s.tr("新建空间"), text::BASE, weight::MEDIUM, crate::ui::nav_ink(s)))
+                    .on_press_tx(crate::library_ui::open_new_notebook)));
     }
     col().key("note-list").size(width, height)
         .child(pages_header(s))
@@ -443,21 +447,32 @@ pub(crate) fn page_menu_popover(s: &State, w: f32, h: f32) -> Option<El> {
 
     let export = {
         let id = id.clone();
-        crate::overlays::menu_item(s, "page-opt-export", s.tr("导出 Markdown"), &DOWNLOAD, true, false)
+        let board = note.format == crate::doc_core::NoteFormat::Whiteboard;
+        let (title, kind, extension) = if board { ("导出 SVG", "SVG", "svg") } else { ("导出 Markdown", "Markdown", "md") };
+        crate::overlays::menu_item(s, "page-opt-export", s.tr(title), &DOWNLOAD, true, false)
             .on_press_tx(move |s: &mut State, tx| {
                 s.page_menu = None;
                 s.select_note(&id);
+                if s.document_save_failed || s.current != id { return; }
                 let Some(note) = s.note() else { return };
                 let options = rune::FileDialogOptions {
-                    title: s.tr("导出 Markdown").into(),
-                    file_name: Some(format!("{}.md", note.title)),
+                    title: s.tr(title).into(),
+                    file_name: Some(format!("{}.{extension}", note.title)),
                     ..Default::default()
-                }
-                .filter("Markdown", &["md"]);
-                tx.save_file(options, |s: &mut State, result, _| match result {
-                    Ok(Some(path)) => s.export_markdown(&path),
-                    Err(err) => s.message = Some(format!("{}: {err}", s.tr("无法导出 Markdown"))),
-                    _ => {}
+                }.filter(kind, &[extension]);
+                let svg = note.board.as_ref().map(crate::board::Scene::svg);
+                tx.save_file(options, move |s: &mut State, result, _| {
+                    let error = s.tr(if board { "无法导出 SVG" } else { "无法导出 Markdown" });
+                    match result {
+                        Ok(Some(path)) => if let Some(data) = &svg {
+                            s.message = Some(match std::fs::write(&path, data) {
+                                Ok(()) => format!("{} {}", s.tr("已导出"), path.display()),
+                                Err(err) => format!("{error}: {err}"),
+                            });
+                        } else { s.export_markdown(&path) },
+                        Err(err) => s.message = Some(format!("{error}: {err}")),
+                        _ => {}
+                    }
                 });
                 tx.instant();
             })
@@ -532,18 +547,18 @@ pub(crate) fn page_menu_popover(s: &State, w: f32, h: f32) -> Option<El> {
         .key("page-menu-popover")
         .absolute(x, y)
         .w(PANEL_W)
-        .padding(7.)
-        .gap(3.)
+        .padding(control::MENU_PADDING)
+        .gap(control::MENU_GAP)
         .role("menu")
         .label(s.tr("页面选项"))
         .focus_group()
-        .child(col().w_full().gap(2.).child(new_child).child(rename).child(export))
+        .child(col().w_full().gap(control::MENU_GAP).child(new_child).child(rename).child(export))
         .child(crate::overlays::menu_divider(s))
         .child(order_group)
         .child(crate::overlays::menu_divider(s))
         .child(trash);
 
-    let panel = crate::overlays::popover_surface(s, body, 13.).modal_tx(true, close_page_menu);
+    let panel = crate::overlays::popover_surface(s, body, radius::XL).modal_tx(true, close_page_menu);
     Some(
         el().key("page-menu-layer")
             .transition(Transition::identity())

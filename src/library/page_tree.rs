@@ -1,7 +1,8 @@
-//! Shared page navigation for both document and canvas hosts.
+//! Shared page navigation for both documents and whiteboards.
 use crate::{
     icons::*,
     model::{NavDrag, Note, RenameTarget, State},
+    tokens::{control, radius, text, weight},
     ui::{c, label, rename_input},
 };
 use rune::{Cursor, El, Phase, col, el, row};
@@ -83,8 +84,8 @@ pub(crate) fn render_nav_drag_ghost(
             )
             .size(ghost_width, 52.)
             .px(12.)
-            .gap(9.)
-            .radius(10.)
+            .gap(8.)
+            .radius(radius::LG)
             .center_y()
             .fill(
                 c(s.theme()
@@ -102,9 +103,9 @@ pub(crate) fn render_nav_drag_ghost(
                 col()
                     .grow(1.)
                     .min_w(0.)
-                    .gap(3.)
-                    .child(label(title, 13., 540., ink).truncate())
-                    .child(label(hint, 11., 450., muted).truncate()),
+                    .gap(2.)
+                    .child(label(title, text::BASE, weight::MEDIUM, ink).truncate())
+                    .child(label(hint, text::XS, weight::REGULAR, muted).truncate()),
             ),
     )
 }
@@ -288,7 +289,7 @@ fn render_page_row(s: &State, note: &Note, meta: &PageRow, width: f32) -> El {
                     } else {
                         &CHEVRON_RIGHT
                     },
-                    11.5,
+                    control::ICON_XS,
                 )
                 .color(c(subtle)),
             )
@@ -356,8 +357,8 @@ fn render_page_row(s: &State, note: &Note, meta: &PageRow, width: f32) -> El {
                     } else {
                         &note.title
                     },
-                    13.,
-                    if active { 500. } else { 430. },
+                    text::BASE,
+                    if active { weight::MEDIUM } else { weight::REGULAR },
                     ink,
                 )
                 .truncate()
@@ -453,8 +454,8 @@ fn render_page_row(s: &State, note: &Note, meta: &PageRow, width: f32) -> El {
             .is_some_and(|m| m.note_id == id);
         let mut more_btn = el()
             .key(more_key)
-            .size(28., 28.)
-            .radius(5.)
+            .size(control::ICON_BTN_SM, control::ICON_BTN_SM)
+            .radius(radius::SM)
             .center()
             .cursor(Cursor::Pointer)
             .focusable(true)
@@ -468,7 +469,7 @@ fn render_page_row(s: &State, note: &Note, meta: &PageRow, width: f32) -> El {
                 rune::Color::TRANSPARENT
             })
             .hover(crate::ui::nav_hover(s))
-            .child(ico(&MORE_HORIZONTAL, 14.).color(c(if menu_open { ink } else { muted })))
+            .child(ico(&MORE_HORIZONTAL, control::ICON_SM).color(c(if menu_open { ink } else { muted })))
             .on_press_tx(move |s: &mut State, tx| {
                 let Some(r) = s.nav_row_rects.get(&format!("note:{more_id}")).copied() else {
                     return;

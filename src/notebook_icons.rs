@@ -20,13 +20,13 @@ pub fn space(theme: Theme) -> El {
 
 pub fn layout_switch(theme: Theme, stacked: bool) -> El {
     let glyph = if stacked { glyph!("three-columns", 18.) } else { glyph!("two-columns", 18.) };
-    ico(glyph, 18.).color(c(crate::ui::nav_icon(theme))).inert()
+    ico(glyph, crate::tokens::control::ICON_MD).color(c(crate::ui::nav_icon(theme))).inert()
 }
 
 pub fn page_icon(format: NoteFormat, size: f32, color: u32) -> El {
     let glyph = match format {
         NoteFormat::Document => glyph!("document", 24.),
-        NoteFormat::Canvas => glyph!("canvas", 24.),
+        NoteFormat::Whiteboard => glyph!("whiteboard", 24.),
     };
     ico(glyph, size).color(c(color)).inert()
 }

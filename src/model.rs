@@ -6,33 +6,33 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const CANVAS_MAX_ZOOM: f32 = 2.5;
+
 
 pub use crate::identity::{now, uid};
-pub use crate::library_data::{Block, Kind, Note};
+pub use crate::library_data::Note;
 #[cfg(test)]
 use crate::library_data::BOOKS;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkspaceMode {
-    Canvas,
+    Whiteboard,
     Document,
 }
 impl WorkspaceMode {
     pub fn from_format(format: NoteFormat) -> Self {
         match format {
             NoteFormat::Document => Self::Document,
-            NoteFormat::Canvas => Self::Canvas,
+            NoteFormat::Whiteboard => Self::Whiteboard,
         }
     }
     pub fn key(self) -> &'static str {
         match self {
-            Self::Canvas => "canvas",
+            Self::Whiteboard => "whiteboard",
             Self::Document => "document",
         }
     }
     pub fn name(self) -> &'static str {
         match self {
-            Self::Canvas => "自由画布",
+            Self::Whiteboard => "白板",
             Self::Document => "结构化文档",
         }
     }
@@ -93,7 +93,6 @@ pub enum NavDrag {
 enum SettingsReturnFocus {
     Native(String),
     Editor {
-        card: Option<String>,
         cell: Option<(u64, usize, usize)>,
     },
 }
@@ -122,10 +121,7 @@ pub struct State {
     pub notes: Vec<Note>,
     pub current: String,
     pub book: String,
-    pub selected: Option<String>,
-    // A blank click is an input position, persisted only after meaningful input.
-    pub draft: Option<String>,
-    pub hovered: Option<String>,
+    pub board: crate::board::Controller,
     pub scroll_pos: std::rc::Rc<std::cell::Cell<rune::ScrollPos>>,
     pub pending_scroll: Option<[f32; 2]>,
 
@@ -137,9 +133,6 @@ pub struct State {
     pub page_icons: crate::page_icons::PageIcons,
     pending_images: std::cell::RefCell<HashMap<[u8; 32], Image>>,
     pub display_scale: std::cell::Cell<f32>,
-    pub drag_start: [f32; 4],
-    canvas_gesture_history: Option<Vec<std::sync::Arc<Note>>>,
-    pub drag_bounds: [f32; 4],
     pub undo: Vec<Vec<std::sync::Arc<Note>>>,
     pub redo: Vec<Vec<std::sync::Arc<Note>>>,
     pub ui_scale: std::cell::Cell<f32>,
@@ -157,7 +150,6 @@ pub struct State {
     pub system_dark: std::cell::Cell<bool>,
     pub message: Option<String>,
     pub clock: f64,
-    pub arrange_anim_until: Option<f64>,
     pub mode: WorkspaceMode,
     pub tree_expanded: std::collections::HashSet<String>,
     doc_outlines: std::collections::BTreeSet<String>,
@@ -169,9 +161,6 @@ pub struct State {
     pub nav_drag: Option<NavDrag>,
     pub nav_row_rects: HashMap<String, [f32; 4]>,
     pub just_dragged_nav: bool,
-    pub canvas_viewport_rect: Option<[f32; 4]>,
-    pub canvas_visible: std::collections::HashSet<String>,
-    pub canvas_scroll_observed: Option<rune::ScrollPos>,
     pub window_waker: Option<rune::Waker>,
 }
 impl Drop for State {
@@ -223,12 +212,6 @@ impl State {
             WorkspaceMode::from_format(n.format)
         });
         let book = n.map(|n| n.notebook.clone()).unwrap_or_default();
-        let selected = None;
-        let pan = if mode == WorkspaceMode::Document {
-            [0., 0.]
-        } else {
-            n.map(|n| n.pan).unwrap_or([0., 0.])
-        };
         let sidebar_material = match store.preference("sidebar_material_light") {
             None => crate::material::Settings::default(),
             Some(raw) => {
@@ -309,11 +292,9 @@ impl State {
             notes,
             current,
             book,
-            selected,
-            draft: None,
-            hovered: None,
+            board: Default::default(),
             scroll_pos: std::rc::Rc::new(std::cell::Cell::new(rune::ScrollPos::default())),
-            pending_scroll: Some(pan),
+            pending_scroll: Some([0., 0.]),
 
             query: TextEdit::new(""),
             search_open: false,
@@ -323,9 +304,6 @@ impl State {
             page_icons: Default::default(),
             pending_images: Default::default(),
             display_scale: std::cell::Cell::new(1.),
-            drag_start: [0.; 4],
-            canvas_gesture_history: None,
-            drag_bounds: [0.; 4],
             undo: vec![],
             redo: vec![],
             ui_scale: std::cell::Cell::new(1.),
@@ -345,7 +323,6 @@ impl State {
             clock: 0.,
             pending_document_save: None,
             document_save_failed: false,
-            arrange_anim_until: None,
             mode,
             tree_expanded,
             doc_outlines,
@@ -355,11 +332,11 @@ impl State {
             nav_drag: None,
             nav_row_rects: HashMap::new(),
             just_dragged_nav: false,
-            canvas_viewport_rect: None,
-            canvas_visible: Default::default(),
-            canvas_scroll_observed: None,
             window_waker: None,
         };
+        if state.book.is_empty() && let Some(first) = state.book_order.first() {
+            state.book.clone_from(first);
+        }
         state.ensure_selected_note();
         state.rebuild_editors();
         state.load_active_doc_session(false);
@@ -380,7 +357,7 @@ impl State {
     pub fn active_format(&self) -> crate::doc_core::NoteFormat {
         match self.mode {
             WorkspaceMode::Document => crate::doc_core::NoteFormat::Document,
-            WorkspaceMode::Canvas => crate::doc_core::NoteFormat::Canvas,
+            WorkspaceMode::Whiteboard => crate::doc_core::NoteFormat::Whiteboard,
         }
     }
     #[cfg(test)]
@@ -427,8 +404,7 @@ impl State {
                 preview,
                 stamp: "刚刚".into(),
                 updated: base_ts - idx as i64,
-                blocks: Vec::new(),
-                zoom: 1.,
+                board: None,
                 pan: [0., 0.],
                 editor_version: 7,
                 format: NoteFormat::Document,
@@ -551,8 +527,6 @@ impl State {
         self.redo.clear();
         self.nav_drag = None;
         self.nav_focus = None;
-        self.selected = None;
-        self.hovered = None;
         self.tree_expanded.remove(&format!("book:{book}"));
         self.ensure_selected_note();
         self.pending_scroll = Some(self.note().map(|n| n.pan).unwrap_or([0., 0.]));
@@ -820,8 +794,6 @@ impl State {
         self.remember();
         self.notes
             .retain(|n| !(n.notebook == "回收站" && format.is_none_or(|f| n.format == f)));
-        self.selected = None;
-        self.hovered = None;
         self.ensure_selected_note();
         self.rebuild_editors();
         self.load_active_doc_session(false);
@@ -841,8 +813,6 @@ impl State {
         self.remember();
         self.notes.retain(|n| n.id != id);
 
-        self.selected = None;
-        self.hovered = None;
         self.ensure_selected_note();
         self.rebuild_editors();
         self.load_active_doc_session(false);
@@ -928,10 +898,8 @@ impl State {
     pub fn open_settings(&mut self, tx: &mut rune::Tx) {
         self.doc_options_open = false;
         self.page_menu = None;
-        self.arrange_anim_until = None;
         self.settings_return_focus = if self.editor.active.focused {
             Some(SettingsReturnFocus::Editor {
-                card: self.editor.canvas_owner().map(str::to_owned),
                 cell: self
                     .editor
                     .active
@@ -956,10 +924,7 @@ impl State {
         tx.scroll_to_instant("notes-scroll", x, y);
         match self.settings_return_focus.take() {
             Some(SettingsReturnFocus::Native(key)) => tx.focus(key, false),
-            Some(SettingsReturnFocus::Editor { card, cell }) => {
-                if let Some(card) = card {
-                    crate::canvas_document::activate(self, &card);
-                }
+            Some(SettingsReturnFocus::Editor { cell }) => {
                 self.editor.active.focused = true;
                 if let Some((id, r, c)) = cell {
                     crate::doc_tables::begin(self, id, r, c, tx);
@@ -1000,20 +965,9 @@ impl State {
     pub fn note_mut(&mut self) -> Option<&mut Note> {
         self.notes.iter_mut().find(|n| n.id == self.current)
     }
-    pub fn block_mut(&mut self, id: &str) -> Option<&mut Block> {
-        self.note_mut()?.blocks.iter_mut().find(|b| b.id == id)
-    }
     pub fn remember(&mut self) {
         let snapshot = self.history_snapshot(self.undo.last().map(Vec::as_slice));
         self.record_history(snapshot);
-    }
-    pub fn begin_canvas_gesture(&mut self) {
-        self.canvas_gesture_history = Some(self.history_snapshot(self.undo.last().map(Vec::as_slice)));
-    }
-    pub fn end_canvas_gesture(&mut self, changed: bool) {
-        if let Some(snapshot) = self.canvas_gesture_history.take() && changed {
-            self.record_history(snapshot);
-        }
     }
     fn record_history(&mut self, snapshot: Vec<std::sync::Arc<Note>>) {
         self.undo.push(snapshot);
@@ -1033,22 +987,7 @@ impl State {
             .collect();
         self.notes
             .iter()
-            .map(|note| {
-                let clean;
-                let value = if note
-                    .blocks
-                    .iter()
-                    .any(|b| self.draft.as_deref() == Some(&b.id))
-                {
-                    clean = {
-                        let mut n = note.clone();
-                        n.blocks.retain(|b| self.draft.as_deref() != Some(&b.id));
-                        n
-                    };
-                    &clean
-                } else {
-                    note
-                };
+            .map(|value| {
                 if let Some(old) = old
                     .get(value.id.as_str())
                     .filter(|old| old.as_ref() == value)
@@ -1060,27 +999,12 @@ impl State {
             })
             .collect()
     }
-    fn committed_notes(&self) -> Vec<Note> {
-        let mut notes = self.notes.clone();
-        if let Some(id) = &self.draft {
-            for note in &mut notes {
-                note.blocks.retain(|b| &b.id != id);
-            }
-        }
-        notes
-    }
     pub fn save(&mut self) {
-        if self.settings.is_none() && self.pending_scroll.is_none() {
+        if self.mode == WorkspaceMode::Document && self.settings.is_none() && self.pending_scroll.is_none() {
             let offset = self.scroll_pos.get().offset;
-            if let Some(n) = self.note_mut() {
-                n.pan = offset;
-            }
+            if let Some(n) = self.note_mut() { n.pan = offset; }
         }
-        let result = if self.draft.is_some() {
-            self.store.save(&self.committed_notes(), &self.current)
-        } else {
-            self.store.save(&self.notes, &self.current)
-        };
+        let result = self.store.save(&self.notes, &self.current);
         if let Err(e) = result {
             self.message = Some(format!("{}: {e}", self.tr("保存失败")));
             self.document_save_failed = true;
@@ -1096,7 +1020,7 @@ impl State {
         self.document_save_failed = false;
     }
     pub fn document_save_deadline(&self) -> Option<std::time::Instant> {
-        if self.document_save_failed {
+        if self.document_save_failed || self.board.busy() {
             return None;
         }
         self.pending_document_save.map(|(first, last)| {
@@ -1124,12 +1048,7 @@ impl State {
         }
     }
     pub fn start_document_save(&mut self) -> bool {
-        let Some(mut note) = self.note().cloned() else {
-            return false;
-        };
-        if let Some(id) = &self.draft {
-            note.blocks.retain(|b| &b.id != id);
-        }
+        let Some(note) = self.note().cloned() else { return false; };
         if let Err(error) = self.store.save_note_background(note) {
             self.document_save_failed = true;
             self.message = Some(format!("{}: {error}", self.tr("保存失败")));
@@ -1137,18 +1056,6 @@ impl State {
         }
         self.pending_document_save = None;
         true
-    }
-    pub fn save_canvas_geometry(&mut self) {
-        let pan = self.scroll_pos.get().offset;
-        if let Some(n) = self.note_mut() {
-            n.pan = pan;
-            n.updated = now();
-            n.stamp = "刚刚".into();
-        }
-        self.queue_document_save();
-        if !self.store.saving() {
-            self.start_document_save();
-        }
     }
     pub fn changed(&mut self) {
         if let Some(n) = self.note_mut() {
@@ -1159,28 +1066,14 @@ impl State {
     }
     pub fn rebuild_editors(&mut self) {
         self.editor.clear();
-        if self.mode == WorkspaceMode::Canvas {
-            self.editor.active = Default::default();
-            self.canvas_visible.clear();
-            self.canvas_scroll_observed = None;
-            let size = self
-                .canvas_viewport_rect
-                .map(|r| [r[2], r[3]])
-                .unwrap_or([1280., 943.]);
-            let offset = self.pending_scroll.unwrap_or(self.scroll_pos.get().offset);
-            crate::canvas_document::refresh_visible(self, size, offset);
-        }
+        self.board = Default::default();
     }
-
-    #[allow(dead_code)]
-
     pub fn toggle_tree(&mut self, key: &str) {
         if !self.tree_expanded.remove(key) {
             self.tree_expanded.insert(key.to_owned());
         }
     }
     pub fn create_doc_note(&mut self, book: &str, parent_id: Option<String>) -> String {
-        self.arrange_anim_until = None;
         self.finish_edit();
         if self.document_save_failed {
             return String::new();
@@ -1193,8 +1086,6 @@ impl State {
         };
         self.remember();
         self.mode = WorkspaceMode::Document;
-        self.selected = None;
-        self.hovered = None;
         self.tree_expanded.insert(format!("book:{book}"));
         if let Some(pid) = &parent_id {
             self.tree_expanded.insert(pid.clone());
@@ -1210,8 +1101,7 @@ impl State {
             preview: self.tr("开始输入正文…").into(),
             stamp: "刚刚".into(),
             updated: now(),
-            blocks: Vec::new(),
-            zoom: 1.,
+            board: None,
             pan: [0., 0.],
             editor_version: 7,
             format: crate::doc_core::NoteFormat::Document,
@@ -1266,39 +1156,6 @@ impl State {
         }
         chain.reverse();
         chain
-    }
-    #[allow(dead_code)]
-    pub fn delete_block(&mut self, id: &str) {
-        self.finish_edit();
-        self.remember();
-        if let Some(n) = self.note_mut() {
-            n.blocks.retain(|b| b.id != id);
-        }
-
-        self.changed();
-    }
-    pub fn mount_editor(&mut self, b: &Block) {
-        if self.mode == WorkspaceMode::Canvas && b.is_textual() {
-            self.canvas_visible.insert(b.id.clone());
-            crate::canvas_document::mount(self, b);
-        }
-    }
-
-    pub fn discard_draft(&mut self) {
-        let Some(id) = self.draft.take() else {
-            return;
-        };
-        if let Some(n) = self.note_mut() {
-            n.blocks.retain(|b| b.id != id);
-        }
-        self.editor.remove_card(&id);
-        self.canvas_visible.remove(&id);
-        if self.selected.as_deref() == Some(&id) {
-            self.selected = None;
-        }
-        if self.hovered.as_deref() == Some(&id) {
-            self.hovered = None;
-        }
     }
     pub fn tr(&self, key: &str) -> &'static str {
         self.language.text(key)
@@ -1422,22 +1279,14 @@ impl State {
     }
     pub fn finish_edit(&mut self) {
         self.end_rename(true);
-        if crate::canvas_document::enabled(self) {
+        if self.mode == WorkspaceMode::Document {
             self.editor.active.commit_cell_edit();
             crate::doc_editor::sync_to_state(self);
             self.editor.active.slash = None;
             self.editor.active.popover = None;
             self.editor.active.core.preedit = None;
-            if self.mode == WorkspaceMode::Canvas {
-                self.editor.active.focused = false;
-            }
-        }
-        self.discard_draft();
-        if self.pending_scroll.is_none() && self.mode == WorkspaceMode::Canvas {
-            let offset = self.scroll_pos.get().offset;
-            if let Some(note) = self.note_mut() {
-                note.pan = offset;
-            }
+        } else {
+            crate::board::finish(self);
         }
         if self.note().is_some() {
             self.save_current_document();
@@ -1446,242 +1295,9 @@ impl State {
             self.message = Some(format!("{}: {error}", self.tr("保存失败")));
         }
     }
-    pub fn edit(&mut self, id: &str) {
-        if self
-            .note()
-            .is_some_and(|n| n.blocks.iter().any(|b| b.id == id && b.is_textual()))
-        {
-            crate::canvas_document::activate(self, id);
-        }
-    }
-    pub fn resize_text_height(&mut self, id: &str, height: f32) -> bool {
-        let Some(old) = self
-            .note()
-            .and_then(|n| n.blocks.iter().find(|b| b.id == id))
-            .cloned()
-        else {
-            return false;
-        };
-        let delta = height - old.h;
-        if delta.abs() < 0.5 {
-            return false;
-        }
-        // Measuring an existing card after opening or zooming must preserve its neighbours' coordinates.
-        let reflow = self.draft.as_deref() != Some(id)
-            && ((self.editor.canvas_owner() == Some(id) && self.editor.active.focused)
-                || (self.canvas_gesture_history.is_some() && self.selected.as_deref() == Some(id)));
-        if let Some(n) = self.note_mut() {
-            for b in &mut n.blocks {
-                if b.id == id {
-                    b.h = height;
-                } else if reflow
-                    && b.y >= old.y + old.h - 1.
-                    && b.x < old.x + old.w
-                    && b.x + b.w > old.x
-                {
-                    b.y = (b.y + delta).max(86.);
-                }
-            }
-        }
-        true
-    }
     pub fn scroll_key(&self) -> String {
         format!("page-viewport-{}", self.current)
     }
-    pub fn zoom_at(&mut self, factor: f32, point: [f32; 2], tx: &mut rune::Tx) {
-        let pos = self.scroll_pos.get().offset;
-        if let Some(n) = self.note_mut() {
-            let old = n.zoom;
-            n.zoom = (old * factor).clamp(0.4, CANVAS_MAX_ZOOM);
-            let k = n.zoom / old;
-            let offset = [
-                (pos[0] + point[0]) * k - point[0],
-                (pos[1] + point[1]) * k - point[1],
-            ];
-            n.pan = [offset[0].max(0.), offset[1].max(0.)];
-            self.pending_scroll = Some([offset[0].max(0.), offset[1].max(0.)]);
-            tx.scroll_to_instant(self.scroll_key(), offset[0], offset[1]);
-        }
-        self.save();
-        tx.instant();
-    }
-    pub fn create_at(&mut self, x: f32, y: f32) -> String {
-        self.arrange_anim_until = None;
-        let mut b = Block::new(
-            Kind::Text,
-            (x - crate::doc_editor::CARD_TEXT_INSET).max(12.),
-            (y - 5.).max(86.),
-            360.,
-            40.,
-            "",
-            "",
-        );
-        b.min_h = 40.;
-        b.structured = true;
-        b.body = crate::file_format::write_document_body(&crate::doc_core::DocDocument::empty())
-            .expect("empty document serializes");
-        let id = b.id.clone();
-        self.mount_editor(&b);
-        crate::canvas_document::activate(self, &id);
-        if let Some(n) = self.note_mut() {
-            n.blocks.push(b);
-        }
-        self.draft = Some(id.clone());
-        id
-    }
-    pub fn visible_canvas_bounds(&self, bounds: [f32; 4]) -> [f32; 4] {
-        let zoom = self.note().map_or(1., |n| n.zoom);
-        let [x, y] = self.scroll_pos.get().offset.map(|v| v / zoom);
-        [bounds[0] + x, bounds[1] + y, bounds[2] + x, bounds[3] + y]
-    }
-    pub fn create_in_canvas(&mut self, x: f32, y: f32, bounds: [f32; 4]) -> String {
-        let bounds = self.visible_canvas_bounds(bounds);
-        let id = self.create_at(x, y);
-        let note = self.note_mut().unwrap();
-        let index = note.blocks.iter().position(|b| b.id == id).unwrap();
-        let left = (x - crate::doc_editor::CARD_TEXT_INSET).max(0.);
-        let width = 360_f32.min((bounds[2] - left).max(150.));
-        let top = (y - 16.).max(crate::canvas::ORIGIN_Y + 8.);
-        let b = &mut note.blocks[index];
-        b.x = left;
-        b.y = top;
-        b.w = width;
-        id
-    }
-    pub fn constrain_resize(&mut self, id: &str) {
-        let [_, _, right, bottom] = self.drag_bounds;
-        let Some(note) = self.note() else { return };
-        let Some(b) = note.blocks.iter().find(|b| b.id == id) else {
-            return;
-        };
-        let max_w = (right - b.x).max(72.);
-        let max_h = (bottom - b.y).max(40.);
-        if let Some(b) = self.block_mut(id) {
-            let scale = (max_w / b.w).min(max_h / b.h).min(1.);
-            if matches!(b.kind, Kind::Image | Kind::Handwritten) {
-                b.w *= scale;
-                b.h *= scale;
-            } else {
-                b.w = b.w.min(max_w);
-                b.min_h = b.min_h.min(max_h);
-                if b.kind == Kind::Shape {
-                    b.h = b.h.min(max_h);
-                }
-            }
-        }
-    }
-    pub fn arrange_blocks(&mut self, viewport_width: f32, tx: &mut rune::Tx) {
-        self.finish_edit();
-        let Some(note) = self.note() else { return };
-        let mut order: Vec<usize> = (0..note.blocks.len()).collect();
-        order.sort_by(|&a, &b| {
-            note.blocks[a]
-                .y
-                .total_cmp(&note.blocks[b].y)
-                .then_with(|| note.blocks[a].x.total_cmp(&note.blocks[b].x))
-        });
-        let right = (viewport_width / note.zoom - 32.).max(32.);
-        let mut positions = Vec::with_capacity(order.len());
-        let (mut x, mut y, mut row_height) = (32., 112., 0_f32);
-        for index in order {
-            let block = &note.blocks[index];
-            if x > 32. && x + block.w > right {
-                x = 32.;
-                y += row_height + 48.;
-                row_height = 0.;
-            }
-            positions.push((index, x, y));
-            x += block.w + 40.;
-            row_height = row_height.max(block.h);
-        }
-        let changed = positions.iter().any(|&(index, x, y)| {
-            let b = &note.blocks[index];
-            (b.x - x).abs() > 0.5 || (b.y - y).abs() > 0.5
-        });
-        if changed {
-            self.remember();
-            let note = self.note_mut().unwrap();
-            for (index, x, y) in positions {
-                note.blocks[index].x = x;
-                note.blocks[index].y = y;
-            }
-            self.arrange_anim_until = Some(self.clock + 0.65);
-            tx.wake_after(std::time::Duration::from_millis(660));
-        }
-        self.selected = None;
-        self.hovered = None;
-        self.pending_scroll = None;
-        tx.blur();
-        tx.scroll_to_with(self.scroll_key(), 0., 0., rune::Spring::new(0.42, 0.));
-        if changed {
-            self.changed();
-        } else {
-            self.save();
-        }
-        tx.animated();
-    }
-    pub fn merge_containers(&mut self, source: &str, target: &str) {
-        if source == target {
-            return;
-        }
-        self.finish_edit();
-        if self.document_save_failed {
-            return;
-        }
-        let Some(note) = self.note() else {
-            return;
-        };
-        let (Some(src), Some(dst)) = (
-            note.blocks.iter().find(|b| b.id == source),
-            note.blocks.iter().find(|b| b.id == target),
-        ) else {
-            return;
-        };
-        if !src.is_textual() || !dst.is_textual() {
-            return;
-        }
-        let merged = (|| -> Result<String, String> {
-            let mut doc = crate::file_format::card_document(dst)?;
-            let mut extra = crate::file_format::card_document(src)?.blocks;
-            fn append_ids(blocks: &mut [crate::doc_core::DocBlock], next: &mut u64) {
-                for b in blocks {
-                    b.id = *next;
-                    *next += 1;
-                    append_ids(&mut b.children, next);
-                }
-            }
-            append_ids(&mut extra, &mut doc.next_id);
-            doc.blocks.extend(extra);
-            crate::file_format::write_document_body(&doc)
-        })();
-        let body = match merged {
-            Ok(body) => body,
-            Err(error) => {
-                self.message = Some(format!("无法合并卡片：{error}"));
-                return;
-            }
-        };
-        if self.canvas_gesture_history.is_some() {
-            self.end_canvas_gesture(true);
-        } else {
-            self.remember();
-        }
-        let card = self.block_mut(target).expect("merge target exists");
-        card.body = body;
-        card.structured = true;
-        card.kind = Kind::Text;
-        card.title.clear();
-        card.body_html.clear();
-        card.table = None;
-        self.note_mut()
-            .expect("active canvas")
-            .blocks
-            .retain(|b| b.id != source);
-        self.rebuild_editors();
-        self.edit(target);
-        self.changed();
-    }
-
     pub fn select_note(&mut self, id: &str) {
         self.finish_edit();
         if self.document_save_failed {
@@ -1708,7 +1324,7 @@ impl State {
         if self.document_save_failed {
             return Err(self.tr("保存失败").into());
         }
-        imported.extend(self.committed_notes());
+        imported.extend(self.notes.iter().cloned());
         self.store.save_with_preferences(&imported, &selected, &[("selected_book", book)])?;
         self.remember();
         self.notes = imported;
@@ -1723,18 +1339,11 @@ impl State {
         self.book = existing.notebook.clone();
         self.mode = WorkspaceMode::from_format(existing.format);
         self.nav_focus = Some(format!("note:{id}"));
-        self.arrange_anim_until = None;
         self.tree_expanded.insert(format!("book:{}", self.book));
         if let Some(pid) = existing.parent_id.clone() {
             self.tree_expanded.insert(pid);
         }
-        self.pending_scroll = Some(if self.mode == WorkspaceMode::Canvas {
-            existing.pan
-        } else {
-            [0., 0.]
-        });
-        self.hovered = None;
-        self.selected = None;
+        self.pending_scroll = Some([0., 0.]);
         self.doc_options_open = false;
         self.page_menu = None;
         self.rebuild_editors();
@@ -1760,8 +1369,6 @@ impl State {
             self.book = book.into();
             self.current.clear();
             self.mode = WorkspaceMode::Document;
-            self.selected = None;
-            self.hovered = None;
             self.doc_options_open = false;
             self.page_menu = None;
             self.pending_scroll = Some([0., 0.]);
@@ -1782,20 +1389,20 @@ impl State {
         if self.mode == WorkspaceMode::Document {
             self.create_doc_note(&book, None);
         } else {
-            self.create_canvas_note(&book, None);
+            self.create_board(&book, None);
         }
     }
-    pub fn create_canvas_note(&mut self, book: &str, parent_id: Option<String>) -> String {
-        self.arrange_anim_until = None;
+    pub fn create_board(&mut self, book: &str, parent_id: Option<String>) -> String {
         self.finish_edit();
         if self.document_save_failed {
             return String::new();
         }
         self.remember();
-        self.mode = WorkspaceMode::Canvas;
-        self.selected = None;
-        self.hovered = None;
-        self.editor.active.focused = false;
+        self.mode = WorkspaceMode::Whiteboard;
+        self.tree_expanded.insert(format!("book:{book}"));
+        if let Some(parent) = &parent_id {
+            self.tree_expanded.insert(parent.clone());
+        }
         let book = book.to_owned();
         let note = Note {
             id: uid(),
@@ -1806,11 +1413,10 @@ impl State {
             preview: self.tr("开始记录你的想法").into(),
             stamp: "刚刚".into(),
             updated: now(),
-            blocks: vec![],
-            zoom: 1.,
+            board: Some(Default::default()),
             pan: [0., 0.],
             editor_version: 6,
-            format: crate::doc_core::NoteFormat::Canvas,
+            format: crate::doc_core::NoteFormat::Whiteboard,
             doc: None,
         };
         self.current = note.id.clone();
@@ -1822,123 +1428,6 @@ impl State {
         self.save();
         self.begin_rename(RenameTarget::Note(self.current.clone()));
         self.current.clone()
-    }
-    pub fn add(&mut self, kind: Kind) {
-        if self.note().is_none() {
-            self.new_note();
-        }
-        let anchor = self
-            .editor
-            .canvas_owner()
-            .and_then(|owner| self.note()?.blocks.iter().find(|b| b.id == owner))
-            .map(|b| [b.x, b.y + b.h + 24.]);
-        self.finish_edit();
-        let zoom = self.note().map_or(1., |n| n.zoom);
-        let pos = self.scroll_pos.get().offset;
-        let [insert_x, insert_y] = anchor.unwrap_or([48. + pos[0] / zoom, 130. + pos[1] / zoom]);
-        if kind == Kind::Text {
-            self.create_at(insert_x + 8., insert_y + 5.);
-            return;
-        }
-        self.remember();
-        let (w, h, title, body) = match kind {
-            Kind::Text => (360., 40., "", ""),
-            Kind::Tasks => (300., 220., self.tr("待办事项"), ""),
-            Kind::Code => (
-                388.,
-                225.,
-                "TypeScript",
-                if self.language.is_english() {
-                    "// Write your code here\n"
-                } else {
-                    "// 写下你的代码\n"
-                },
-            ),
-            Kind::Callout => (
-                388.,
-                160.,
-                self.tr("设计思路"),
-                if self.language.is_english() {
-                    "Capture, reflect, and organize your ideas."
-                } else {
-                    "记录、思考与整理，自然流动。"
-                },
-            ),
-            Kind::Shape => (280., 180., "", ""),
-            _ => (342., 242., "", ""),
-        };
-        let mut b = Block::new(kind.clone(), insert_x, insert_y, w, h, title, body);
-        if kind == Kind::Tasks {
-            b.body = if self.language.is_english() {
-                "- [ ] New task"
-            } else {
-                "- [ ] 新的待办事项"
-            }
-            .into();
-        }
-        if kind == Kind::Table {
-            b.table = Some(crate::table_data::TableData::default());
-        }
-        if b.is_textual() {
-            let body = crate::file_format::card_document(&b)
-                .and_then(|doc| crate::file_format::write_document_body(&doc));
-            match body {
-                Ok(body) => {
-                    b.body = body;
-                    b.structured = true;
-                    b.kind = Kind::Text;
-                    b.title.clear();
-                    b.body_html.clear();
-                    b.table = None;
-                }
-                Err(error) => {
-                    self.message = Some(error);
-                    return;
-                }
-            }
-        }
-        let id = b.id.clone();
-        self.mount_editor(&b);
-        if let Some(n) = self.note_mut() {
-            n.blocks.push(b);
-        }
-        self.selected = Some(id.clone());
-        self.changed();
-        if matches!(kind, Kind::Text | Kind::Code | Kind::Callout) {
-            self.edit(&id);
-        }
-    }
-    pub fn import_image(&mut self, path: &Path) {
-        let ext = path
-            .extension()
-            .and_then(|x| x.to_str())
-            .unwrap_or("png")
-            .to_ascii_lowercase();
-        if !["png", "jpg", "jpeg"].contains(&ext.as_str()) {
-            self.message = Some(self.tr("请选择 PNG 或 JPEG 图片").into());
-            return;
-        }
-        let rel = format!("images/{}.{}", uid(), ext);
-        if let Err(e) = std::fs::copy(path, self.store.root.join(&rel)) {
-            self.message = Some(format!("{}: {e}", self.tr("无法导入图片")));
-            return;
-        }
-        self.add(Kind::Image);
-        let id = self.selected.clone().unwrap();
-        if let Some(b) = self.block_mut(&id) {
-            b.image = rel;
-        }
-        self.changed();
-    }
-    pub fn delete_selected(&mut self) {
-        self.finish_edit();
-        if let Some(id) = self.selected.take() {
-            self.remember();
-            if let Some(n) = self.note_mut() {
-                n.blocks.retain(|b| b.id != id);
-            }
-            self.changed();
-        }
     }
     pub fn trash_note(&mut self) {
         if self.note().is_some_and(|n| n.notebook == "回收站") {
@@ -1956,27 +1445,7 @@ impl State {
         let book = self.book.clone();
         self.select_book(&book);
     }
-    pub fn duplicate(&mut self) {
-        self.finish_edit();
-        if let Some(id) = self.selected.clone() {
-            if let Some(mut b) = self
-                .note()
-                .and_then(|n| n.blocks.iter().find(|b| b.id == id))
-                .cloned()
-            {
-                self.remember();
-                b.id = uid();
-                b.x += 24.;
-                b.y += 24.;
-                self.selected = Some(b.id.clone());
-                self.mount_editor(&b);
-                self.note_mut().unwrap().blocks.push(b);
-                self.changed();
-            }
-        }
-    }
     pub fn undo(&mut self, redo: bool) {
-        self.arrange_anim_until = None;
         self.finish_edit();
         let next = if redo {
             self.redo.pop()
@@ -1992,13 +1461,12 @@ impl State {
                 self.redo.push(current)
             };
             self.ensure_selected_note();
-            self.selected = None;
             self.rebuild_editors();
             self.load_active_doc_session(false);
             self.save();
         }
     }
-    /// Mounted rows and cards own the pixels. Rune shares handles for repeated
+    /// Mounted rows own the pixels. Rune shares handles for repeated
     /// draws and releases decoded pixels once the last element using them goes away.
     pub(crate) fn note_image(&self, src: &str, column_width: f32) -> Option<Image> {
         let cache = self.cache.as_ref()?;
@@ -2009,13 +1477,7 @@ impl State {
             _ => return None,
         };
         let path = self.store.root.join(rel);
-        // Round up to the next half-scale step so pinch events share a preview.
-        let zoom = if self.mode == WorkspaceMode::Canvas {
-            (self.note()?.zoom.clamp(0.4, CANVAS_MAX_ZOOM) * 2.).ceil() / 2.
-        } else {
-            1.
-        };
-        let pixels = (column_width * zoom * self.display_scale.get()).ceil() as u32;
+        let pixels = (column_width * self.display_scale.get()).ceil() as u32;
         let image = cache.file_preview(path, pixels.clamp(1, 8192).next_multiple_of(128));
         if !image.is_ready() {
             self.pending_images.borrow_mut().entry(image.id()).or_insert_with(|| image.clone());
@@ -2041,55 +1503,6 @@ impl State {
 
 #[cfg(test)]
 pub fn seed() -> Vec<Note> {
-    let mut title = Block::new(
-        Kind::Text,
-        32.,
-        118.,
-        360.,
-        204.,
-        "产品设计方案",
-        "围绕提升核心体验与使用效率，优化产品的整体结构、关键流程与交互细节，打磨在真实场景中的稳定性与易用性。",
-    );
-    title.id = "intro".into();
-    let mut tasks = Block::new(Kind::Tasks, 458., 122., 296., 228., "关键待办", "");
-    tasks.id = "tasks".into();
-    tasks.body = [
-        ("梳理核心流程", true),
-        ("完成交互原型", true),
-        ("设计评审与反馈", false),
-        ("补充未覆盖的场景", false),
-        ("确定开发排期", false),
-    ]
-    .iter()
-    .map(|(text, done)| format!("- [{}] {text}", if *done { "x" } else { " " }))
-    .collect::<Vec<_>>()
-    .join("\n");
-    let mut photo = Block::new(Kind::Image, 42., 392., 342., 242., "", "");
-    photo.id = "photo".into();
-    photo.image = "builtin:architecture".into();
-    let mut code = Block::new(
-        Kind::Code,
-        420.,
-        402.,
-        346.,
-        225.,
-        "TypeScript",
-        "export function createNote() {\n  return {\n    id: nanoid(),\n    createdAt: new Date(),\n    content: ''\n  }\n}",
-    );
-    code.id = "code".into();
-    let mut hand = Block::new(Kind::Handwritten, 24., 676., 380., 214., "", "");
-    hand.id = "handwritten".into();
-    hand.image = "builtin:handwritten".into();
-    let mut callout = Block::new(
-        Kind::Callout,
-        420.,
-        696.,
-        346.,
-        156.,
-        "设计思路",
-        "以更轻量、直观的方式组织信息，让记录、思考与整理在同一空间中自然流动。",
-    );
-    callout.id = "callout".into();
     let content = [
         (
             "产品设计方案",
@@ -2103,18 +1516,6 @@ pub fn seed() -> Vec<Note> {
     ];
     let mut notes = vec![];
     for (i, (name, preview, stamp)) in content.into_iter().enumerate() {
-        let blocks = if i == 0 {
-            vec![
-                title.clone(),
-                tasks.clone(),
-                photo.clone(),
-                code.clone(),
-                hand.clone(),
-                callout.clone(),
-            ]
-        } else {
-            vec![Block::new(Kind::Text, 48., 130., 560., 260., name, preview)]
-        };
         notes.push(Note {
             id: format!("sample-{i}"),
             notebook: "工作".into(),
@@ -2124,11 +1525,10 @@ pub fn seed() -> Vec<Note> {
             preview: preview.into(),
             stamp: stamp.into(),
             updated: 100 - i as i64,
-            blocks,
-            zoom: 1.,
+            board: Some(Default::default()),
             pan: [0., 0.],
             editor_version: 5,
-            format: crate::doc_core::NoteFormat::Canvas,
+            format: crate::doc_core::NoteFormat::Whiteboard,
             doc: None,
         });
     }

@@ -2,6 +2,7 @@
 use crate::{
     icons::*,
     model::State,
+    tokens::{control, radius, text, weight},
     ui::{c, label},
 };
 use rune::{Cursor, El, Icon, ScrollSpec, Tx, col, el, row};
@@ -203,25 +204,26 @@ pub fn render(
     let cmds = filtered(query);
     let empty = query.trim().is_empty();
     let grid_count = if empty { 4 } else { 0 };
-    let natural = 36. + if empty { 48. } else { 0. } + ((cmds.len() - grid_count) as f32 * 32. - 2.).max(0.);
+    let row_pitch = control::MENU_ITEM_H + control::MENU_GAP;
+    let natural = 32. + if empty { 46. } else { 0. } + ((cmds.len() - grid_count) as f32 * row_pitch - control::MENU_GAP).max(0.);
     let height = natural.max(66.).min(360.).min((viewport_height - 24.).max(66.));
     let mut list = col()
         .key("insert-menu-options").instant_changes()
         .w_full()
-        .gap(2.)
+        .gap(control::MENU_GAP)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .max_h(height - 36.).min_h(0.).shrink();
+        .max_h(height - 32.).min_h(0.).shrink();
     if empty {
-        let mut grid = row().w_full().gap(4.).mb(6.);
+        let mut grid = row().w_full().gap(4.).mb(4.);
         for (idx, cmd) in cmds.iter().take(4).enumerate() {
             let cid = cmd.id;
             grid = grid.child(
                 el().key(format!("slash-item-{cid}"))
-                    .w(53.)
+                    .w(55.)
                     .h(40.)
-                    .radius(6.)
+                    .radius(radius::SM)
                     .center()
                     .fill(if selected == idx {
                         c(crate::ui::accent_soft(s))
@@ -245,10 +247,10 @@ pub fn render(
             row()
                 .key(format!("slash-item-{cid}"))
                 .w_full()
-                .h(30.)
-                .px(8.)
-                .gap(10.)
-                .radius(5.)
+                .h(control::MENU_ITEM_H)
+                .px(control::MENU_ITEM_PX)
+                .gap(control::MENU_ITEM_GAP)
+                .radius(radius::SM)
                 .center_y()
                 .fill(if selected == idx {
                     c(crate::ui::accent_soft(s))
@@ -261,18 +263,18 @@ pub fn render(
                 .label(s.tr(cmd.label))
                 .on_press_tx(move |s: &mut State, tx| choose(s, cid, tx))
                 .child(paper_icon(cmd.icon, 22., category_tint(cmd.icon), theme))
-                .child(label(s.tr(cmd.label), 13., if selected == idx { 550. } else { 450. }, if selected == idx { crate::ui::accent(s) } else { crate::ui::theme_ink(theme) }).grow(1.))
-                .child(label(cmd.hint, 11., 400., crate::ui::theme_subtle(theme))),
+                .child(label(s.tr(cmd.label), text::BASE, if selected == idx { weight::MEDIUM } else { weight::REGULAR }, if selected == idx { crate::ui::accent(s) } else { crate::ui::theme_ink(theme) }).grow(1.))
+                .child(label(cmd.hint, text::XS, weight::REGULAR, crate::ui::theme_subtle(theme))),
         );
     }
     if cmds.is_empty() {
         list = list.child(
-            label(s.tr("没有匹配的模块"), 13., 400., crate::ui::theme_muted(theme))
+            label(s.tr("没有匹配的模块"), text::BASE, weight::REGULAR, crate::ui::theme_muted(theme))
                 .key("doc-slash-empty")
-                .padding(8.),
+                .padding(control::MENU_ITEM_PX),
         );
     }
-    crate::overlays::surface(s, col()
+    crate::overlays::popover_surface(s, col()
         .key(key)
         // The menu belongs to the active editor: pointer-down must not blur it
         // and remove the menu before pointer-up dispatches the chosen command.
@@ -283,9 +285,9 @@ pub fn render(
         .anchored_unscaled()
         .w(247.)
         .max_h(height).min_h(0.)
-        .padding(8.)
-        .gap(6.)
-        , 12.)
+        .padding(control::MENU_PADDING)
+        .gap(4.)
+        , radius::XL)
         // A caret-anchored menu must not travel into place after it appears.
         .transition(crate::overlays::fade_transition())
         .child(
@@ -295,12 +297,12 @@ pub fn render(
                 } else {
                     s.tr("筛选结果")
                 },
-                11.,
-                500.,
+                text::XS,
+                weight::MEDIUM,
                 crate::ui::theme_muted(theme),
             )
-            .h(14.)
-            .px(4.),
+            .h(16.)
+            .px(control::MENU_ITEM_PX),
         )
         .child(list)
 }

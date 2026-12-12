@@ -28,7 +28,7 @@ if a.apply:
     running = subprocess.run(['pgrep', '-f', '/Echo.app/Contents/MacOS/Echo'], capture_output=True)
     if running.returncode == 0:
         raise SystemExit('Quit Echo before applying the migration.')
-    for name in ('Documents', 'Canvas', '.echo'):
+    for name in ('Documents', '.echo'):
         if (root / name).exists():
             raise SystemExit(f'{name} already exists; inspect it before migration.')
 stamp = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime('%Y%m%d-%H%M%S')
@@ -54,13 +54,7 @@ with sqlite3.connect(snapshot) as source:
     order = 'sort_order, rowid' if 'sort_order' in columns else 'rowid'
     notes = [json.loads(r[0]) for r in source.execute('SELECT canvas FROM notes ORDER BY ' + order)]
     prefs = dict(source.execute('SELECT key,value FROM preferences'))
-# The pre-v3 canvas used an array for tasks. Modern versions render the
-# Markdown body; remove obsolete shadow task arrays from the transfer.
-for note in notes:
-    for block in note.get('blocks', []):
-        tasks = block.pop('tasks', [])
-        if note.get('editor_version', 0) < 3 and block.get('kind') == 'Tasks':
-            block['body'] = '\n'.join('- [%s] %s' % ('x' if t['done'] else ' ', t['text']) for t in tasks)
+notes = [note for note in notes if note.get('format') == 'Document']
 transfer = work / 'transfer.json'
 transfer.write_text(json.dumps({'notes': notes, 'preferences': prefs}, ensure_ascii=False), encoding='utf-8')
 stage = work / 'library'
@@ -68,8 +62,7 @@ stage.mkdir()
 if (root / 'images').exists():
     shutil.copytree(root / 'images', stage / 'images')
 subprocess.run([str(a.binary.resolve()), '--import-library', str(transfer), str(stage)], check=True)
-report = {'notes': len(notes), 'documents': sum(n.get('format') == 'Document' for n in notes),
-          'canvas': sum(n.get('format', 'Canvas') == 'Canvas' for n in notes),
+report = {'documents': len(notes),
           'stage': str(stage), 'applied': a.apply}
 if a.apply:
     if wal.exists() or hashlib.sha256(db.read_bytes()).hexdigest() != source_digest:
@@ -80,7 +73,7 @@ if a.apply:
     shutil.copy2(transfer, backup / 'verified-transfer.json')
     if (root / 'images').exists():
         shutil.copytree(root / 'images', backup / 'images')
-    for name in ('Documents', 'Canvas'):
+    for name in ('Documents',):
         if (stage / name).exists():
             shutil.move(str(stage / name), root / name)
     # Attachments retain their original location and bytes. Add only new assets.

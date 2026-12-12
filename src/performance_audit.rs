@@ -14,7 +14,6 @@ fn isolated_library(count: usize) -> (Fixture, State) {
     let mut store = crate::storage::Store::open(f.0.clone()).unwrap();
     let mut notes = crate::welcome::notes().unwrap();
     notes[0].doc.as_mut().unwrap().blocks.retain(|b| matches!(b.kind, DocBlockKind::Text));
-    notes[1].blocks.truncate(1);
     for i in 2..count {
         let mut n = notes[0].clone();
         n.id = format!("audit-{i}");
@@ -56,44 +55,6 @@ fn background_save_orders_edits_flushes_on_close_and_preserves_external_conflict
 }
 
 #[test]
-fn canvas_mount_window_scrolls_and_keeps_the_active_editor() {
-    let (_f, mut s) = isolated_library(2);
-    s.select_note("welcome-canvas");
-    let mut doc = DocDocument::empty();
-    doc.blocks = vec![doc.new_block(DocBlockKind::Text, "可编辑的内容")];
-    let body = crate::file_format::write_document_body(&doc).unwrap();
-    s.note_mut().unwrap().blocks = (0..300).map(|i| {
-        let mut b = Block::new(Kind::Text, 32., 104. + i as f32*120., 430., 80., "", &body);
-        b.id = format!("window-{i}"); b.structured = true; b.min_h = 40.; b
-    }).collect();
-    s.save();
-    s.rebuild_editors();
-    let mut rt = runtime(s, (1280.,943.));
-    for _ in 0..20 { rt.frame(1./60.); }
-    for (index, card) in rt.state.note().unwrap().blocks.iter().enumerate() {
-        assert_eq!([card.x, card.y], [32., 104. + index as f32 * 120.],
-            "measuring a card on open must preserve all saved positions");
-    }
-    assert!(rt.state.editor.mounted_cards() < 30);
-    rt.update(|s,tx| tx.scroll_to_instant(s.scroll_key(),0.,12000.));
-    for _ in 0..20 { rt.frame(1./60.); }
-    assert!(rt.state.canvas_visible.contains("window-105"), "offset {:?}, page {:?}, viewport {:?}, visible {:?}", rt.state.scroll_pos.get().offset, rect(&rt,"page"),rt.state.canvas_viewport_rect,rt.state.canvas_visible);
-    assert!(rt.state.editor.card("window-105").is_some());
-    assert!(rt.state.editor.mounted_cards() < 50);
-    assert!(rt.state.editor.card("window-0").unwrap().text_layouts.borrow().is_empty());
-    rt.update(|s,_| crate::canvas_document::activate(s,"window-105"));
-    rt.frame(0.02);
-    type_text(&mut rt,"保持输入");
-    rt.update(|s,tx| tx.scroll_to_instant(s.scroll_key(),0.,0.));
-    for _ in 0..20 { rt.frame(1./60.); }
-    assert!(rt.state.canvas_visible.contains("window-105"),"focused editor stays mounted");
-    rt.state.finish_edit();
-    let mut reopened = State::from_root(rt.state.store.root.clone());
-    crate::canvas_document::activate(&mut reopened,"window-105");
-    assert!(reopened.editor.active.core.doc.to_plain_text().contains("保持输入"));
-}
-
-#[test]
 fn sidebar_mounts_visible_rows_and_hover_does_not_rebuild_the_view() {
     let (_f, s) = isolated_library(500);
     let mut rt = runtime(s,(1280.,943.));
@@ -132,9 +93,8 @@ fn library_undo_shares_unchanged_notes_without_losing_history() {
 fn profile_current_editor_performance() {
     for count in [2, 100, 500] {
         let (_f, mut s) = isolated_library(count);
-        for (name, id) in [("document", "welcome-document"), ("canvas", "welcome-canvas")] {
+        for (name, id) in [("document", "welcome-document")] {
             s.select_note(id);
-            if name == "canvas" { crate::canvas_document::activate(&mut s, "welcome-card-0"); }
             let block = s.editor.active.core.doc.blocks[0].id;
             s.editor.active.core.sel = DocSel::caret(DocPos::new(block, 0));
             let mut samples = vec![];
@@ -151,32 +111,21 @@ fn profile_current_editor_performance() {
         let mut nav = vec![];
         for i in 0..20 {
             let start = Instant::now();
-            s.select_note(if i%2 == 0 { "welcome-document" } else { "welcome-canvas" });
+            s.select_note(if i%2 == 0 { "welcome-document" } else { "welcome-board" });
             nav.push(start.elapsed().as_secs_f64()*1000.);
         }
         report(&format!("select_note library_notes={count}"), nav);
     }
     for count in [20, 200, 1000] {
-        for format in [NoteFormat::Document, NoteFormat::Canvas] {
+        for format in [NoteFormat::Document] {
             let (_f, mut s) = isolated_library(2);
             let mut doc = DocDocument::empty();
             doc.blocks.clear();
             for _ in 0..count { let b = doc.new_block(DocBlockKind::Text, "这是用于性能检查的段落，检查视口外内容是否仍然参与构建。"); doc.blocks.push(b); }
-            let id = if format == NoteFormat::Document { "welcome-document" } else { "welcome-canvas" };
+            let id = "welcome-document";
             s.select_note(id);
-            if format == NoteFormat::Document {
                 s.note_mut().unwrap().doc = Some(doc.clone());
                 s.editor.active.load(id, doc, false);
-            } else {
-                let mut unit = DocDocument::empty();
-                unit.blocks = vec![unit.new_block(DocBlockKind::Text, "这是用于性能检查的一张画布卡片。")];
-                let body = crate::file_format::write_document_body(&unit).unwrap();
-                s.note_mut().unwrap().blocks = (0..count).map(|i| {
-                    let mut b = Block::new(Kind::Text, 32., 104.+i as f32*120., 430., 80., "", &body);
-                    b.id = format!("audit-card-{i}"); b.structured = true; b.min_h = 40.; b
-                }).collect();
-                s.rebuild_editors();
-            }
             let start = Instant::now();
             let mut rt = runtime(s, (1280.,943.));
             for _ in 0..5 { rt.frame(1./60.); }
@@ -189,74 +138,6 @@ fn profile_current_editor_performance() {
                 commits.push(start.elapsed().as_secs_f64()*1000.);
             }
             report(&format!("view_commit mode={format:?} blocks={count}"), commits);
-        }
-    }
-}
-
-#[test]
-#[ignore = "manual release timing using isolated canvas notes"]
-fn profile_canvas_drop_save() {
-    for count in [20, 200, 1000] {
-        let mut releases = Vec::new();
-        for _ in 0..5 {
-            let (fixture, mut state) = isolated_library(2);
-            state.select_note("welcome-canvas");
-            let mut doc = DocDocument::empty();
-            doc.blocks = vec![doc.new_block(DocBlockKind::Text, "用来测量边缘滚动的可编辑内容")];
-            let body = crate::file_format::write_document_body(&doc).unwrap();
-            state.note_mut().unwrap().blocks = (0..count).map(|i| {
-                let mut b = Block::new(Kind::Text, 40., 180. + i as f32 * 120., 430., 80., "", &body);
-                b.id = format!("perf-card-{i}");
-                b.structured = true;
-                b.min_h = 60.;
-                b
-            }).collect();
-            state.save();
-            state.rebuild_editors();
-            let mut rt = runtime(state, (1280.,943.));
-            for _ in 0..30 { rt.frame(1./60.); }
-            let (x,y) = rt.find("move-edge-top-perf-card-0").unwrap();
-            let [_, top, _, h] = rect(&rt,&rt.state.scroll_key());
-            rt.pointer_down(x,y);
-            rt.frame(1./60.);
-            rt.pointer_move(x,top+h-4.);
-            for _ in 0..190 { rt.frame(1./60.); }
-            assert!(rt.state.scroll_pos.get().offset[1]>900.);
-            let release = Instant::now();
-            rt.pointer_up(x,top+h-4.);
-            rt.frame(1./60.);
-            releases.push(release.elapsed().as_secs_f64()*1000.);
-            let moved = rt.state.note().unwrap().blocks[0].y;
-            rt.state.store.flush_background().unwrap();
-            let reopened = State::from_root(fixture.0.clone());
-            assert_eq!(reopened.note().unwrap().blocks[0].y, moved);
-        }
-        report(&format!("canvas_drop cards={count}"), releases);
-    }
-}
-
-
-#[test]
-fn canvas_cold_start_paints_content_before_the_first_click() {
-    let mut notes = crate::welcome::notes().unwrap();
-    for zoom in [1., 0.6, 1.6] {
-        for offset in [0., 600., 1200., 2400.] {
-            let f = Fixture(std::env::temp_dir().join(format!("echo-cold-paint-{}", uid())));
-            let mut store = crate::storage::Store::open(f.0.clone()).unwrap();
-            notes[1].zoom = zoom;
-            notes[1].pan = [0., offset];
-            store.save_with_preferences(&notes, "welcome-canvas", &[("book_order", notes[0].notebook.as_str())]).unwrap();
-            let s = State::from_root(f.0.clone());
-            assert_eq!(s.current, "welcome-canvas");
-            let mut rt = Runtime::new(s, crate::ui::view, (1280., 943.), Env::new(false, 2.));
-            rt.poll = Some(crate::poll);
-            rt.on_key = Some(crate::key);
-            for _ in 0..120 { if !rt.frame(1./60.) { break; } }
-            let before = rt.instances.iter().filter(|i| rune::compose::is_glyph(i)).count();
-            rt.invalidate();
-            for _ in 0..120 { if !rt.frame(1./60.) { break; } }
-            let after = rt.instances.iter().filter(|i| rune::compose::is_glyph(i)).count();
-            assert_eq!(before, after, "zoom={zoom} scroll={offset}: content appeared only after rebuilding");
         }
     }
 }

@@ -1,7 +1,7 @@
-//! Export decodes every card through the same codec, regardless of viewport or mounted sessions.
+//! Export the entire page independent of the viewport.
 use crate::{
-    doc_core::{DocBlock, DocBlockKind, DocDocument, NoteFormat, RichText},
-    model::{Kind, State},
+    doc_core::{DocBlock, DocBlockKind},
+    model::State,
 };
 use std::path::Path;
 
@@ -59,36 +59,7 @@ impl State {
 
     fn write_markdown_export(&self, path: &Path) -> Result<(), String> {
         let note = self.note().ok_or("No active note")?;
-        let mut doc = match note.format {
-            NoteFormat::Document => note.doc.clone().ok_or("Document payload is missing")?,
-            NoteFormat::Canvas => {
-                let mut doc = DocDocument::empty();
-                doc.title = RichText::plain(&note.title);
-                doc.blocks.clear();
-                let mut cards: Vec<_> = note.blocks.iter().collect();
-                cards.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
-                for card in cards {
-                    if card.is_textual() {
-                        doc.blocks
-                            .extend(crate::file_format::card_document(card)?.blocks);
-                    } else {
-                        let kind = match card.kind {
-                            Kind::Image | Kind::Handwritten => DocBlockKind::Image {
-                                src: card.image.clone(),
-                                width: None,
-                                caption: card.title.clone(),
-                            },
-                            Kind::Divider => DocBlockKind::Divider,
-                            Kind::Shape => continue, // Canvas decoration has no Markdown content.
-                            _ => unreachable!("textual cards handled above"),
-                        };
-                        let block = doc.new_block(kind, "");
-                        doc.blocks.push(block);
-                    }
-                }
-                doc
-            }
-        };
+        let mut doc = note.doc.clone().ok_or("Document payload is missing")?;
         let stem = path
             .file_stem()
             .ok_or("Export file name is missing")?

@@ -32,7 +32,6 @@ fn data(s: &State, id: u64) -> Option<&TableData> {
     }
 }
 fn mutate(s: &mut State, id: u64, f: impl FnOnce(&mut TableData)) {
-    crate::canvas_document::activate_block(s, id);
     s.editor.active.commit_cell_edit();
     s.editor.active.core.with_undo(|core| {
         if let Some(b) = core.block_mut(id)
@@ -94,7 +93,6 @@ pub(super) fn cell_markdown(input: &TextEdit) -> String {
 }
 
 fn activate_cell(s: &mut State, id: u64, r: usize, c: usize) -> bool {
-    crate::canvas_document::activate_block(s, id);
     s.editor.active.commit_cell_edit();
     let Some(value) = data(s, id)
         .and_then(|t| t.rows.get(r))
@@ -128,7 +126,6 @@ fn extend_cells(s: &mut State, id: u64, r: usize, c: usize, shift: bool, tx: &mu
     if !shift {
         return false;
     }
-    crate::canvas_document::activate_block(s, id);
     if !s
         .editor
         .active
@@ -355,14 +352,13 @@ pub fn render(
     width: f32,
     table_selected: bool,
 ) -> El {
-    let compact = s.in_canvas();
-    let cell_line = if compact { 19. } else { 22. };
-    let min_col = if compact { 72. } else { 96. };
+    let cell_line = 22.;
+    let min_col = 96.;
     let widths = sizes(t, width - 2., min_col);
     let total: f32 = widths.iter().sum();
     let mut grid = col()
         .w(total)
-        .border(if compact { 0.7 } else { 1. }, c(crate::ui::editor_colors(s.theme()).border));
+        .border(1., c(crate::ui::editor_colors(s.theme()).border));
     for (r, values) in t.rows.iter().enumerate() {
         let mut line = row().w(total);
         for (ci, value) in values.iter().enumerate() {
@@ -377,7 +373,7 @@ pub fn render(
                 .active
                 .table_selection
                 .is_some_and(|sel| sel.block == id && sel.contains(r, ci));
-            let style = font(if compact { 13. } else { 14. }, if r == 0 { 500. } else { 400. }).lh(cell_line);
+            let style = font(14., if r == 0 { 500. } else { 400. }).lh(cell_line);
             let align = match t.align.get(ci) {
                 Some(1) => Align::Center,
                 Some(2) => Align::End,
@@ -386,15 +382,11 @@ pub fn render(
             let mut cell = col()
                 .key(format!("doc-cell-box-{id}-{r}-{ci}"))
                 .w(widths[ci])
-                .min_h(if compact { 28. } else { 42. })
-                .px(if compact { 8. } else { 12. })
-                .py(if compact { 4. } else { 9. })
+                .min_h(42.)
+                .px(12.)
+                .py(9.)
                 .fill(c(if table_selected || (selected && !active) {
                     crate::ui::accent_soft(s)
-                } else if compact && r == 0 {
-                    s.theme().choose(0xe5eeeb, 0x303e3a)
-                } else if compact && r % 2 == 0 {
-                    s.theme().choose(0xf5f8f6, 0x2d3431)
                 } else if r == 0 {
                     crate::ui::editor_colors(s.theme()).inset
                 } else {
@@ -403,8 +395,8 @@ pub fn render(
                 .border_sides(
                     [
                         if r == 0 { 1. } else { 0. },
-                        if compact { 0. } else { 1. },
-                        if compact { 0.6 } else { 1. },
+                        1.,
+                        1.,
                         if ci == 0 { 1. } else { 0. },
                     ],
                     c(crate::ui::editor_colors(s.theme()).border),
@@ -416,7 +408,6 @@ pub fn render(
                     }
                 })
                 .on_secondary_press(move |s: &mut State, press, tx| {
-                    crate::canvas_document::activate_block(s, id);
                     s.editor.active.commit_cell_edit();
                     tx.blur();
                     let menu = PopupMenu::new()
@@ -512,8 +503,7 @@ pub fn render(
                     sync_to_state(s);
                 })
                 .on_edit(move |s: &mut State| {
-                    crate::canvas_document::session_for_block(s, id)
-                        .expect("editing mounted cell")
+                    s.editor.active
                         .cell_inputs
                         .get_mut(&input_key)
                         .expect("cell editor retained through native blur")
@@ -551,7 +541,6 @@ pub fn render(
                         .cursor(Cursor::ResizeColumn)
                         .on_drag(move |s: &mut State, d, tx| match d.phase {
                             Phase::Down => {
-                                crate::canvas_document::activate_block(s, id);
                                 s.editor.active.commit_cell_edit();
                                 s.editor.active.core.with_undo(|_| {});
                                 s.editor.active.table_resize = Some((id, ci, initial.clone()));
@@ -599,9 +588,9 @@ pub fn render(
                 .gap(4.)
                 .child(
                     el().key(format!("doc-table-add-row-{id}"))
-                        .px(10.)
-                        .h(26.)
-                        .radius(5.)
+                        .px(crate::tokens::control::BTN_SM_PX)
+                        .h(crate::tokens::control::BTN_SM_H)
+                        .radius(crate::tokens::radius::SM)
                         .center()
                         .hover(c(s
                             .theme()
@@ -610,22 +599,21 @@ pub fn render(
                         .role("button")
                         .label(s.tr("添加行"))
                         .on_press_tx(move |s: &mut State, tx| {
-                            crate::canvas_document::activate_block(s, id);
                             mutate(s, id, |t| t.rows.push(vec![String::new(); t.cols()]));
                             tx.blur();
                         })
                         .child(label(
                             s.tr("＋ 行"),
-                            12.,
-                            450.,
+                            crate::tokens::text::SM,
+                            crate::tokens::weight::MEDIUM,
                             s.theme().choose(0x8f959e, 0x9297a3),
                         )),
                 )
                 .child(
                     el().key(format!("doc-table-add-col-{id}"))
-                        .px(10.)
-                        .h(26.)
-                        .radius(5.)
+                        .px(crate::tokens::control::BTN_SM_PX)
+                        .h(crate::tokens::control::BTN_SM_H)
+                        .radius(crate::tokens::radius::SM)
                         .center()
                         .hover(c(s
                             .theme()
@@ -634,7 +622,6 @@ pub fn render(
                         .role("button")
                         .label(s.tr("添加列"))
                         .on_press_tx(move |s: &mut State, tx| {
-                            crate::canvas_document::activate_block(s, id);
                             mutate(s, id, |t| {
                                 let cols = t.cols();
                                 t.widths.resize(cols, 1.);
@@ -649,8 +636,8 @@ pub fn render(
                         })
                         .child(label(
                             s.tr("＋ 列"),
-                            12.,
-                            450.,
+                            crate::tokens::text::SM,
+                            crate::tokens::weight::MEDIUM,
                             s.theme().choose(0x8f959e, 0x9297a3),
                         )),
                 ),

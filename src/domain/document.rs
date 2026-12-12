@@ -4,8 +4,8 @@ pub const TITLE_ID: u64 = 0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NoteFormat {
+    Whiteboard,
     #[default]
-    Canvas,
     Document,
 }
 
@@ -694,7 +694,6 @@ pub enum DocMark {
 
 #[derive(Clone, Debug)]
 pub struct DocCore {
-    /// Canvas cards share document editing without a separate page title.
     pub include_title: bool,
     pub doc: DocDocument,
     pub sel: DocSel,

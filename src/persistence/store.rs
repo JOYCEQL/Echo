@@ -1,5 +1,5 @@
 //! File library. Markdown contains the text; JSON contains settings, order and
-//! canvas geometry. A durable write-ahead file makes multi-file edits resumable.
+//! whiteboard scenes. A durable write-ahead file makes multi-file edits resumable.
 use crate::{file_format, library_data::Note};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -222,17 +222,6 @@ fn relocate_assets(note: &mut Note, disk: bool) {
             blocks(&mut b.children, disk);
         }
     }
-    for b in &mut note.blocks {
-        path(&mut b.image, disk);
-        md(&mut b.body, disk);
-        if let Some(t) = &mut b.table {
-            for row in &mut t.rows {
-                for c in row {
-                    md(c, disk);
-                }
-            }
-        }
-    }
     if let Some(d) = &mut note.doc {
         blocks(&mut d.blocks, disk);
     }
@@ -328,6 +317,7 @@ impl Store {
                 }
             }
         };
+        index.entries.retain(|e| e.path.starts_with("Documents/") || e.path.starts_with("Boards/"));
         Self::discover(&root, &mut index)?;
         fs::create_dir_all(root.join("images")).map_err(|e| e.to_string())?;
         for (name, data) in [
@@ -391,7 +381,7 @@ impl Store {
             Ok(())
         }
         let mut paths = vec![];
-        for dir in ["Documents", "Canvas"] {
+        for dir in ["Documents", "Boards"] {
             walk(root, &root.join(dir), &mut paths)?;
         }
         paths.sort();
@@ -399,8 +389,8 @@ impl Store {
         let mut ids = HashSet::new();
         for path in paths {
             let md = fs::read_to_string(safe_path(root, &path)?).map_err(|e| e.to_string())?;
-            let layout = if path.starts_with("Canvas/") {
-                Some(path.trim_end_matches(".md").to_string() + ".canvas.json")
+            let layout = if path.starts_with("Boards/") {
+                Some(path.trim_end_matches(".md").to_string() + ".board.json")
             } else {
                 None
             };
@@ -434,7 +424,7 @@ impl Store {
             file_format::decode(md, layout.as_deref()).map_err(|e| format!("{path}: {e}"))
         } else {
             if layout.is_some() {
-                return Err("Canvas Markdown requires card identities and a layout file".into());
+                return Err("Whiteboard metadata is missing".into());
             }
             let parts: Vec<_> = path.split('/').collect();
             let book = parts
@@ -603,7 +593,7 @@ impl Store {
     fn entry(note: &Note) -> Entry {
         let mode = match note.format {
             crate::doc_core::NoteFormat::Document => "Documents",
-            crate::doc_core::NoteFormat::Canvas => "Canvas",
+            crate::doc_core::NoteFormat::Whiteboard => "Boards",
         };
         let stem = format!(
             "{}/{}/{}--{}",
@@ -615,8 +605,8 @@ impl Store {
         Entry {
             id: note.id.clone(),
             path: format!("{stem}.md"),
-            layout: if note.format == crate::doc_core::NoteFormat::Canvas {
-                Some(format!("{stem}.canvas.json"))
+            layout: if note.format == crate::doc_core::NoteFormat::Whiteboard {
+                Some(format!("{stem}.board.json"))
             } else {
                 None
             },
@@ -809,15 +799,8 @@ pub fn import_library(input: &Path, target: &Path) -> Result<(), String> {
     if target.join(".echo/index.json").exists() {
         return Err("Import target already contains a library".into());
     }
-    let mut input: Import = serde_json::from_slice(&fs::read(input).map_err(|e| e.to_string())?)
+    let input: Import = serde_json::from_slice(&fs::read(input).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    for note in &mut input.notes {
-        for block in &mut note.blocks {
-            if !block.body_html.is_empty() {
-                block.body = std::mem::take(&mut block.body_html);
-            }
-        }
-    }
     let mut store = Store::open(target.into())?;
     let selected = input
         .preferences
@@ -888,47 +871,13 @@ mod file_tests {
         assert_eq!(store.load_note(&edited.id).unwrap(), edited);
     }
     #[test]
-    fn canvas_move_restore_rename_keeps_text_and_geometry() {
-        let temp = Temp::new();
-        let mut store = Store::open(temp.0.clone()).unwrap();
-        let mut note = note();
-        note.format = crate::doc_core::NoteFormat::Canvas;
-        note.doc = None;
-        note.blocks.push(crate::library_data::Block::new(
-            crate::library_data::Kind::Text,
-            123.5,
-            456.,
-            333.,
-            77.,
-            "Card",
-            "**body**\n\n第二段",
-        ));
-        store.save(&[note.clone()], &note.id).unwrap();
-        let old = store.index.borrow().entries[0].clone();
-        let layout = fs::read_to_string(temp.0.join(old.layout.as_ref().unwrap())).unwrap();
-        assert!(!layout.contains("第二段"));
-        note.title = "Renamed".into();
-        note.notebook = "回收站".into();
-        store.save(&[note.clone()], &note.id).unwrap();
-        assert!(!temp.0.join(old.path).exists());
-        assert!(!temp.0.join(old.layout.unwrap()).exists());
-        assert_eq!(store.load().unwrap(), vec![note.clone()]);
-        note.notebook = "工作".into();
-        store.save(&[note.clone()], &note.id).unwrap();
-        drop(store);
-        assert_eq!(
-            Store::open(temp.0.clone()).unwrap().load().unwrap(),
-            vec![note]
-        );
-    }
-    #[test]
     fn reserved_notebook_names_save_and_reopen_with_portable_index_paths() {
         let temp = Temp::new();
         let mut store = Store::open(temp.0.clone()).unwrap();
         let note = file_format::import_markdown("# 中文 笔记\n\nBody\n", "reserved-note", "CON", "中文 笔记").unwrap();
         store.save(&[note.clone()], &note.id).unwrap();
         drop(store);
-        let mut reopened = Store::open(temp.0.clone()).unwrap();
+        let reopened = Store::open(temp.0.clone()).unwrap();
         assert_eq!(reopened.load().unwrap(), vec![note]);
         assert!(reopened.index.borrow().entries.iter().all(|e| {
             e.path.starts_with("Documents/_CON/") && !e.path.contains('\\')

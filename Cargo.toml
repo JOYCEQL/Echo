@@ -3,7 +3,7 @@ name = "echo"
 version = "0.0.5"
 edition = "2024"
 license = "AGPL-3.0-only"
-description = "Echo — an offline desktop app for organizing documents and canvases in spaces"
+description = "Echo — an offline desktop app for organizing documents and whiteboards in spaces"
 
 [dependencies]
 rune = { path = "vendor/rune/crates/rune", default-features = false, features = ["svg", "metal-backend", "native-file-dialog", "accessibility"] }

@@ -4,6 +4,7 @@ use crate::{
     icons::{DOWNLOAD, MORE_HORIZONTAL, ROTATE_CCW, ico},
     model::{SettingsPage, State},
     navigation::{RAIL_GLYPH_SIZE, rail_action},
+    tokens::{radius, text, weight},
     ui::{accent, c, label, nav_hover},
 };
 use rune::{Color, El, Shape, el};
@@ -52,7 +53,7 @@ pub fn update_button(s: &State) -> El {
         accent
     };
     let mut button = rail_action("editor-updates", &tip);
-    let caption = label(s.tr("软件更新"), 13., 450., crate::ui::nav_muted(s)).truncate();
+    let caption = label(s.tr("软件更新"), text::BASE, weight::REGULAR, crate::ui::nav_muted(s)).truncate();
     let glyph = match status {
         Status::Downloading(_) | Status::Verifying => {
             let (percent, role) = match status {
@@ -70,8 +71,8 @@ pub fn update_button(s: &State) -> El {
             }
             return button.role(role).child(meter.child(label(
                 format!("{percent}%"),
-                9.5,
-                600.,
+                text::XS,
+                weight::SEMIBOLD,
                 0xffffff,
             ))).child(caption);
         }
@@ -125,18 +126,27 @@ pub fn policy_notice(s: &State, width: f32, height: f32) -> Option<El> {
         crate::i18n::Language::English => &policy.message_en,
     };
     let ink = crate::ui::theme_ink(s.theme());
-    let mut content = rune::col().gap(10.).padding(18.)
-        .child(label(s.tr("需要更新 Echo"), 16., 600., ink));
-    if !message.is_empty() {
-        content = content.child(label(message, 13., 450., ink).wrap());
-    }
+    let muted = crate::ui::theme_muted(s.theme());
     if s.updater.required_ready() {
-        let panel = crate::overlays::dialog_surface(s, content.w_full().max_w(440.)
+        let mut content = rune::col().w_full().max_w(crate::overlays::DIALOG_WIDTH)
+            .padding(crate::overlays::DIALOG_PADDING).gap(16.)
             .role("dialog").label(s.tr("需要更新 Echo"))
+            .child(label(s.tr("需要更新 Echo"), text::XL, weight::SEMIBOLD, ink));
+        if !message.is_empty() {
+            content = content.child(label(message, text::BASE, weight::REGULAR, muted).w_full().wrap());
+        }
+        content = content.child(rune::row().w_full().pt(4.)
+            .child(el().grow(1.))
             .child(crate::overlays::button(s, "required-update-install", s.tr("重启更新"), true, false)
-                .on_press_tx(super::act))).modal(false, |_: &mut State| {});
-        return Some(el().key("required-update-dialog").absolute(0., 0.).size(width, height)
-            .fill(Color::BLACK.alpha(0.35)).center().child(panel));
+                .on_press_tx(super::act)));
+        let panel = crate::overlays::dialog_surface(s, content).modal(false, |_: &mut State| {});
+        return Some(el().key("required-update-dialog").absolute(0., 0.).size(width, height).padding(16.)
+            .fill(c(0x15151a).alpha(if s.theme().is_dark() { 0.44 } else { 0.22 })).center().child(panel));
+    }
+    let mut content = rune::col().gap(10.).padding(20.)
+        .child(label(s.tr("需要更新 Echo"), text::LG, weight::SEMIBOLD, ink));
+    if !message.is_empty() {
+        content = content.child(label(message, text::BASE, weight::REGULAR, ink).wrap());
     }
     let detail = match &s.updater.status {
         Status::Failed(error) | Status::CheckFailed(error) => error.clone(),
@@ -145,16 +155,18 @@ pub fn policy_notice(s: &State, width: f32, height: f32) -> Option<El> {
         Status::Preparing | Status::Installing => s.tr("正在准备重启…").to_string(),
         _ => s.tr("正在检查更新…").to_string(),
     };
-    content = content.child(label(detail, 12., 450., ink).wrap());
+    content = content.child(label(detail, text::SM, weight::REGULAR, muted).wrap());
     if matches!(s.updater.status, Status::Failed(_) | Status::CheckFailed(_) | Status::Current | Status::Available(_))
         && s.updater.worker.is_none() {
-        content = content.child(crate::overlays::button(s, "required-update-retry", s.tr("重新检查"), false, false)
-            .on_press_tx(|s: &mut State, tx| {
-                s.updater.policy.retry = std::time::Instant::now();
-                tx.instant();
-            }));
+        content = content.child(rune::row().w_full().pt(4.)
+            .child(el().grow(1.))
+            .child(crate::overlays::button(s, "required-update-retry", s.tr("重新检查"), false, false)
+                .on_press_tx(|s: &mut State, tx| {
+                    s.updater.policy.retry = std::time::Instant::now();
+                    tx.instant();
+                })));
     }
     let width = (width - 48.).min(460.);
     Some(crate::overlays::surface(s, content.key("required-update-banner").role("alert")
-        .pin(None, None, Some(24.), Some(24.)).w(width), 12.))
+        .pin(None, None, Some(24.), Some(24.)).w(width), radius::XL))
 }

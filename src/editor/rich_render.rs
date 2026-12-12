@@ -344,7 +344,6 @@ pub fn block_preview(
     let show_actions = hovered || copied;
 
     let enter_edit = move |s: &mut crate::model::State, tx: &mut rune::Tx| {
-        crate::canvas_document::activate_block(s, bid);
         s.editor.active.focused = true;
         s.editor.active.popover = None;
         s.editor.active.core.sel = DocSel::caret(DocPos::new(bid, 0));
@@ -361,8 +360,8 @@ pub fn block_preview(
         let active = align == target;
         align_group = align_group.child(
             el().key(format!("preview-align-{key}-{bid}"))
-                .size(24., 24.)
-                .radius(5.)
+                .size(crate::tokens::control::ICON_BTN_SM, crate::tokens::control::ICON_BTN_SM)
+                .radius(crate::tokens::radius::SM)
                 .center()
                 .role("button")
                 .focusable(true)
@@ -380,13 +379,12 @@ pub fn block_preview(
                     c(ink_hex).alpha(0.06)
                 })
                 .on_press_tx(move |s: &mut crate::model::State, tx| {
-                    crate::canvas_document::activate_block(s, bid);
                     s.editor.active.core.set_align(&[bid], target);
                     s.editor.active.focused = false;
                     crate::doc_editor::sync_to_state(s);
                     tx.instant();
                 })
-                .child(ico(icon, 13.).color(c(if active { accent_hex } else { muted_hex }))),
+                .child(ico(icon, crate::tokens::control::ICON_SM).color(c(if active { accent_hex } else { muted_hex }))),
         );
     }
 
@@ -394,9 +392,9 @@ pub fn block_preview(
     let copy_ok_hex = theme.choose(0x2ea121, 0x72c79b);
     let actions = row()
         .key(format!("preview-actions-{bid}"))
-        .gap(3.)
-        .padding(3.)
-        .radius(8.)
+        .gap(crate::tokens::control::BAR_GAP)
+        .padding(crate::tokens::control::BAR_PADDING)
+        .radius(crate::tokens::radius::MD)
         .center_y()
         .fill(c(colors.raised).alpha(if dark { 0.96 } else { 0.98 }))
         .border(1., c(colors.border))
@@ -404,14 +402,14 @@ pub fn block_preview(
         .opacity(if show_actions { 1. } else { 0. })
         .instant_changes()
         .child(align_group)
-        .child(el().w(1.).h(12.).fill(c(colors.border)))
+        .child(el().w(1.).h(12.).mx(2.).fill(c(colors.border)))
         .child(
             row()
                 .key(format!("preview-edit-{bid}"))
-                .h(24.)
-                .px(8.)
-                .gap(4.)
-                .radius(5.)
+                .h(crate::tokens::control::BTN_SM_H)
+                .px(crate::tokens::control::BTN_SM_PX)
+                .gap(crate::tokens::control::BTN_SM_GAP)
+                .radius(crate::tokens::radius::SM)
                 .center_y()
                 .role("button")
                 .focusable(true)
@@ -419,17 +417,17 @@ pub fn block_preview(
                 .cursor(Cursor::Pointer)
                 .hover(c(ink_hex).alpha(0.06))
                 .on_press_tx(enter_edit)
-                .child(ico(&COMPOSE, 12.5).color(c(muted_hex)))
-                .child(label(s.tr("编辑源码"), 11.5, 500., muted_hex)),
+                .child(ico(&COMPOSE, crate::tokens::control::BTN_SM_ICON).color(c(muted_hex)))
+                .child(label(s.tr("编辑源码"), crate::tokens::text::SM, crate::tokens::weight::MEDIUM, muted_hex)),
         )
-        .child(el().w(1.).h(12.).fill(c(colors.border)))
+        .child(el().w(1.).h(12.).mx(2.).fill(c(colors.border)))
         .child(
             row()
                 .key(format!("preview-copy-{bid}"))
-                .h(24.)
-                .px(8.)
-                .gap(4.)
-                .radius(5.)
+                .h(crate::tokens::control::BTN_SM_H)
+                .px(crate::tokens::control::BTN_SM_PX)
+                .gap(crate::tokens::control::BTN_SM_GAP)
+                .radius(crate::tokens::radius::SM)
                 .center_y()
                 .role("button")
                 .focusable(true)
@@ -446,7 +444,7 @@ pub fn block_preview(
                     tx.instant();
                 })
                 .child(
-                    ico(if copied { &CHECK } else { &COPY }, 12.5).color(c(if copied {
+                    ico(if copied { &CHECK } else { &COPY }, crate::tokens::control::BTN_SM_ICON).color(c(if copied {
                         copy_ok_hex
                     } else {
                         muted_hex
@@ -458,8 +456,8 @@ pub fn block_preview(
                     } else {
                         s.tr("复制")
                     },
-                    11.5,
-                    500.,
+                    crate::tokens::text::SM,
+                    crate::tokens::weight::MEDIUM,
                     if copied { copy_ok_hex } else { muted_hex },
                 )),
         );
@@ -499,7 +497,7 @@ pub fn block_preview(
                 }
             }
             Preview::Pending => align_row(
-                label(s.tr("正在排版…"), 13., 400., muted_hex),
+                label(s.tr("正在排版…"), crate::tokens::text::BASE, crate::tokens::weight::REGULAR, muted_hex),
                 align,
             )
             .min_h(54.)
@@ -559,7 +557,7 @@ pub fn block_preview(
         } else {
             mix_oklab(c(0xe6d39c), accent_col, 0.15)
         };
-        style.font = crate::ui::font(13.5, 450.).lh(19.);
+        style.font = crate::ui::font(crate::tokens::text::BASE, crate::tokens::weight::REGULAR).lh(19.);
 
         match rune_mermaid::render_with_hover(
             &source,
@@ -603,8 +601,8 @@ fn error_banner(
         .child(
             label(
                 format!("{}：{message}", s.tr("预览失败")),
-                13.,
-                450.,
+                crate::tokens::text::BASE,
+                crate::tokens::weight::REGULAR,
                 theme.choose(0xb84034, 0xff9385),
             )
             .wrap(),

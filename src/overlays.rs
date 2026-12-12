@@ -2,6 +2,7 @@
 use crate::{
     icons::ico,
     model::State,
+    tokens::{control, radius, text, weight},
     ui::{accent, accent_soft, c, editor_colors, font, label, theme_ink, theme_muted, theme_subtle},
 };
 use rune::{Cursor, El, Icon, Shadow, Spring, SpringPair, Transition, Tx, col, el, row};
@@ -152,45 +153,12 @@ pub fn menu_divider(s: &State) -> El {
         )
 }
 
-pub fn menu_section_label(s: &State, text: &str) -> El {
-    label(text, 11., 520., theme_subtle(s.theme())).px(6.)
+pub fn menu_section_label(s: &State, text_content: &str) -> El {
+    label(text_content, text::XS, weight::MEDIUM, theme_subtle(s.theme())).px(control::MENU_ITEM_PX)
 }
 
-pub fn menu_item(
-    s: &State,
-    key: impl Into<String>,
-    title: impl Into<String>,
-    icon_ref: &'static Icon,
-    enabled: bool,
-    danger: bool,
-) -> El {
+fn style_menu_row(s: &State, item: El, enabled: bool, danger: bool) -> El {
     let dark = s.theme().is_dark();
-    let ink = theme_ink(s.theme());
-    let muted = theme_muted(s.theme());
-    let title = title.into();
-    let text_color = if danger {
-        s.theme().choose(0xc23b36, 0xf27a74)
-    } else {
-        ink
-    };
-    let icon_color = if danger {
-        c(text_color).alpha(0.92)
-    } else {
-        c(muted)
-    };
-    let mut item = row()
-        .key(key.into())
-        .w_full()
-        .h(31.)
-        .px(8.)
-        .gap(9.)
-        .radius(7.5)
-        .continuous_corners()
-        .center_y()
-        .role("menuitem")
-        .label(title.clone())
-        .child(ico(icon_ref, 15.).color(icon_color))
-        .child(label(title, 13., 450., text_color).min_w(0.).grow(1.).truncate());
     if enabled {
         let hover_fill = if danger {
             if dark {
@@ -212,16 +180,67 @@ pub fn menu_item(
         } else {
             c(accent_soft(s))
         };
-        item = item
-            .hover(hover_fill)
+        item.hover(hover_fill)
             .press(press_fill)
             .cursor(Cursor::Pointer)
             .focusable(true)
-            .focus_ring(2., 0., c(accent(s)));
+            .focus_ring(2., 0., c(accent(s)))
     } else {
-        item = item.opacity(0.36).disabled(true).cursor(Cursor::Default);
+        item.opacity(0.36).disabled(true).cursor(Cursor::Default)
     }
-    item
+}
+
+pub fn menu_item(
+    s: &State,
+    key: impl Into<String>,
+    title: impl Into<String>,
+    icon_ref: &'static Icon,
+    enabled: bool,
+    danger: bool,
+) -> El {
+    let ink = theme_ink(s.theme());
+    let muted = theme_muted(s.theme());
+    let title = title.into();
+    let text_color = if danger {
+        s.theme().choose(0xc23b36, 0xf27a74)
+    } else {
+        ink
+    };
+    let icon_color = if danger {
+        c(text_color).alpha(0.92)
+    } else {
+        c(muted)
+    };
+    let item = row()
+        .key(key.into())
+        .w_full()
+        .h(control::MENU_ITEM_H)
+        .px(control::MENU_ITEM_PX)
+        .gap(control::MENU_ITEM_GAP)
+        .radius(radius::SM)
+        .continuous_corners()
+        .center_y()
+        .role("menuitem")
+        .label(title.clone())
+        .child(ico(icon_ref, control::MENU_ITEM_ICON).color(icon_color))
+        .child(label(title, text::BASE, weight::REGULAR, text_color).min_w(0.).grow(1.).truncate());
+    style_menu_row(s, item, enabled, danger)
+}
+
+pub fn menu_text_item(s: &State, key: impl Into<String>, title: impl Into<String>) -> El {
+    let title = title.into();
+    let item = row()
+        .key(key.into())
+        .w_full()
+        .h(control::MENU_ITEM_H)
+        .px(control::MENU_ITEM_PX)
+        .radius(radius::SM)
+        .continuous_corners()
+        .center_y()
+        .role("menuitem")
+        .label(title.clone())
+        .child(label(title, text::BASE, weight::REGULAR, theme_ink(s.theme())).min_w(0.).grow(1.).truncate());
+    style_menu_row(s, item, true, false)
 }
 
 pub const DIALOG_PADDING: f32 = 24.;
@@ -229,7 +248,7 @@ pub const DIALOG_WIDTH: f32 = 460.;
 
 pub fn dialog_surface(s: &State, content: El) -> El {
     let dark = s.theme().is_dark();
-    content.radius(16.).fill(c(editor_colors(s.theme()).raised))
+    content.radius(radius::DIALOG).fill(c(editor_colors(s.theme()).raised))
         .border(1., c(theme_ink(s.theme())).alpha(if dark { 0.13 } else { 0.075 }))
         .shadow(2., 5., c(0x101014).alpha(0.07))
         .shadow(14., 42., c(0x101014).alpha(if dark { 0.36 } else { 0.15 }))
@@ -238,11 +257,11 @@ pub fn dialog_surface(s: &State, content: El) -> El {
 
 pub fn close_button(s: &State, key: &str, close: fn(&mut State, &mut Tx)) -> El {
     let ink = c(theme_muted(s.theme()));
-    el().key(key).size(28., 28.).radius(14.).center().focusable(true)
+    el().key(key).size(control::ICON_BTN_MD, control::ICON_BTN_MD).radius(control::ICON_BTN_MD / 2.).center().focusable(true)
         .role("button").label(s.tr("关闭")).help(s.tr("关闭")).cursor(rune::Cursor::Pointer)
         .hover(ink.alpha(0.10)).press(ink.alpha(0.16))
         .focus_ring(2., 2., c(crate::ui::accent(s)))
-        .child(ico(crate::ui::kit(s).glyph.close, 16.).color(ink)).on_press_tx(close)
+        .child(ico(crate::ui::kit(s).glyph.close, control::ICON_MD).color(ink)).on_press_tx(close)
 }
 
 pub fn button(s: &State, key: &str, title: &str, primary: bool, danger: bool) -> El {
@@ -250,11 +269,11 @@ pub fn button(s: &State, key: &str, title: &str, primary: bool, danger: bool) ->
     let fill = if danger { theme.choose(0xb03935, 0x762e2d) }
         else if primary { theme_ink(theme) } else { editor_colors(theme).inset };
     let ink = if danger { 0xffffff } else if primary { editor_colors(theme).page } else { theme_ink(theme) };
-    el().key(key).h(38.).min_w(72.).px(16.).radius(11.).center()
+    el().key(key).h(control::BTN_LG_H).min_w(control::BTN_LG_MIN_W).px(control::BTN_LG_PX).radius(radius::LG).center()
         .focusable(true).role("button").label(title).cursor(rune::Cursor::Pointer)
         .fill(c(fill)).hover(c(fill).mix(c(ink), 0.07)).press(c(fill).mix(c(ink), 0.12))
         .press_scale(0.98).focus_ring(2., 2., c(crate::ui::accent(s)))
-        .child(label(title, 13., 550., ink))
+        .child(label(title, text::BASE, weight::MEDIUM, ink))
 }
 
 pub fn dialog(s: &State, window: [f32; 2], key: &str, title: &str,
@@ -264,7 +283,7 @@ pub fn dialog(s: &State, window: [f32; 2], key: &str, title: &str,
         .role("dialog").label(title).w_full().max_w(DIALOG_WIDTH)
         .padding(DIALOG_PADDING).gap(20.)
         .child(row().w_full().gap(16.).center_y()
-            .child(rune::text(title).font(font(21., 600.).lh(29.)).color(c(theme_ink(s.theme()))).grow(1.).min_w(0.).wrap())
+            .child(rune::text(title).font(font(text::XL, weight::SEMIBOLD).lh(28.)).color(c(theme_ink(s.theme()))).grow(1.).min_w(0.).wrap())
             .child(close_button(s, &format!("{key}-close"), close)))
         .child(body)).modal_tx(true, close);
     vec![

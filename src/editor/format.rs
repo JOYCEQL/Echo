@@ -1,14 +1,15 @@
-//! One formatting surface for document text and canvas text. Only the editing target differs.
+//! Formatting controls for document text.
 use crate::{
     doc_core::{DocAlign, DocBlockKind, DocMark},
     doc_editor::DocPopover,
     icons::*,
     model::State,
+    tokens::{control, radius, text, weight},
     ui::{c, font, label},
 };
 use rune::{Cursor, El, Icon, Key, TextEdit, Tx, col, el, row, text_input};
 
-pub const WIDTH: f32 = 392.;
+pub const WIDTH: f32 = 364.;
 const COLORS: &[(&str, &str)] = &[
     ("", "默认"),
     ("gray", "灰色"),
@@ -97,9 +98,9 @@ fn active(s: &State, mark: DocMark) -> bool {
 }
 fn button(s: &State, key: &str, title: &str, icon: &'static Icon, on: bool) -> El {
     el().key(key)
-        .size(26., 28.)
+        .size(control::ICON_BTN_MD, control::ICON_BTN_MD)
         .center()
-        .radius(6.)
+        .radius(radius::SM)
         .cursor(Cursor::Pointer)
         .role("button")
         .label(title)
@@ -112,7 +113,7 @@ fn button(s: &State, key: &str, title: &str, icon: &'static Icon, on: bool) -> E
         })
         .hover(c(crate::ui::editor_colors(s.theme()).inset))
         .press(c(crate::ui::accent_soft(s)))
-        .child(ico(icon, 16.).color(c(if on {
+        .child(ico(icon, control::ICON_MD).color(c(if on {
             crate::ui::accent(s)
         } else {
             crate::ui::theme_ink(s.theme())
@@ -132,38 +133,39 @@ pub fn toolbar(s: &State, position: [f32; 2]) -> El {
         _ => s.tr("正文"),
     };
 
-    let mut bar = crate::overlays::surface(
+    let mut bar = crate::overlays::popover_surface(
         s,
         row()
             .key("doc-sel-toolbar")
             .role("toolbar")
             .label(s.tr("文本格式"))
             .absolute(position[0], position[1])
-            .size(WIDTH, 40.)
-            .px(6.)
-            .gap(6.)
+            .size(WIDTH, 36.)
+            .px(control::BAR_PADDING)
+            .gap(control::BAR_GAP)
             .center_y()
             .keeps_text_selection(),
-        10.,
+        radius::LG,
     )
     .child(
         row()
             .key("tb-block-type")
-            .size(60., 28.)
-            .gap(4.)
+            .size(62., control::ICON_BTN_MD)
+            .gap(control::BTN_SM_GAP)
             .center()
-            .radius(6.)
+            .radius(radius::SM)
             .cursor(Cursor::Pointer)
             .role("button")
             .label(s.tr("文本类型"))
             .focusable(true)
             .hover(c(crate::ui::editor_colors(s.theme()).inset))
-            .child(label(name, 13., 500., crate::ui::theme_ink(s.theme())))
-            .child(ico(&CHEVRON_DOWN, 11.).color(c(crate::ui::theme_muted(s.theme()))))
+            .child(label(name, text::BASE, weight::MEDIUM, crate::ui::theme_ink(s.theme())))
+            .child(ico(&CHEVRON_DOWN, control::ICON_XS).color(c(crate::ui::theme_muted(s.theme()))))
             .on_press_tx(move |s: &mut State, tx| open(s, Menu::Type, tx)),
     )
     .child(
         el().size(1., 16.)
+            .mx(3.)
             .fill(c(crate::ui::editor_colors(s.theme()).border)),
     );
     for (key, mark, icon, title) in [
@@ -184,6 +186,7 @@ pub fn toolbar(s: &State, position: [f32; 2]) -> El {
     }
     bar = bar.child(
         el().size(1., 16.)
+            .mx(3.)
             .fill(c(crate::ui::editor_colors(s.theme()).border)),
     );
     for (key, title, icon, menu) in [
@@ -195,9 +198,9 @@ pub fn toolbar(s: &State, position: [f32; 2]) -> El {
         let control = if menu == Menu::Color {
             row()
                 .key(key)
-                .size(26., 28.)
+                .size(control::ICON_BTN_MD, control::ICON_BTN_MD)
                 .center()
-                .radius(6.)
+                .radius(radius::SM)
                 .cursor(Cursor::Pointer)
                 .role("button")
                 .label(s.tr(title))
@@ -209,7 +212,7 @@ pub fn toolbar(s: &State, position: [f32; 2]) -> El {
                         .gap(0.)
                         .center()
                         .offset(0., 1.)
-                        .child(label("A", 13., 600., crate::ui::theme_ink(s.theme())))
+                        .child(label("A", text::BASE, weight::SEMIBOLD, crate::ui::theme_ink(s.theme())))
                         .child(
                             el().size(13., 2.)
                                 .offset(0., -2.)
@@ -225,21 +228,53 @@ pub fn toolbar(s: &State, position: [f32; 2]) -> El {
     bar
 }
 fn item(s: &State, key: &str, title: &str, icon: &'static Icon) -> El {
+    crate::overlays::menu_item(s, key, title, icon, true, false)
+}
+
+fn link_action_button(
+    s: &State,
+    key: &str,
+    title: &str,
+    icon: &'static Icon,
+    primary: bool,
+) -> El {
+    let theme = s.theme();
+    let colors = crate::ui::editor_colors(theme);
+    let fill = if primary {
+        crate::ui::theme_ink(theme)
+    } else {
+        colors.inset
+    };
+    let ink = if primary {
+        colors.page
+    } else {
+        crate::ui::theme_ink(theme)
+    };
     row()
         .key(key)
-        .w_full()
-        .h(32.)
-        .px(8.)
-        .gap(10.)
-        .radius(6.)
-        .center_y()
+        .grow(1.)
+        .min_w(0.)
+        .h(control::BTN_MD_H)
+        .px(control::BTN_MD_PX)
+        .gap(control::BTN_MD_GAP)
+        .radius(radius::MD)
+        .center()
         .cursor(Cursor::Pointer)
         .role("button")
         .label(title)
         .focusable(true)
-        .hover(c(crate::ui::editor_colors(s.theme()).inset))
-        .child(ico(icon, 16.).color(c(crate::ui::theme_muted(s.theme()))))
-        .child(label(title, 13., 450., crate::ui::theme_ink(s.theme())))
+        .fill(c(fill))
+        .hover(c(fill).mix(c(ink), 0.08))
+        .press(c(fill).mix(c(ink), 0.14))
+        .press_scale(0.98)
+        .focus_ring(2., 2., c(crate::ui::accent(s)))
+        .child(ico(icon, control::BTN_MD_ICON).color(c(ink)))
+        .child(label(
+            title,
+            text::BASE,
+            if primary { weight::MEDIUM } else { weight::REGULAR },
+            ink,
+        ))
 }
 pub fn apply_link(s: &mut State, tx: &mut Tx) {
     let url = s.editor.active.link_input.text.trim().to_owned();
@@ -294,14 +329,14 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
         Menu::More => "doc-more-menu",
     };
 
-    let mut panel = crate::overlays::surface(
+    let mut panel = crate::overlays::popover_surface(
         s,
         col()
             .key(key)
             .absolute(position[0], position[1])
             .w(menu.size()[0])
-            .padding(8.)
-            .gap(2.)
+            .padding(control::MENU_PADDING)
+            .gap(control::MENU_GAP)
             .role("menu")
             .on_key(move |s: &mut State, e, tx| {
                 if e.key == Key::Escape {
@@ -311,7 +346,7 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                     false
                 }
             }),
-        12.,
+        radius::XL,
     );
     if menu != Menu::Link {
         panel = panel.keeps_text_selection();
@@ -350,7 +385,7 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
             }
         }
         Menu::Color => {
-            panel = panel.padding(12.).gap(9.);
+            panel = panel.padding(12.).gap(8.);
             for background in [false, true] {
                 panel = panel.child(label(
                     s.tr(if background {
@@ -358,8 +393,8 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                     } else {
                         "文字颜色"
                     }),
-                    11.,
-                    500.,
+                    text::XS,
+                    weight::MEDIUM,
                     crate::ui::theme_muted(s.theme()),
                 ));
                 let mut swatches = row().gap(4.);
@@ -385,9 +420,9 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                             "{}-color-{name}",
                             if background { "highlight" } else { "text" }
                         ))
-                        .size(28., 28.)
+                        .size(control::ICON_BTN_MD, control::ICON_BTN_MD)
                         .center()
-                        .radius(6.)
+                        .radius(radius::SM)
                         .role("button")
                         .label(format!(
                             "{} · {}",
@@ -420,13 +455,13 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                             close(s, tx);
                         });
                     if !background {
-                        swatch = swatch.child(label("A", 14., 600., hex));
+                        swatch = swatch.child(label("A", text::MD, weight::SEMIBOLD, hex));
                     } else if on {
                         swatch = swatch
-                            .child(ico(&CHECK, 13.).color(c(crate::ui::theme_ink(s.theme()))));
+                            .child(ico(&CHECK, control::BTN_SM_ICON).color(c(crate::ui::theme_ink(s.theme()))));
                     } else if name.is_empty() {
                         swatch =
-                            swatch.child(label("∅", 13., 400., crate::ui::theme_muted(s.theme())));
+                            swatch.child(label("∅", text::BASE, weight::REGULAR, crate::ui::theme_muted(s.theme())));
                     }
                     swatches = swatches.child(swatch);
                 }
@@ -493,10 +528,10 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
             panel = panel.padding(10.).gap(8.).child(
                 row()
                     .w_full()
-                    .h(36.)
-                    .px(10.)
+                    .h(control::FIELD_MD_H)
+                    .px(control::FIELD_MD_PX)
                     .center_y()
-                    .radius(7.)
+                    .radius(radius::MD)
                     .fill(c(crate::ui::editor_colors(s.theme()).inset))
                     .border(
                         1.,
@@ -507,7 +542,7 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                         }),
                     )
                     .child(
-                        text_input(edit, font(13., 400.).lh(20.))
+                        text_input(edit, font(text::BASE, weight::REGULAR).lh(20.))
                             .key("doc-link-input")
                             .label(s.tr("链接地址"))
                             .placeholder(
@@ -539,8 +574,7 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                     .w_full()
                     .gap(8.)
                     .child(
-                        item(s, "link-remove", s.tr("移除链接"), &MINUS)
-                            .w(138.)
+                        link_action_button(s, "link-remove", s.tr("移除链接"), &MINUS, false)
                             .on_press_tx(move |s: &mut State, tx| {
                                 {
                                     s.editor.active.link_input = TextEdit::new("")
@@ -549,8 +583,7 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                             }),
                     )
                     .child(
-                        item(s, "link-apply", s.tr("应用"), &CHECK)
-                            .w(110.)
+                        link_action_button(s, "link-apply", s.tr("应用"), &CHECK, true)
                             .on_press_tx(move |s: &mut State, tx| apply_link(s, tx)),
                     ),
             );
