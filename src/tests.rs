@@ -2723,8 +2723,7 @@ fn navigation_settings_and_collapse_preserve_content_edge_and_actions() {
             assert!(toggle[2] >= 28. && toggle[3] >= 28.);
             tap(&mut rt, "settings");
             let settings = rect(&rt, "settings-body");
-            assert_eq!(settings[0], before[0], "settings must keep the workspace edge");
-            assert_eq!(settings[1], crate::ui::WINDOW_INSET);
+            assert_eq!(settings, before, "settings must fill the same area as the editor");
             tap(&mut rt, "settings-back");
             assert_eq!(rect(&rt, pane_key), before);
             tap(&mut rt, "toggle-sidebar");
@@ -3072,7 +3071,7 @@ fn native_window_material_follows_appearance_without_rewriting_saved_colors() {
 }
 
 #[test]
-fn window_glow_is_fixed_and_the_whole_workspace_uses_translucent_surfaces() {
+fn window_glow_stays_behind_translucent_sidebar_and_opaque_editor() {
     for mode in [WorkspaceMode::Document, WorkspaceMode::Whiteboard] {
         let f = Fixture::new();
         let mut state = State::from_root(f.0.clone());
@@ -3088,7 +3087,7 @@ fn window_glow_is_fixed_and_the_whole_workspace_uses_translucent_surfaces() {
         let sheet = get("editor-surface");
         let paper = get("sidebar-paper");
         assert!(paper.inert && paper.fill.a > 0. && paper.fill.a < sheet.fill.a);
-        assert!(sheet.fill.a > 0.6 && sheet.fill.a < 1.);
+        assert_eq!(sheet.fill, crate::ui::c(0xffffff));
         assert_eq!(sheet.opacity, 1.);
         let inner = if mode == WorkspaceMode::Whiteboard { "whiteboard" } else { "document-pane" };
         for key in ["sidebar", "note-list", "editor-top-bar", inner] {
@@ -3108,7 +3107,8 @@ fn window_glow_is_fixed_and_the_whole_workspace_uses_translucent_surfaces() {
         rt.frame(1.);
         assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("window-glow")));
         assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("sidebar-paper")));
-        assert_eq!(crate::ui::content_sheet(&rt.state).a, 0.73);
+        let editor = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("editor-surface")).unwrap();
+        assert_eq!(editor.fill, crate::ui::c(0x262625));
     }
 }
 
@@ -3636,7 +3636,8 @@ fn sidebar_footer_and_settings_return_keep_bottom_padding() {
         }
         tap(&mut rt,"settings");
         rt.frame(0.5);
-        assert!((bottom(rect(&rt,"settings-back"))-bottom(rect(&rt,"settings-body"))).abs() < 0.1);
+        assert_eq!(bottom(rect(&rt, "settings-body")), size.1);
+        assert_eq!(bottom(rect(&rt, "settings-back")), size.1 - crate::ui::WINDOW_INSET);
         tap(&mut rt,"settings-back");
         rt.frame(0.5);
         assert!(rt.state.settings.is_none());
@@ -4263,7 +4264,8 @@ fn integrated_windows_chrome_reserves_caption_space_and_keeps_toolbar_actions() 
                 rt.frame(1.);
                 tap(&mut rt, "settings");
                 rt.frame(1.);
-                assert!(rect(&rt, "settings-body")[1] >= chrome.height);
+                assert_eq!(rect(&rt, "settings-body")[1], 0.);
+                assert!(rect(&rt, "settings-content")[1] >= chrome.height);
                 assert!(rect(&rt, "settings-toolbar")[3] >= chrome.height);
             }
         }
@@ -4277,21 +4279,35 @@ fn whiteboard_draw_edit_and_reopen() {
     rt.frame(1.);
     let [x, y, _, _] = rect(&rt, "board-surface");
     let scene = |rt: &Runtime<State>| rt.state.note().unwrap().board.clone().unwrap();
+    let panels = |rt: &Runtime<State>| {
+        assert!(rt.find("board-tools").is_some());
+        assert!(rt.find("board-properties").is_some());
+    };
+    let idle = |rt: &Runtime<State>| {
+        assert!(rt.find("board-tools").is_some());
+        assert!(rt.find("board-properties").is_none());
+    };
+    idle(&rt);
     let draw = |rt: &mut Runtime<State>, a: f32, b: f32, c: f32, d: f32| {
         rt.pointer_down(x + a, y + b);
         rt.frame(0.02);
+        let style_tool = rt.state.board.tool() != echo_board::Tool::Eraser;
+        if style_tool { panels(rt); } else { idle(rt); }
         rt.pointer_move(x + c, y + d);
         rt.frame(0.02);
+        if style_tool { panels(rt); } else { idle(rt); }
         rt.pointer_up(x + c, y + d);
         rt.frame(0.02);
     };
     tap(&mut rt, "tool-r");
-    draw(&mut rt, 150., 210., 310., 300.);
+    let [left, _, width, _] = rect(&rt, "board-properties");
+    let start = left + width - x + 40.;
+    draw(&mut rt, start, 210., start + 160., 300.);
     assert_eq!(scene(&rt).items.len(), 1);
     tap(&mut rt, "ink-2");
     tap(&mut rt, "board-fill");
     let rectangle = scene(&rt);
-    draw(&mut rt, 220., 250., 270., 350.);
+    draw(&mut rt, start + 70., 250., start + 120., 350.);
     assert_ne!(scene(&rt), rectangle);
     tap(&mut rt, "board-undo");
     assert_eq!(scene(&rt), rectangle);
@@ -4299,10 +4315,29 @@ fn whiteboard_draw_edit_and_reopen() {
     press(&mut rt, Key::Escape);
     tap(&mut rt, "tool-t");
     draw(&mut rt, 450., 220., 450., 220.);
-    assert!(rt.find("board-text").is_some());
-    type_text(&mut rt, "沿河散步");
+    assert_eq!(rect(&rt, "board-text")[0], x + 450.);
+    type_text(&mut rt, "沿河");
+    tap(&mut rt, "ink-3");
+    tap(&mut rt, "board-size-2");
+    panels(&rt);
+    assert!(rt.state.board_text.focused);
+    type_text(&mut rt, "散步");
     press(&mut rt, Key::Enter);
+    assert!(rt.state.board_text.focused);
+    assert_eq!(rt.state.board_text.text, "沿河散步\n");
+    press(&mut rt, Key::Backspace);
+    press(&mut rt, Key::Escape);
     assert_eq!(scene(&rt).items[1].text, "沿河散步");
+    assert_eq!(scene(&rt).items[1].ink, 3);
+    assert_eq!(scene(&rt).items[1].font, 28.);
+    rt.pointer_down(x + 530., y + 370.);
+    rt.frame(0.02);
+    assert!(rt.state.board.marquee().is_none());
+    assert!(rt.state.board.selected().is_empty());
+    idle(&rt);
+    rt.pointer_up(x + 530., y + 370.);
+    rt.frame(0.02);
+    idle(&rt);
     tap(&mut rt, "tool-p");
     draw(&mut rt, 220., 480., 400., 620.);
     assert_eq!(scene(&rt).items.len(), 3);

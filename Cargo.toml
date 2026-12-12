@@ -5,7 +5,15 @@ edition = "2024"
 license = "AGPL-3.0-only"
 description = "Echo — an offline desktop app for organizing documents and whiteboards in spaces"
 
+[workspace]
+members = ["crates/echo-board"]
+exclude = ["vendor"]
+resolver = "3"
+
 [dependencies]
+resvg = "0.45.1"
+echo-board = { path = "crates/echo-board" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 rune = { path = "vendor/rune/crates/rune", default-features = false, features = ["svg", "metal-backend", "native-file-dialog", "accessibility"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

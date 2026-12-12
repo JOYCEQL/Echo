@@ -9,7 +9,7 @@ pub enum NoteFormat {
     Document,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Hash, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DocAlign {
     #[default]
     Left,
@@ -35,7 +35,7 @@ impl PageWidth {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Hash, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextMarks {
     #[serde(default, skip_serializing_if = "is_false")]
     pub bold: bool,
@@ -59,14 +59,14 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Hash, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextRun {
     pub len: usize,
     #[serde(default)]
     pub marks: TextMarks,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Hash, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RichText {
     pub text: String,
     #[serde(default)]
@@ -492,7 +492,7 @@ impl DocDocument {
 
     pub fn has_headings(&self) -> bool {
         fn contains(blocks: &[DocBlock]) -> bool {
-            blocks.iter().any(|b| matches!(b.kind, DocBlockKind::Heading { .. }) || contains(&b.children))
+            blocks.iter().any(|b| matches!(b.kind, DocBlockKind::Heading { .. }) || (!b.children.is_empty() && contains(&b.children)))
         }
         contains(&self.blocks)
     }
@@ -708,7 +708,30 @@ pub struct DocCore {
     last_edit_at: std::time::Instant,
 }
 
+pub enum EditScope {
+    Text(u64),
+    Document,
+}
+
 impl DocCore {
+    pub fn sync_document(&self, target: &mut Option<DocDocument>, change: EditScope) {
+        let doc = target.as_mut().expect("active document must exist");
+        // A title-only Markdown import has no body. DocCore::new creates its
+        // initial paragraph, so its first edit must also persist that structure.
+        if matches!(change, EditScope::Document) || doc.blocks.is_empty() {
+            *doc = self.doc.clone();
+        } else if let EditScope::Text(id) = change {
+            let text = if id == TITLE_ID {
+                &mut doc.title
+            } else {
+                &mut find_block_mut(&mut doc.blocks, id)
+                    .expect("text edit preserves block identity")
+                    .text
+            };
+            text.clone_from(self.text_of(id).expect("edited text unit"));
+        }
+    }
+
     pub fn new(mut doc: DocDocument) -> Self {
         doc.ensure_non_empty();
         let first = doc.blocks.first().map(|b| b.id).unwrap_or(TITLE_ID);
@@ -728,17 +751,16 @@ impl DocCore {
         }
     }
 
-    pub fn units(&self) -> Vec<DocUnit> {
-        let mut out = Vec::new();
-        if self.include_title {
-            out.push(DocUnit {
+    // Walk only as far as the caller needs. Folded sections and container
+    // traversal stay identical for range selection, editing and navigation.
+    fn visit_units(&self, mut visit: impl FnMut(DocUnit) -> bool) {
+        if self.include_title && !visit(DocUnit {
                 id: TITLE_ID,
                 text: true,
                 depth: 0,
                 is_code: false,
-            });
-        }
-        fn walk(list: &[DocBlock], depth: usize, out: &mut Vec<DocUnit>) {
+        }) { return; }
+        fn walk(list: &[DocBlock], depth: usize, visit: &mut impl FnMut(DocUnit) -> bool) -> bool {
             let mut hide_below: Option<u8> = None;
             for b in list {
                 if let Some(lvl) = hide_below {
@@ -748,26 +770,47 @@ impl DocCore {
                     }
                 }
                 if matches!(b.kind, DocBlockKind::Quote | DocBlockKind::Callout { .. }) {
-                    walk(&b.children, depth, out);
+                    if !walk(&b.children, depth, visit) { return false; }
                     continue;
                 }
                 let is_code = matches!(b.kind, DocBlockKind::Code { .. });
-                out.push(DocUnit {
+                if !visit(DocUnit {
                     id: b.id,
                     text: b.kind.has_text(),
                     depth,
                     is_code,
-                });
+                }) { return false; }
                 if let DocBlockKind::Heading { level } = b.kind
                     && b.folded
                 {
                     hide_below = Some(level);
-                } else {
-                    walk(&b.children, depth + 1, out);
+                } else if !b.children.is_empty() && !walk(&b.children, depth + 1, visit) {
+                    return false;
                 }
             }
+            true
         }
-        walk(&self.doc.blocks, 0, &mut out);
+        walk(&self.doc.blocks, 0, &mut visit);
+    }
+
+    pub fn units(&self) -> Vec<DocUnit> {
+        let mut out = Vec::new();
+        self.visit_units(|unit| { out.push(unit); true });
+        out
+    }
+
+    pub fn units_between(&self, a: u64, b: u64) -> Vec<DocUnit> {
+        let mut out = Vec::new();
+        let mut complete = false;
+        self.visit_units(|unit| {
+            let edge = unit.id == a || unit.id == b;
+            if edge || !out.is_empty() {
+                complete = edge && (a == b || !out.is_empty());
+                out.push(unit);
+            }
+            !complete
+        });
+        if !complete { out.clear(); }
         out
     }
 
@@ -830,14 +873,12 @@ impl DocCore {
         if a.block == b.block {
             return if a.offset <= b.offset { (a, b) } else { (b, a) };
         }
-        let us = self.units();
-        let ia = us.iter().position(|u| u.id == a.block).unwrap_or(0);
-        let ib = us.iter().position(|u| u.id == b.block).unwrap_or(0);
-        if (ia, a.offset) <= (ib, b.offset) {
-            (a, b)
-        } else {
-            (b, a)
-        }
+        let mut reversed = false;
+        self.visit_units(|unit| {
+            reversed = unit.id == b.block;
+            !reversed && unit.id != a.block
+        });
+        if reversed { (b, a) } else { (a, b) }
     }
 
     fn fix_pos(&self, us: &[DocUnit], mut p: DocPos) -> DocPos {
@@ -1193,6 +1234,15 @@ impl DocCore {
     }
 
     pub fn insert_text(&mut self, s: &str) {
+        self.insert_for_sync(s);
+    }
+
+    // A replacement within a single text unit changes only that unit's rich text.
+    // Cross-block edits, block transforms and pending mutations need a full sync.
+    pub fn insert_for_sync(&mut self, s: &str) -> EditScope {
+        let local = !self.dirty && self.block_sel.is_none()
+            && self.sel.anchor.block == self.sel.head.block
+            && self.text_of(self.sel.head.block).is_some();
         self.checkpoint(UndoKind::Typing);
         let mut p = self.delete_selection_inner();
         if self.text_of(p.block).is_none() {
@@ -1217,8 +1267,12 @@ impl DocCore {
             t.insert_plain(p.offset, s, marks);
         }
         self.sel = DocSel::caret(DocPos::new(p.block, p.offset + s.len()));
-        if p.block != TITLE_ID && !self.is_code(p.block) {
-            self.try_markdown_shortcut(s);
+        let transformed = p.block != TITLE_ID && !self.is_code(p.block)
+            && self.try_markdown_shortcut(s);
+        if local && !transformed {
+            EditScope::Text(p.block)
+        } else {
+            EditScope::Document
         }
     }
 
@@ -1779,11 +1833,8 @@ impl DocCore {
                 .text_of(s.block)
                 .is_some_and(|t| t.all_have(s.offset..e.offset, pred));
         }
-        let us = self.units();
-        let si = us.iter().position(|u| u.id == s.block).unwrap_or(0);
-        let ei = us.iter().position(|u| u.id == e.block).unwrap_or(0);
         let mut any = false;
-        for u in &us[si..=ei] {
+        for u in self.units_between(s.block, e.block) {
             if u.id == TITLE_ID || !u.text || u.is_code {
                 continue;
             }
@@ -2277,7 +2328,7 @@ fn find_block(list: &[DocBlock], id: u64) -> Option<&DocBlock> {
         if b.id == id {
             return Some(b);
         }
-        if let Some(hit) = find_block(&b.children, id) {
+        if !b.children.is_empty() && let Some(hit) = find_block(&b.children, id) {
             return Some(hit);
         }
     }
@@ -2289,7 +2340,7 @@ fn find_block_mut(list: &mut [DocBlock], id: u64) -> Option<&mut DocBlock> {
         if b.id == id {
             return Some(b);
         }
-        if let Some(hit) = find_block_mut(&mut b.children, id) {
+        if !b.children.is_empty() && let Some(hit) = find_block_mut(&mut b.children, id) {
             return Some(hit);
         }
     }

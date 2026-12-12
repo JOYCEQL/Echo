@@ -2,7 +2,7 @@ use crate::editor_palette::callout_palette_colors;
 use crate::{
     doc_core::{
         DocAlign, DocBlock, DocBlockKind, DocCore, DocDocument, DocMark, DocPos, DocPreedit,
-        DocSel, RichText, TITLE_ID, clamp_utf8, word_at,
+        DocSel, EditScope, RichText, TITLE_ID, clamp_utf8, word_at,
     },
     icons::*,
     model::{Note, State},
@@ -20,6 +20,7 @@ mod image_block;
 pub struct RenderState<'a> {
     pub state: &'a State,
     pub editor: SessionView<'a>,
+    selection: &'a Selection,
 }
 pub struct SessionView<'a> {
     pub active: &'a DocSession,
@@ -30,8 +31,9 @@ impl std::ops::Deref for RenderState<'_> {
         self.state
     }
 }
-fn render_state(s: &State) -> RenderState<'_> {
+fn render_state<'a>(s: &'a State, selection: &'a Selection) -> RenderState<'a> {
     RenderState {
+        selection,
         state: s,
         editor: SessionView {
             active: &s.editor.active,
@@ -201,7 +203,8 @@ pub struct DocSession {
     pub typing: bool,
     pub hover_block: Option<u64>,
     pub goal_x: Option<f32>,
-    row_index: RefCell<DocumentRowIndex>,
+    pub(crate) row_index: RefCell<DocumentRowIndex>,
+    session_id: u64,
     pub block_rects: HashMap<u64, [f32; 4]>,
     pub text_layouts: RefCell<HashMap<u64, std::rc::Rc<RefCell<TextBoxMeta>>>>,
     pub caret_opacity: rune::Live<f32>,
@@ -236,6 +239,7 @@ impl Default for DocSession {
             hover_block: None,
             goal_x: None,
             row_index: RefCell::default(),
+            session_id: 0,
             block_rects: HashMap::new(),
             text_layouts: RefCell::new(HashMap::new()),
             caret_opacity: rune::Live::new(1.),
@@ -322,6 +326,9 @@ impl DocSession {
     }
 
     pub fn load(&mut self, note_id: &str, doc: DocDocument, focus: bool) {
+        // Memoized rows own live geometry handles. Never share those across sessions.
+        static SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.session_id = SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.note_id = note_id.to_owned();
         self.core = DocCore::new(doc);
         self.focused = focus;
@@ -464,10 +471,8 @@ impl DocSession {
     /// Only the actual document tail can create a new paragraph; the last mounted
     /// virtual row may be thousands of blocks before it.
     pub fn is_below_last_block(&self, wy: f32) -> bool {
-        let Some(last) = self.core.units().into_iter().rfind(|u| u.id != TITLE_ID) else {
-            return false;
-        };
-        self.unit_rect(last.id)
+        let Some(last) = self.row_index.borrow().last else { return false; };
+        self.unit_rect(last)
             .is_some_and(|r| wy > r[1] + r[3] + 6.)
     }
 
@@ -496,38 +501,20 @@ impl DocSession {
             }
         }
 
-        let us = self.core.units();
-        let mut best_id: Option<u64> = None;
-        let mut best_dist = f32::MAX;
-        for u in &us {
-            if u.id == TITLE_ID {
-                continue;
-            }
-            let Some(r) = self.unit_rect(u.id) else {
-                continue;
-            };
-            if wy >= r[1] && wy <= r[1] + r[3] {
-                best_id = Some(u.id);
-                break;
-            }
-            let dist = if wy < r[1] {
-                r[1] - wy
-            } else {
-                wy - (r[1] + r[3])
-            };
-            if dist < best_dist {
-                best_dist = dist;
-                best_id = Some(u.id);
-            }
-        }
-
-        let Some(id) = best_id else {
-            let first = us
-                .iter()
-                .find(|u| u.id != TITLE_ID)
-                .map(|u| u.id)
-                .unwrap_or(TITLE_ID);
-            return DocPos::new(first, 0);
+        // Only mounted rows can be hit. Preserve document order at shared edges
+        // and in gaps even though the geometry maps are not ordered.
+        let index = self.row_index.borrow();
+        let layouts = self.text_layouts.borrow();
+        let hit = self.block_rects.keys().chain(layouts.keys())
+            .filter_map(|&id| {
+                let order = *index.positions.get(&id)?;
+                let [_, y, _, h] = self.unit_rect(id)?;
+                let distance = (y - wy).max(wy - y - h).max(0.);
+                Some((id, distance, order))
+            })
+            .min_by(|a,b| a.1.total_cmp(&b.1).then(a.2.cmp(&b.2)));
+        let Some((id, _, _)) = hit else {
+            return DocPos::new(index.first.unwrap_or(TITLE_ID), 0);
         };
 
         if let Some(meta) = self.text_layout(id) {
@@ -717,9 +704,23 @@ impl DocSession {
 }
 
 pub fn sync_to_state(s: &mut State) {
+    sync_edit(s, EditScope::Document);
+}
+
+fn input_text(s: &mut State, text: &str) {
+    let editor = &mut s.editor.active;
+    let change = editor.core.insert_for_sync(text);
+    editor.typing = true;
+    editor.goal_x = None;
+    editor.maybe_open_slash(text);
+    editor.refresh_slash_query();
+    sync_edit(s, change);
+}
+
+fn sync_edit(s: &mut State, change: EditScope) {
     if s.mode != crate::model::WorkspaceMode::Document { return; }
     if !s.editor.active.note_id.is_empty() && s.editor.active.core.dirty {
-        let nid = s.editor.active.note_id.clone();
+        let nid = &s.editor.active.note_id;
         let raw_title = s.editor.active.core.doc.title.text.trim().to_owned();
         let display_title = if raw_title.is_empty() {
             s.tr("无标题文档").to_owned()
@@ -732,20 +733,12 @@ pub fn sync_to_state(s: &mut State) {
         } else {
             preview
         };
-        let doc_clone = s.editor.active.core.doc.clone();
-        let dirty = s.editor.active.core.dirty;
-        if let Some(n) = s.notes.iter_mut().find(|n| n.id == nid) {
+        if let Some(n) = s.notes.iter_mut().find(|n| n.id == *nid) {
             n.title = display_title;
             n.preview = preview;
-            n.doc = Some(doc_clone);
-            if dirty {
-                n.updated = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs() as i64);
-                n.stamp = "刚刚".into();
-            }
-        }
-        if dirty {
+            s.editor.active.core.sync_document(&mut n.doc, change);
+            n.updated = crate::model::now();
+            n.stamp = "刚刚".into();
             s.queue_document_save();
             s.editor.active.core.dirty = false;
         }
@@ -1004,12 +997,7 @@ pub fn on_ime(s: &mut State, ev: &Ime, tx: &mut Tx) -> bool {
                 if !s.editor.active.core.sel.is_collapsed() || s.editor.active.core.in_block_mode() {
                     s.editor.active.core.break_coalescing();
                 }
-                s.editor.active.core.insert_text(text);
-                s.editor.active.typing = true;
-                s.editor.active.goal_x = None;
-                s.editor.active.maybe_open_slash(text);
-                s.editor.active.refresh_slash_query();
-                sync_to_state(s);
+                input_text(s, text);
             }
             reveal_text_caret(s, tx);
             if overlays_before
@@ -1477,12 +1465,7 @@ fn key_inner(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
             if clean.is_empty() {
                 return false;
             }
-            s.editor.active.typing = true;
-            s.editor.active.goal_x = None;
-            s.editor.active.core.insert_text(&clean);
-            s.editor.active.maybe_open_slash(&clean);
-            s.editor.active.refresh_slash_query();
-            sync_to_state(s);
+            input_text(s, &clean);
             tx.instant();
             true
         }
@@ -1648,10 +1631,11 @@ pub fn render_editor(
     let left_pad = ((width - doc_col_w) * 0.5).round().max(left_min);
     let right_pad = (width - doc_col_w - left_pad).max(72.);
 
+    let selection = Selection::for_view(&s.editor.active.core);
     let mut header = col()
         .w(doc_col_w)
         .pt(36.)
-        .child(render_title(&render_state(s), doc_col_w));
+        .child(render_title(&render_state(s, &selection), doc_col_w));
 
     let subdocs: Vec<&Note> = crate::page_tree::children_of(s, &note.notebook, Some(&note.id));
     if !subdocs.is_empty() {
@@ -1698,7 +1682,7 @@ pub fn render_editor(
 
     // Rune's index-built rows create layout/text nodes only around the viewport.
     // Paths identify the source sibling list without searching all preceding blocks.
-    let (rows, version) = s.editor.active.row_index.borrow_mut().rows(&s.editor.active.core.doc.blocks);
+    let (rows, version) = s.editor.active.row_index.borrow_mut().rows(&s.editor.active.core);
     let count = rows.len();
     let keys = rows.clone();
     let builders = rows.clone();
@@ -1738,14 +1722,7 @@ pub fn render_editor(
                     }
                     let row = &builders[i - 1];
                     let (siblings, idx) = row.resolve(&s.editor.active.core.doc.blocks);
-                    render_block_node(
-                        &render_state(s),
-                        &siblings[idx],
-                        row.list,
-                        row.path.len() - 1,
-                        doc_col_w,
-                        false,
-                    )
+                    render_document_row(&render_state(s, &selection), &siblings[idx], row, doc_col_w)
                 },
             )
             .virtual_rows_version((&note.id, version, flash_block))
@@ -1859,35 +1836,50 @@ pub fn render_editor(
     root
 }
 
+// Compute membership once per view, including folded sections and nested containers.
+// Each mounted row uses this same snapshot for its handle, text and background.
+enum Selection {
+    None,
+    Block(u64),
+    Text(DocPos, DocPos),
+    Range { first: DocPos, last: DocPos, ids: std::collections::HashSet<u64>, blocks: bool },
+}
+
+impl Selection {
+    fn for_view(core: &DocCore) -> Self {
+        let (mut first, mut last, blocks) = match core.block_sel {
+            Some((a,b)) if a == b => return Self::Block(a),
+            Some((a,b)) => (DocPos::new(a,0), DocPos::new(b,0), true),
+            None if core.sel.is_collapsed() => return Self::None,
+            None if core.sel.head.block == core.sel.anchor.block => {
+                let (a,b) = core.ordered();
+                return Self::Text(a,b);
+            }
+            None => (core.sel.anchor, core.sel.head, false),
+        };
+        let units = core.units_between(first.block, last.block);
+        let Some(start) = units.first() else { return Self::None; };
+        if start.id != first.block { std::mem::swap(&mut first, &mut last); }
+        let ids = units.iter().map(|unit| unit.id).collect();
+        Self::Range { first, last, ids, blocks }
+    }
+}
+
 fn block_selection_state(s: &RenderState<'_>, id: u64) -> Option<(bool, usize, usize)> {
     let core = &s.editor.active.core;
-    if core.in_block_mode() {
-        let ids = core.selected_blocks_ids();
-        if ids.contains(&id) {
-            return Some((true, 0, core.len_of(id)));
+    match s.selection {
+        Selection::Block(block) if *block == id && id != TITLE_ID => Some((true,0,core.len_of(id))),
+        Selection::Text(a,b) if id == a.block => {
+            let len = core.len_of(id);
+            Some((false,a.offset.min(len),b.offset.min(len)))
         }
-        return None;
-    }
-    if core.sel.is_collapsed() {
-        return None;
-    }
-    let (a, b) = core.ordered();
-    let us = core.units();
-    let ia = us.iter().position(|u| u.id == a.block)?;
-    let ib = us.iter().position(|u| u.id == b.block)?;
-    let i = us.iter().position(|u| u.id == id)?;
-    if i < ia || i > ib {
-        return None;
-    }
-    let len = core.len_of(id);
-    if i == ia && i == ib {
-        Some((false, a.offset.min(b.offset), a.offset.max(b.offset)))
-    } else if i == ia {
-        Some((true, a.offset.min(len), len))
-    } else if i == ib {
-        Some((true, 0, b.offset.min(len)))
-    } else {
-        Some((true, 0, len))
+        Selection::Range { first, last, ids, blocks } if ids.contains(&id) && !(*blocks && id == TITLE_ID) => {
+            let len = core.len_of(id);
+            let start = if id == first.block { first.offset.min(len) } else { 0 };
+            let end = if !blocks && id == last.block { last.offset.min(len) } else { len };
+            Some((true,start,end))
+        }
+        _ => None,
     }
 }
 
@@ -2299,39 +2291,85 @@ fn list_metrics(list: &[DocBlock]) -> Vec<ListMetrics> {
 }
 
 #[derive(Default)]
-struct DocumentRowIndex {
-    signature: Option<u64>,
+pub(crate) struct DocumentRowIndex {
+    shape: Vec<RowShape>,
+    version: u64,
     rows: std::rc::Rc<Vec<DocumentRow>>,
+    positions: HashMap<u64, usize>,
+    first: Option<u64>,
+    last: Option<u64>,
+}
+
+// Only these properties affect visibility, paths, numbering and spacing. The
+// position map includes nested text units even when their parent is one row.
+#[derive(PartialEq, Hash)]
+struct RowShape {
+    id: u64,
+    kind: std::mem::Discriminant<DocBlockKind>,
+    children: usize,
+    heading: Option<(u8, bool)>,
+    start: Option<u32>,
+}
+
+impl RowShape {
+    fn of(block: &DocBlock) -> Self {
+        Self {
+            id: block.id,
+            kind: std::mem::discriminant(&block.kind),
+            children: block.children.len(),
+            heading: match block.kind {
+                DocBlockKind::Heading { level } => Some((level, block.folded)),
+                _ => None,
+            },
+            start: match block.kind {
+                DocBlockKind::Ordered { start } => start,
+                _ => None,
+            },
+        }
+    }
 }
 
 impl DocumentRowIndex {
-    fn rows(&mut self, blocks: &[DocBlock]) -> (std::rc::Rc<Vec<DocumentRow>>, u64) {
+    pub(crate) fn cacheable(&self) -> bool {
+        (128..=16_384).contains(&self.shape.len())
+    }
+
+    fn rows(&mut self, core: &DocCore) -> (std::rc::Rc<Vec<DocumentRow>>, u64) {
         use std::hash::{DefaultHasher, Hash, Hasher};
-        // Index only the fields that affect paths, folding, numbering and block spacing.
-        // Text and marks are read from the live document when a visible row is built.
-        fn shape(blocks: &[DocBlock], hash: &mut DefaultHasher) {
-            blocks.len().hash(hash);
-            for block in blocks {
-                block.id.hash(hash);
-                std::mem::discriminant(&block.kind).hash(hash);
-                match block.kind {
-                    DocBlockKind::Heading { level } => (level, block.folded).hash(hash),
-                    DocBlockKind::Ordered { start } => start.hash(hash),
-                    _ => {}
+        fn update(list: &[DocBlock], shape: &mut Vec<RowShape>, cursor: &mut usize) -> bool {
+            let mut changed = false;
+            for block in list {
+                let row = RowShape::of(block);
+                match shape.get_mut(*cursor) {
+                    Some(saved) if *saved == row => {}
+                    Some(saved) => { *saved = row; changed = true; }
+                    None => { shape.push(row); changed = true; }
                 }
-                if !block.kind.is_container() {
-                    shape(&block.children, hash);
+                *cursor += 1;
+                if !block.children.is_empty() {
+                    changed |= update(&block.children, shape, cursor);
                 }
             }
+            changed
         }
-        let mut hash = DefaultHasher::new();
-        shape(blocks, &mut hash);
-        let signature = hash.finish();
-        if self.signature != Some(signature) {
+        let blocks = &core.doc.blocks;
+        let mut cursor = 0;
+        if update(blocks, &mut self.shape, &mut cursor) || cursor != self.shape.len() {
+            self.shape.truncate(cursor);
+            let mut hash = DefaultHasher::new();
+            self.shape.hash(&mut hash);
+            self.version = hash.finish();
             self.rows = std::rc::Rc::new(document_rows(blocks));
-            self.signature = Some(signature);
+            self.positions.clear();
+            self.first = None;
+            self.last = None;
+            for unit in core.units().into_iter().filter(|u| u.id != TITLE_ID) {
+                self.first.get_or_insert(unit.id);
+                self.last = Some(unit.id);
+                self.positions.insert(unit.id, self.positions.len());
+            }
         }
-        (self.rows.clone(), signature)
+        (self.rows.clone(), self.version)
     }
 }
 
@@ -2459,6 +2497,33 @@ fn align_wrap(inner: El, avail_w: f32, align: DocAlign) -> El {
         DocAlign::Center => row().w(avail_w).justify_center().child(inner),
         DocAlign::Right => row().w(avail_w).justify_end().child(inner),
     }
+}
+
+// Static paragraphs and list items share their Rune subtree across keystrokes.
+// Keep the live input row and controls out of this cache. In particular, IME
+// composition and inline formula readiness can change without changing the text.
+fn render_document_row(s: &RenderState<'_>, b: &DocBlock, row: &DocumentRow, width: f32) -> El {
+    let editor = s.editor.active;
+    let depth = row.path.len() - 1;
+    let build = || render_block_node(s, b, row.list, depth, width, false);
+    if !matches!(b.kind, DocBlockKind::Text | DocBlockKind::Bullet | DocBlockKind::Ordered { .. })
+        || b.text.text.contains('$')
+        || editor.core.sel.head.block == b.id
+        || editor.core.preedit.as_ref().is_some_and(|pre| pre.block == b.id)
+        || editor.hover_block == Some(b.id)
+        || editor.slash.as_ref().is_some_and(|sl| sl.block == b.id)
+        || matches!(editor.popover, Some(DocPopover::BlockMenu { block_id }) if block_id == b.id)
+        || matches!(editor.drag, Some(DocDrag::ReorderBlock { .. }))
+        || block_selection_state(s, b.id).is_some()
+    {
+        return build();
+    }
+    let version = (
+        editor.session_id, width.to_bits(), depth, row.list.gap.to_bits(), row.list.number,
+        std::mem::discriminant(&b.kind), b.align, &b.text, &b.bg,
+        s.theme().is_dark(), s.language.is_english(), crate::ui::accent(s),
+    );
+    rune::memo(&row.key, version, build)
 }
 
 fn render_block_node(
@@ -3465,7 +3530,7 @@ fn render_overlays(s: &State, pane_w: f32, pane_h: f32) -> Option<Vec<El>> {
     }) = &s.editor.active.drag
         && let Some(b) = s.editor.active.core.block(*block_id)
     {
-        let (_, icon, icon_color) = kind_handle_spec(&render_state(s), b);
+        let (_, icon, icon_color) = kind_handle_spec(&render_state(s, &Selection::None), b);
         let snippet = {
             let txt = match &b.kind {
                 DocBlockKind::Divider => s.tr("分割线").to_owned(),

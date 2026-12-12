@@ -272,7 +272,7 @@ impl Store {
     }
     /// Submit one durable write. No newer request can cancel this transaction.
     /// The channel is the durability barrier for explicit save, reads, structural edits and drop.
-    pub fn save_note_background(&self, note: Note) -> Result<(), String> {
+    pub fn save_background(&self, note: Option<Note>, selected: String, book: String) -> Result<(), String> {
         assert!(!self.saving(), "one durable writer per library");
         let state = self.snapshot();
         let root = self.root.clone();
@@ -287,9 +287,8 @@ impl Store {
                 worker: Default::default(),
                 pending: RefCell::new(None),
             };
-            let result = disk
-                .save_note(&note)
-                .and_then(|_| disk.set_preference("selected", &note.id));
+            let result = note.as_ref().map(|page| disk.save_note(page)).transpose()
+                .and_then(|_| disk.set_preferences(&[("selected", &selected), ("selected_book", &book)]));
             let _ = sender.send((disk.snapshot(), result));
         })?;
         *self.pending.borrow_mut() = Some(receiver);
@@ -561,6 +560,31 @@ impl Store {
         }
         Ok(notes)
     }
+    // All notes are already resident. Compare the actual bytes (including the board
+    // sidecar) before reusing one, even when the file size or timestamp did not change.
+    pub fn refresh_note(&self, note: &mut Note) -> Result<(), String> {
+        self.flush_background()?;
+        let changed = {
+            let index = self.index.borrow();
+            let entry = index.entries.iter().find(|entry| entry.id == note.id)
+                .ok_or("Document is not in the file library")?;
+            let baseline = self.baseline.borrow();
+            let mut changed = false;
+            for path in std::iter::once(&entry.path).chain(entry.layout.iter()) {
+                let actual = fingerprint(&safe_path(&self.root, path)?)?;
+                if actual.is_none() || baseline.get(path) != Some(&actual) {
+                    changed = true;
+                    break;
+                }
+            }
+            changed
+        };
+        if changed {
+            *note = self.load_note(&note.id)?;
+        }
+        Ok(())
+    }
+
     pub fn load_note(&self, id: &str) -> Result<Note, String> {
         self.flush_background()?;
         let entry = self
@@ -734,13 +758,16 @@ impl Store {
         };
         let mut desired = BTreeMap::new();
         let entry = self.plan_note(note, &mut desired)?;
-        let mut index = self.index.borrow().clone();
-        if index.entries[idx].path != entry.path {
-            index.entries[idx] = entry;
+        let moved = self.index.borrow().entries[idx].path != entry.path;
+        if moved {
+            let mut index = self.index.borrow().clone();
+            index.entries[idx] = entry.clone();
             desired.insert(".echo/index.json".into(), Some(json(&index)?));
         }
         self.commit(desired)?;
-        *self.index.borrow_mut() = index;
+        if moved {
+            self.index.borrow_mut().entries[idx] = entry;
+        }
         self.logical
             .borrow_mut()
             .insert(note.id.clone(), note_hash(note)?);

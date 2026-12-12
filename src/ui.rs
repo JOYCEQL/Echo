@@ -136,9 +136,6 @@ pub fn nav_label(s: &State, active: bool) -> u32 {
 pub fn nav_selection(s: &State) -> Color {
     if nav_dark(s) { c(0xffffff).alpha(0.11) } else { c(0x000000).alpha(0.072) }
 }
-pub fn page_surface_border(s: &State) -> Option<Color> {
-    (!nav_dark(s)).then(|| c(0xffffff).alpha(0.82))
-}
 pub fn nav_hover(s: &State) -> Color {
     if nav_dark(s) { c(0xffffff).alpha(0.06) } else { c(0x000000).alpha(0.045) }
 }
@@ -219,7 +216,7 @@ pub fn editor_toolbar(s: &State, width: f32) -> El {
                 crate::library_ui::open_new_page(s, &book, None, tx);
             });
         let import = el().key("editor-import-markdown").size(control::ICON_BTN_MD, control::ICON_BTN_MD).radius(radius::SM).center()
-            .role("button").label(s.tr("导入 Markdown")).help(s.tr("导入 Markdown"))
+            .role("button").label(s.tr("导入文件")).help(s.tr("导入文件"))
             .focusable(true).cursor(rune::Cursor::Pointer).hover(nav_hover(s))
             .child(crate::icons::ico(&crate::icons::FOLDER_OPEN, control::ICON_MD).color(c(muted)))
             .on_press_tx(crate::import::choose_file);
@@ -465,7 +462,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut window = el().key("window").w_full().h_full()
         .on_paste_content(crate::doc_editor::on_paste).child(app);
     if s.settings.is_none() {
-        window = window.on_drop_files(crate::import::drop_markdown).accepts_files(crate::import::is_markdown);
+        window = window.on_drop_files(crate::import::drop_pages).accepts_files(crate::import::is_page_file);
     }
     crate::platform::backdrop(s, window)
 }

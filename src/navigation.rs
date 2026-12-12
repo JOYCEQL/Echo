@@ -336,7 +336,7 @@ fn notes(s: &State, width: f32, height: f32) -> El {
     // Only navigation metadata contributes; typing in a page's body must not rebuild
     // the page tree. A compact key also catches external file renames/reordering.
     let mut version = std::collections::hash_map::DefaultHasher::new();
-    (width.to_bits(), height.to_bits(), &s.book, &s.current, &s.book_order,
+    (width.to_bits(), height.to_bits(), &s.book, &s.book_order,
         s.language.is_english(), s.theme().is_dark()).hash(&mut version);
     s.sidebar_collapsed.hash(&mut version);
     for note in &s.notes {
@@ -344,11 +344,15 @@ fn notes(s: &State, width: f32, height: f32) -> El {
     }
     let mut expanded: Vec<_> = s.tree_expanded.iter().collect();
     expanded.sort(); expanded.hash(&mut version);
-    format!("{:?}{:?}", s.nav_drag, s.renaming).hash(&mut version);
+    let structure = version.finish();
+    (&s.current, s.page_menu.as_ref().map(|menu| &menu.note_id)).hash(&mut version);
+    if s.nav_drag.is_some() || s.renaming.is_some() {
+        format!("{:?}{:?}", s.nav_drag, s.renaming).hash(&mut version);
+    }
     (&s.name_input.text, s.name_input.focused).hash(&mut version);
     let tree_key = format!("notebook-content-{}", s.book);
     let content = rune::memo(&tree_key, version.finish(), || {
-        crate::page_tree::page_tree(s, width - PAGE_GUTTER * 2.).key(&tree_key).instant_changes()
+        crate::page_tree::page_tree(s, width - PAGE_GUTTER * 2., structure).key(&tree_key).instant_changes()
             .transition(rune::Transition::opacity().springs(rune::SpringPair::new(
                 rune::Spring::new(0.18, 0.), rune::Spring::new(0.10, 0.))))
     });
@@ -409,7 +413,7 @@ pub(crate) fn page_menu_popover(s: &State, w: f32, h: f32) -> Option<El> {
     let count = siblings.len();
 
     const PANEL_W: f32 = 212.;
-    let row_count = 6 + usize::from(parent.is_some());
+    let row_count = 6 + usize::from(parent.is_some()) + 2 * usize::from(note.board.is_some());
     let est_h = row_count as f32 * 33. + 34.;
     let [px, py] = menu.point;
     let x = if px + PANEL_W + 8. <= w {
@@ -445,38 +449,45 @@ pub(crate) fn page_menu_popover(s: &State, w: f32, h: f32) -> Option<El> {
             })
     };
 
-    let export = {
+    let mut file_group = col().w_full().gap(control::MENU_GAP).child(new_child).child(rename);
+    let formats = if note.board.is_some() {
+        &[("page-opt-excalidraw","导出 Excalidraw","无法导出 Excalidraw","Excalidraw","excalidraw"),
+          ("page-opt-png","导出 PNG","无法导出 PNG","PNG","png"),
+          ("page-opt-export","导出 SVG","无法导出 SVG","SVG","svg")][..]
+    } else {
+        &[("page-opt-export","导出 Markdown","无法导出 Markdown","Markdown","md")][..]
+    };
+    for &(key, title, error, kind, extension) in formats {
         let id = id.clone();
-        let board = note.format == crate::doc_core::NoteFormat::Whiteboard;
-        let (title, kind, extension) = if board { ("导出 SVG", "SVG", "svg") } else { ("导出 Markdown", "Markdown", "md") };
-        crate::overlays::menu_item(s, "page-opt-export", s.tr(title), &DOWNLOAD, true, false)
-            .on_press_tx(move |s: &mut State, tx| {
-                s.page_menu = None;
+        file_group=file_group.child(crate::overlays::menu_item(s,key,s.tr(title),&DOWNLOAD,true,false)
+            .on_press_tx(move |s:&mut State,tx| {
+                s.page_menu=None;
                 s.select_note(&id);
-                if s.document_save_failed || s.current != id { return; }
-                let Some(note) = s.note() else { return };
-                let options = rune::FileDialogOptions {
-                    title: s.tr(title).into(),
-                    file_name: Some(format!("{}.{extension}", note.title)),
+                if s.document_save_failed || s.current != id {return;}
+                let Some(note)=s.note() else {return};
+                let options=rune::FileDialogOptions{
+                    title:s.tr(title).into(),
+                    file_name:Some(format!("{}.{extension}",note.title)),
                     ..Default::default()
-                }.filter(kind, &[extension]);
-                let svg = note.board.as_ref().map(crate::board::Scene::svg);
-                tx.save_file(options, move |s: &mut State, result, _| {
-                    let error = s.tr(if board { "无法导出 SVG" } else { "无法导出 Markdown" });
-                    match result {
-                        Ok(Some(path)) => if let Some(data) = &svg {
-                            s.message = Some(match std::fs::write(&path, data) {
-                                Ok(()) => format!("{} {}", s.tr("已导出"), path.display()),
-                                Err(err) => format!("{error}: {err}"),
-                            });
-                        } else { s.export_markdown(&path) },
-                        Err(err) => s.message = Some(format!("{error}: {err}")),
-                        _ => {}
-                    }
+                }.filter(kind,&[extension]);
+                let page=id.clone();
+                tx.save_file(options,move|s:&mut State,result,_| {
+                    let result=match result {
+                        Ok(Some(path)) if page==s.current => {
+                            if let Some(board)=s.note().and_then(|n|n.board.as_ref()){
+                                let data=crate::board::export(board,extension);
+                                data.and_then(|data| std::fs::write(&path,data).map_err(|e|e.to_string()))
+                                    .map(|_|format!("{} {}",s.tr("已导出"),path.display()))
+                            } else {s.export_markdown(&path);return;}
+                        }
+                        Err(err)=>Err(err.to_string()),
+                        _=>return,
+                    };
+                    s.message=Some(match result{Ok(msg)=>msg,Err(reason)=>format!("{}: {reason}",s.tr(error))});
                 });
                 tx.instant();
-            })
-    };
+            }));
+    }
 
     let can_up = idx > 0;
     let mut move_up =
@@ -552,7 +563,7 @@ pub(crate) fn page_menu_popover(s: &State, w: f32, h: f32) -> Option<El> {
         .role("menu")
         .label(s.tr("页面选项"))
         .focus_group()
-        .child(col().w_full().gap(control::MENU_GAP).child(new_child).child(rename).child(export))
+        .child(file_group)
         .child(crate::overlays::menu_divider(s))
         .child(order_group)
         .child(crate::overlays::menu_divider(s))

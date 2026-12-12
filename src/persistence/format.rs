@@ -665,7 +665,7 @@ pub fn decode(md: &str, layout: Option<&str>) -> Result<Note, String> {
         }
         NoteFormat::Whiteboard => {
             note.title = title.text;
-            let board: crate::board::Scene = serde_json::from_str(layout.ok_or("Missing whiteboard scene")?)
+            let board: echo_board::Scene = serde_json::from_str(layout.ok_or("Missing whiteboard scene")?)
                 .map_err(|e| e.to_string())?;
             board.validate()?;
             note.board = Some(board);

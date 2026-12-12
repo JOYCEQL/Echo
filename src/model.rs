@@ -110,6 +110,7 @@ pub struct State {
     pub language: crate::i18n::Language,
     pub pending_document_save: Option<(std::time::Instant, std::time::Instant)>,
     pub document_save_failed: bool,
+    pending_navigation: Option<std::time::Instant>,
     pub nav_focus: Option<String>,
     pub pane_widths: crate::panes::Widths,
     pub pane_resize: Option<crate::panes::Resize>,
@@ -121,7 +122,10 @@ pub struct State {
     pub notes: Vec<Note>,
     pub current: String,
     pub book: String,
-    pub board: crate::board::Controller,
+    pub board: echo_board::Engine,
+    pub board_text: TextEdit,
+    pub board_query: TextEdit,
+    board_images: std::cell::RefCell<HashMap<usize, (std::sync::Arc<echo_board::PictureData>, Image)>>,
     pub scroll_pos: std::rc::Rc<std::cell::Cell<rune::ScrollPos>>,
     pub pending_scroll: Option<[f32; 2]>,
 
@@ -160,12 +164,13 @@ pub struct State {
     #[allow(dead_code)]
     pub nav_drag: Option<NavDrag>,
     pub nav_row_rects: HashMap<String, [f32; 4]>,
+    pub(crate) page_index: std::cell::RefCell<crate::page_tree::PageIndex>,
     pub just_dragged_nav: bool,
     pub window_waker: Option<rune::Waker>,
 }
 impl Drop for State {
     fn drop(&mut self) {
-        if self.pending_document_save.is_some() || self.store.saving() {
+        if self.pending_navigation.is_some() || self.pending_document_save.is_some() || self.store.saving() {
             self.save();
         }
     }
@@ -293,6 +298,9 @@ impl State {
             current,
             book,
             board: Default::default(),
+            board_text: Default::default(),
+            board_query: Default::default(),
+            board_images: Default::default(),
             scroll_pos: std::rc::Rc::new(std::cell::Cell::new(rune::ScrollPos::default())),
             pending_scroll: Some([0., 0.]),
 
@@ -323,6 +331,7 @@ impl State {
             clock: 0.,
             pending_document_save: None,
             document_save_failed: false,
+            pending_navigation: None,
             mode,
             tree_expanded,
             doc_outlines,
@@ -331,6 +340,7 @@ impl State {
             book_order,
             nav_drag: None,
             nav_row_rects: HashMap::new(),
+            page_index: Default::default(),
             just_dragged_nav: false,
             window_waker: None,
         };
@@ -1004,12 +1014,13 @@ impl State {
             let offset = self.scroll_pos.get().offset;
             if let Some(n) = self.note_mut() { n.pan = offset; }
         }
-        let result = self.store.save(&self.notes, &self.current);
+        let result = self.store.save_with_preferences(&self.notes, &self.current, &[("selected_book", &self.book)]);
         if let Err(e) = result {
             self.message = Some(format!("{}: {e}", self.tr("保存失败")));
             self.document_save_failed = true;
         } else {
             self.pending_document_save = None;
+            self.pending_navigation = None;
             self.document_save_failed = false;
         }
     }
@@ -1026,7 +1037,7 @@ impl State {
         self.pending_document_save.map(|(first, last)| {
             (last + std::time::Duration::from_millis(400))
                 .min(first + std::time::Duration::from_secs(2))
-        })
+        }).or_else(|| self.pending_navigation.map(|t| t + std::time::Duration::from_millis(400)))
     }
     pub fn save_current_document(&mut self) -> bool {
         let Some(note) = self.notes.iter().find(|n| n.id == self.current) else {
@@ -1048,13 +1059,19 @@ impl State {
         }
     }
     pub fn start_document_save(&mut self) -> bool {
-        let Some(note) = self.note().cloned() else { return false; };
-        if let Err(error) = self.store.save_note_background(note) {
+        let change = if self.pending_document_save.is_some() {
+            let Some(note) = self.note() else { return false; };
+            Some(note.clone())
+        } else {
+            None
+        };
+        if let Err(error) = self.store.save_background(change, self.current.clone(), self.book.clone()) {
             self.document_save_failed = true;
             self.message = Some(format!("{}: {error}", self.tr("保存失败")));
             return false;
         }
         self.pending_document_save = None;
+        self.pending_navigation = None;
         true
     }
     pub fn changed(&mut self) {
@@ -1067,6 +1084,9 @@ impl State {
     pub fn rebuild_editors(&mut self) {
         self.editor.clear();
         self.board = Default::default();
+        self.board_text = Default::default();
+        self.board_query = Default::default();
+        self.board_images.get_mut().clear();
     }
     pub fn toggle_tree(&mut self, key: &str) {
         if !self.tree_expanded.remove(key) {
@@ -1288,7 +1308,11 @@ impl State {
         } else {
             crate::board::finish(self);
         }
-        if self.note().is_some() {
+        if self.document_save_failed {
+            // A failed background transaction can include navigation alone (empty book).
+            // Retry all pending state before allowing a switch.
+            self.save();
+        } else if self.pending_document_save.is_some() {
             self.save_current_document();
         } else if let Err(error) = self.store.flush_background() {
             self.document_save_failed = true;
@@ -1303,19 +1327,13 @@ impl State {
         if self.document_save_failed {
             return;
         }
-        let note = match self.store.load_note(id) {
-            Ok(note) => note,
-            Err(error) => {
-                self.message = Some(format!("{}: {error}", self.tr("无法读取笔记")));
-                return;
-            }
-        };
-        let Some(existing) = self.notes.iter_mut().find(|n| n.id == id) else {
+        let Some(existing) = self.notes.iter_mut().find(|n| n.id == id) else { return; };
+        if let Err(error) = self.store.refresh_note(existing) {
+            self.message = Some(format!("{}: {error}", self.tr("无法读取笔记")));
             return;
-        };
-        *existing = note;
+        }
         self.activate_saved_note(id);
-        self.queue_document_save();
+        self.pending_navigation = Some(std::time::Instant::now());
     }
 
     pub(crate) fn insert_imported_notes(&mut self, mut imported: Vec<Note>, book: &str) -> Result<(), String> {
@@ -1330,6 +1348,7 @@ impl State {
         self.notes = imported;
         self.query.clear();
         self.activate_saved_note(&selected);
+        if self.mode == WorkspaceMode::Whiteboard {self.board.request_fit();}
         Ok(())
     }
 
@@ -1350,10 +1369,6 @@ impl State {
         self.load_active_doc_session(true);
     }
     pub fn select_book(&mut self, book: &str) {
-        self.finish_edit();
-        if self.document_save_failed {
-            return;
-        }
         let id = self
             .notes
             .iter()
@@ -1362,10 +1377,12 @@ impl State {
         self.query.clear();
         if let Some(id) = id {
             self.select_note(&id);
-            if self.document_save_failed {
+            if self.document_save_failed || self.current != id {
                 return;
             }
         } else {
+            self.finish_edit();
+            if self.document_save_failed { return; }
             self.book = book.into();
             self.current.clear();
             self.mode = WorkspaceMode::Document;
@@ -1374,12 +1391,9 @@ impl State {
             self.pending_scroll = Some([0., 0.]);
             self.rebuild_editors();
             self.load_active_doc_session(false);
-            self.save();
+            self.pending_navigation = Some(std::time::Instant::now());
         }
         self.nav_focus = Some(format!("book:{book}"));
-        if let Err(error) = self.store.set_preference("selected_book", &self.book) {
-            self.message = Some(format!("{}: {error}", self.tr("保存失败")));
-        }
     }
     pub fn new_note(&mut self) {
         if self.book_order.is_empty() {
@@ -1483,6 +1497,18 @@ impl State {
             self.pending_images.borrow_mut().entry(image.id()).or_insert_with(|| image.clone());
         }
         Some(image)
+    }
+    pub(crate) fn board_image(&self, pic: &std::sync::Arc<echo_board::PictureData>) -> Option<Image> {
+        let cache = self.cache.as_ref()?;
+        let mut images = self.board_images.borrow_mut();
+        let (_, image) = images.entry(std::sync::Arc::as_ptr(pic) as usize).or_insert_with(|| {
+            let image = cache.load(pic.bytes().expect("validated picture"));
+            if !image.is_ready() {
+                self.pending_images.borrow_mut().insert(image.id(), image.clone());
+            }
+            (pic.clone(), image)
+        });
+        Some(image.clone())
     }
     pub fn poll_images(&mut self) -> bool {
         let pending = self.pending_images.get_mut();

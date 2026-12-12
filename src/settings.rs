@@ -48,7 +48,7 @@ fn rail(s: &State, page: SettingsPage, width: f32, height: f32) -> El {
         }
         nav = nav.child(item);
     }
-    col().key("settings-rail").size(width, height)
+    col().key("settings-rail").size(width, height).pb(crate::ui::WINDOW_INSET)
         .child(row().key("settings-drag").w_full().h(crate::ui::CHROME_HEIGHT).pl(crate::platform::CHROME_LEADING).pr(14.).gap(10.).center_y().window_drag()
             .child(label(s.tr("设置"), text::BASE, weight::SEMIBOLD, ink)))
         .child(nav.mt(6.)).child(el().grow(1.))
@@ -253,6 +253,9 @@ fn shortcuts(s: &State) -> El {
                 (s.tr("矩形 / 菱形 / 椭圆"), "R / D / O", true),
                 (s.tr("箭头 / 线段 / 画笔"), "A / L / P", true),
                 (s.tr("文字 / 橡皮擦"), "T / E", true),
+                (s.tr("便签 / 画框 / 图片"), "S / F / I", true),
+                (s.tr("编组 / 取消编组"), shortcut("⌘ G / ⇧ ⌘ G"), true),
+                (s.tr("置底 / 置顶"), shortcut("⌘ [ / ⌘ ]"), true),
                 (s.tr("重置视图"), shortcut("⌘ 0"), true),
             ],
         ),
@@ -650,8 +653,6 @@ fn updates(s: &State, width: f32) -> El {
 pub fn view(s: &State, page: SettingsPage, w: f32, h: f32) -> El {
     let rail_w = crate::panes::navigation_width(s, w);
     let paper = crate::ui::sidebar_paper(s, rail_w, h);
-    let w = w - crate::ui::WINDOW_INSET;
-    let h = h - crate::ui::WINDOW_INSET;
     let gutter = if w < 900. { 28. } else { 48. };
     let width = (w - rail_w - gutter * 2.).min(760.).max(120.);
     let margin = (w - rail_w - width) / 2.;
@@ -666,18 +667,12 @@ pub fn view(s: &State, page: SettingsPage, w: f32, h: f32) -> El {
     row().key("settings-page").size(w, h).absolute(0., 0.)
         .children(paper)
         .child(rail(s, page, rail_w, h))
-        .child({
-            let mut body_panel = col().key("settings-body").size(w - rail_w, h - top).mt(top).fill(crate::ui::content_sheet(s)).clip_rounded(10.);
-            if let Some(edge) = crate::ui::page_surface_border(s) {
-                body_panel = body_panel.border(0.75, edge);
-            }
-            body_panel
-                .child(el().w_full().h(26.).window_drag())
-                .child(col().key(format!("settings-{}-scroll", page.key())).w_full().grow(1.).min_h(0.)
-                    .scroll(ScrollSpec { stick_bottom: false })
-                    .child(col().key("settings-content").w(width).ml(margin).pt(8.).pb(48.).gap(30.)
-                        .child(label(s.tr(page.title()), text::PAGE, weight::SEMIBOLD, theme_ink(s.theme())))
-                        .child(body)))
-        })
-        .child(el().key("settings-toolbar").absolute(rail_w, 0.).size(w - rail_w, top).window_drag())
+        .child(col().key("settings-body").size(w - rail_w, h)
+            .fill(crate::ui::content_sheet(s))
+            .child(el().key("settings-toolbar").w_full().h(top + 26.).window_drag())
+            .child(col().key(format!("settings-{}-scroll", page.key())).w_full().grow(1.).min_h(0.)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(col().key("settings-content").w(width).ml(margin).pt(8.).pb(48.).gap(30.)
+                    .child(label(s.tr(page.title()), text::PAGE, weight::SEMIBOLD, theme_ink(s.theme())))
+                    .child(body))))
 }

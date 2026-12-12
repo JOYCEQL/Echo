@@ -1,4 +1,4 @@
-//! Import external Markdown as independent, editable notebook pages.
+//! Import Markdown and Excalidraw files as independent, editable notebook pages.
 use crate::{
     doc_core::{DocBlock, DocBlockKind},
     model::{Note, State, now, uid},
@@ -10,30 +10,30 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const EXTENSIONS: &[&str] = &["md", "markdown"];
+const EXTENSIONS: &[&str] = &["md", "markdown","excalidraw"];
 
-pub fn is_markdown(path: &Path) -> bool {
+pub fn is_page_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| EXTENSIONS.iter().any(|ext| ext.eq_ignore_ascii_case(e)))
 }
 
 pub fn choose_file(s: &mut State, tx: &mut Tx) {
-    let title = s.tr("导入 Markdown");
+    let title = s.tr("导入文件");
     let options = FileDialogOptions {
         title: title.into(),
         ..Default::default()
     }
-    .filter("Markdown", EXTENSIONS);
+    .filter("Markdown / Excalidraw", EXTENSIONS);
     let book = s.book.clone();
     tx.open_file(options, move |s: &mut State, answer, tx| match answer {
         Ok(Some(path)) => import_files(s, &book, [path.as_path()], tx),
         Ok(None) => {}
-        Err(error) => s.message = Some(format!("{}：{error}", s.tr("无法导入 Markdown"))),
+        Err(error) => s.message = Some(format!("{}：{error}", s.tr("无法导入文件"))),
     });
 }
 
-pub fn drop_markdown(s: &mut State, paths: &[PathBuf], tx: &mut Tx) {
+pub fn drop_pages(s: &mut State, paths: &[PathBuf], tx: &mut Tx) {
     let book = s.book.clone();
     import_files(s, &book, paths.iter().map(PathBuf::as_path), tx);
 }
@@ -68,18 +68,18 @@ pub fn import_files<'a>(
     if result.is_ok() || s.store.root.join(".echo/transaction.json").exists() {
         for (_, (file, _)) in assets.files {
             if let Err(error) = file.keep() {
-                s.message = Some(format!("{}：{error}", s.tr("无法导入 Markdown")));
+                s.message = Some(format!("{}：{error}", s.tr("无法导入文件")));
             }
         }
     }
     if let Err(error) = result {
-        s.message = Some(format!("{}：{error}", s.tr("无法导入 Markdown")));
+        s.message = Some(format!("{}：{error}", s.tr("无法导入文件")));
     }
 }
 
 fn read_page(path: &Path, book: &str, root: &Path, assets: &mut Assets) -> Result<Note, String> {
-    if !is_markdown(path) {
-        return Err("Expected a .md or .markdown file".into());
+    if !is_page_file(path) {
+        return Err("Expected .md, .markdown or .excalidraw".into());
     }
     let source = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let source = source.trim_start_matches('\u{feff}').replace("\r\n", "\n");
@@ -87,6 +87,15 @@ fn read_page(path: &Path, book: &str, root: &Path, assets: &mut Assets) -> Resul
         .file_stem()
         .ok_or("Missing file name")?
         .to_string_lossy();
+    if path.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("excalidraw")){
+        let scene=echo_board::Scene::from_excalidraw(&source)?;
+        return Ok(Note {
+            id:uid(), notebook:book.into(), original_book:book.into(), parent_id:None,
+            title:name.into_owned(), preview:scene.preview(), stamp:"刚刚".into(), updated:now(),
+            board:Some(scene), pan:[0.;2], editor_version:7,
+            format:crate::doc_core::NoteFormat::Whiteboard, doc:None,
+        });
+    }
     let mut note = crate::file_format::import_markdown(&source, &uid(), book, &name)?;
     let doc = note.doc.as_mut().expect("Markdown imports are documents");
     if doc.blocks.is_empty() {

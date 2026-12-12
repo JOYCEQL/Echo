@@ -120,7 +120,25 @@ struct PageRow {
     siblings: std::rc::Rc<Vec<String>>,
     has_children: bool,
 }
-pub(crate) fn page_tree(s: &State, width: f32) -> El {
+// Row order and sibling groups survive selection changes. Handlers that capture
+// indices are invalidated whenever the navigation structure changes.
+#[derive(Default)]
+pub(crate) struct PageIndex {
+    version: Option<u64>,
+    rows: std::rc::Rc<Vec<PageRow>>,
+}
+
+impl PageIndex {
+    fn rows(&mut self, s: &State, version: u64) -> std::rc::Rc<Vec<PageRow>> {
+        if self.version != Some(version) {
+            self.rows = std::rc::Rc::new(flatten_book(s));
+            self.version = Some(version);
+        }
+        self.rows.clone()
+    }
+}
+
+fn flatten_book(s: &State) -> Vec<PageRow> {
     use std::{
         collections::{HashMap, HashSet},
         rc::Rc,
@@ -169,7 +187,11 @@ pub(crate) fn page_tree(s: &State, width: f32) -> El {
     }
     let mut rows = Vec::new();
     flatten(s, &children, None, 0, &mut rows);
-    let rows = Rc::new(rows);
+    rows
+}
+
+pub(crate) fn page_tree(s: &State, width: f32, structure: u64) -> El {
+    let rows = s.page_index.borrow_mut().rows(s, structure);
     let keys = rows.clone();
     let visible_rows = rows.clone();
     let count = rows.len();
@@ -201,9 +223,15 @@ pub(crate) fn page_tree(s: &State, width: f32) -> El {
             move |s: &State, i| format!("page-row-{}", s.notes[keys[i].index].id).into(),
             move |s: &State, i| {
                 let row = &rows[i];
-                render_page_row(s, &s.notes[row.index], row, width)
+                let note = &s.notes[row.index];
+                let build = || render_page_row(s, note, row, width);
+                if s.nav_drag.is_some() || s.renaming.is_some() {
+                    return build();
+                }
+                let menu = s.page_menu.as_ref().is_some_and(|m| m.note_id == note.id);
+                rune::memo(format!("page-item-{}", note.id), (structure, s.current == note.id, menu), build)
             },
-        ))
+        ).virtual_rows_version(structure))
 }
 
 pub(crate) fn children_of<'a>(s: &'a State, book: &str, parent_id: Option<&str>) -> Vec<&'a Note> {

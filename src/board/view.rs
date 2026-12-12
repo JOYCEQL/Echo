@@ -6,14 +6,11 @@ use crate::{
 };
 use rune::{Color, Cursor, El, Shape, el, row, text_input};
 
-pub(super) const INKS: [(u32, u32); 6] = [
-    (0x262932, 0xf1f2f6),
-    (0xde5359, 0xff999c),
-    (0x158063, 0x68d9b6),
-    (0x3369c9, 0x8bb9ff),
-    (0xc57318, 0xffc16b),
-    (0x7954cc, 0xb89afa),
-];
+static LOCK: rune::Icon = rune::Icon {
+    name: "board-lock",
+    view: 24.,
+    body: r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/></svg>"#,
+};
 fn ink(s: &State, n: usize) -> Color {
     let (light, dark) = INKS[n];
     c(s.theme().choose(light, dark))
@@ -53,13 +50,39 @@ pub fn options(s: &State) -> El {
         })
 }
 
+fn item_ink(s: &State, item: &Item) -> Color {
+    if let Some(rgb) = item.foreground {
+        c(rgb)
+    } else {
+        ink(s, item.ink)
+    }
+}
+
+fn text_ink(s: &State, item: &Item) -> Color {
+    if item.kind == Sticky
+        || item.filled && item.background.is_some() && item.style.pattern == Pattern::Solid
+    {
+        c(item.color())
+    } else {
+        item_ink(s, item)
+    }
+}
+
+fn alignment(justify: Justify) -> rune::Align {
+    match justify {
+        Justify::Left => rune::Align::Start,
+        Justify::Center => rune::Align::Center,
+        Justify::Right => rune::Align::End,
+    }
+}
+
 fn element(s: &State, scene: &Scene, item: &Item, index: usize) -> El {
     let z = scene.zoom;
     let [l, t, r, b] = item.bounds();
     let [x, y] = scene.screen([l, t]);
     let w = ((r - l) * z).max(1.);
     let h = ((b - t) * z).max(1.);
-    let tint = ink(s, item.ink);
+    let tint = item_ink(s, item);
     let width = (item.width * z).max(0.6);
     let mut shape = Shape::new();
     let mut root = el().absolute(x, y).size(w, h).inert();
@@ -67,25 +90,63 @@ fn element(s: &State, scene: &Scene, item: &Item, index: usize) -> El {
     if let Some(fill) = drawing.fill {
         shape = shape.fill(
             fill,
-            tint.alpha(if s.theme().is_dark() { 0.21 } else { 0.14 }),
+            if item.kind == Sticky || item.background.is_some() {
+                c(item.fill_color())
+            } else {
+                tint.alpha(if s.theme().is_dark() { 0.21 } else { 0.14 })
+            },
         );
+    }
+    let hatch = if item.background.is_some() || item.kind == Sticky {
+        c(item.fill_color())
+    } else {
+        tint
+    };
+    for points in drawing.hatches {
+        shape = shape.stroke(
+            points,
+            item.hatch_weight() * z,
+            hatch.alpha(item.hatch_opacity(s.theme().is_dark())),
+        );
+    }
+    for points in drawing.solids {
+        shape = shape.fill(points, tint);
     }
     for path in drawing.paths {
         shape = shape.stroke(path.points, width * path.weight, tint.alpha(path.opacity));
     }
     root = root.shape(shape);
-    if !item.text.is_empty() && !s.board.editing.as_ref().is_some_and(|e| e.index == index) {
+    if let Some(pic) = &item.picture
+        && let Some(img) = s.board_image(pic)
+    {
+        root = root.pixels(img.pixels());
+    }
+
+    if !item.text.is_empty() && s.board.editing() != Some(index) {
         let size = (item.font * z).max(1.);
-        let text = label(&item.text, size, weight::REGULAR, theme_ink(s.theme())).color(tint);
+        let text = label(&item.text, size, weight::REGULAR, theme_ink(s.theme()))
+            .color(text_ink(s, item))
+            .font(font(size, weight::REGULAR).family(rune::Family::Named(item.style.face.family())))
+            .align(alignment(item.style.justify));
         if item.kind == Text {
-            root = root.center_y().child(text);
+            root = root.center_y().child(text.w(w).wrap());
+        } else if matches!(item.kind, Arrow | Line) {
+            root = root.center().child(
+                row()
+                    .px(5.)
+                    .py(2.)
+                    .radius(5.)
+                    .fill(c(s.theme().choose(0xffffff, 0x25262a)))
+                    .child(text),
+            );
+        } else if item.kind == Frame {
+            root = root.child(text.absolute(4., -size * 1.5));
         } else {
-            root = root
-                .center()
-                .child(text.max_w((w - 8. * z).max(1.)).truncate());
+            root = root.center().child(text.w((w - 8. * z).max(1.)).wrap());
         }
     }
-    root
+    root.rotate(item.angle)
+        .opacity(item.style.opacity as f32 / 100.)
 }
 
 fn panel(s: &State) -> El {
@@ -159,6 +220,24 @@ fn symbol(tool: Tool, color: Color) -> El {
             "M4 16L16.5 3.5Q18 2 20 4Q22 6 20.5 7.5L8 20L3 21ZM14 6L18 10M12 21H21"
         ),
         Draw(Text) => ico(&TYPE, 18.),
+        Draw(Sticky) => glyph!(
+            "sticky",
+            "M4 4Q4 3 5 3H19Q21 3 21 5V14L14 21H5Q3 21 3 19V5ZM14 21V15Q14 14 15 14H21"
+        ),
+        Draw(Frame) => glyph!("frame", "M7 3V21M17 3V21M3 7H21M3 17H21"),
+        Draw(Picture) => ico(&IMAGE, 18.),
+        Lasso => glyph!(
+            "lasso",
+            "M8 17C-2 13 3 3 12 3C24 3 25 16 12 17M9 18C9 21 14 22 17 20M11 17A2.5 2.5 0 1 1 6 17A2.5 2.5 0 1 1 11 17"
+        ),
+        Bucket => glyph!(
+            "bucket",
+            "M4 3L11 10M2 13L12 3L20 11L10 21ZM4 13H17M20 15Q16 21 20 21Q24 21 20 15"
+        ),
+        Laser => glyph!(
+            "laser",
+            "M3 18L12 9L15 12L6 21L3 18ZM16 7L20 3M13 5V2M19 10H22"
+        ),
         Eraser => glyph!(
             "eraser",
             "M10 20H7L2.5 15.5Q1.5 14.5 2.5 13.5L13 3Q14 2 15 3L21 9Q22 10 21 11L12 20ZM7 9L15 17M10 20H22"
@@ -167,8 +246,8 @@ fn symbol(tool: Tool, color: Color) -> El {
     icon.color(color).inert()
 }
 fn tools(s: &State, w: f32) -> El {
-    let cell = ((w - 42.) / 10.).clamp(25., 36.);
-    let size = cell * 10. + 17.;
+    let cell = ((w - 42.) / TOOLS.len() as f32).clamp(20., 36.);
+    let size = cell * TOOLS.len() as f32 + 17.;
     let mut bar = panel(s)
         .key("board-tools")
         .absolute((w - size) / 2., 52.)
@@ -177,7 +256,7 @@ fn tools(s: &State, w: f32) -> El {
         if i == 2 {
             bar = bar.child(divider(s));
         }
-        let active = s.board.tool == tool;
+        let active = s.board.tool() == tool;
         let color = if active {
             accent(s)
         } else {
@@ -196,110 +275,16 @@ fn tools(s: &State, w: f32) -> El {
             );
         }
         bar = bar.child(b.on_press_tx(move |s: &mut State, tx| {
-            finish(s);
-            s.board.set_tool(tool);
-            tx.blur();
-            tx.instant();
+            choose_tool(s, tool, tx);
         }));
     }
     bar
 }
-fn styles(s: &State, scene: &Scene, w: f32) -> El {
-    let c0 = &s.board;
-    let closed = matches!(c0.tool,Draw(k) if k.closed())
-        || c0.selected.iter().any(|&i| scene.items[i].kind.closed());
-    let size = if closed { 263. } else { 229. };
-    let mut bar = panel(s)
-        .key("board-style")
-        .absolute((w - size) / 2., 104.)
-        .w(size);
-    for i in 0..INKS.len() {
-        let color = ink(s, i);
-        let name = if s.language.is_english() {
-            ["Graphite", "Red", "Green", "Blue", "Orange", "Violet"][i]
-        } else {
-            ["墨色", "红色", "绿色", "蓝色", "橙色", "紫色"][i]
-        };
-        bar = bar.child(
-            button(s, &format!("ink-{i}"), name, false)
-                .size(control::ICON_BTN_MD, control::ICON_BTN_MD)
-                .radius(radius::SM)
-                .child(
-                    el().size(22., 22.)
-                        .radius(11.)
-                        .center()
-                        .border(
-                            1.5,
-                            if i == c0.ink {
-                                color
-                            } else {
-                                Color::TRANSPARENT
-                            },
-                        )
-                        .child(el().size(16., 16.).radius(8.).fill(color)),
-                )
-                .on_press_tx(move |s: &mut State, tx| {
-                    finish(s);
-                    update(s, |c, scene| {
-                        c.change(scene, |c, items| {
-                            c.ink = i;
-                            for &id in &c.selected {
-                                items[id].ink = i;
-                            }
-                        })
-                    });
-                    tx.blur();
-                    tx.instant();
-                }),
-        );
-    }
-    bar = bar.child(divider(s)).child(
-        button(s, "board-thick", tr(s, "粗线条", "Thick stroke"), c0.thick)
-            .child(
-                el().size(17., if c0.thick { 4. } else { 2. })
-                    .radius(2.)
-                    .fill(ink(s, c0.ink)),
-            )
-            .on_press_tx(|s: &mut State, tx| {
-                finish(s);
-                update(s, |c, scene| {
-                    c.change(scene, |c, items| {
-                        c.thick = !c.thick;
-                        for &id in &c.selected {
-                            items[id].width = if c.thick { 3.8 } else { 2. };
-                        }
-                    })
-                });
-                tx.blur();
-                tx.instant();
-            }),
-    );
-    if closed {
-        bar = bar.child(
-            button(s, "board-fill", tr(s, "填充颜色", "Fill shape"), c0.filled)
-                .child(
-                    el().size(15., 15.)
-                        .radius(4.)
-                        .border(1.5, ink(s, c0.ink))
-                        .fill(ink(s, c0.ink).alpha(if c0.filled { 0.4 } else { 0. })),
-                )
-                .on_press_tx(|s: &mut State, tx| {
-                    finish(s);
-                    update(s, |c, scene| {
-                        c.change(scene, |c, items| {
-                            c.filled = !c.filled;
-                            for &id in &c.selected {
-                                items[id].filled = c.filled;
-                            }
-                        })
-                    });
-                    tx.blur();
-                    tx.instant();
-                }),
-        );
-    }
-    bar
-}
+mod context;
+mod inline;
+pub(super) use inline::{caret_at, text_size, text_target};
+mod inspector;
+pub(super) use context::search;
 fn bottom(s: &State, scene: &Scene, w: f32, h: f32) -> El {
     let mut controls = row()
         .key("board-bottom")
@@ -321,7 +306,9 @@ fn bottom(s: &State, scene: &Scene, w: f32, h: f32) -> El {
                 theme_ink(s.theme()),
             ))
         } else {
-            b.child(ico(if factor < 1. { &MINUS } else { &PLUS }, control::ICON_MD).color(ink(s, 0)))
+            b.child(
+                ico(if factor < 1. { &MINUS } else { &PLUS }, control::ICON_MD).color(ink(s, 0)),
+            )
         };
         zoom = zoom.child(b.on_press_tx(move |s: &mut State, tx| {
             finish(s);
@@ -330,7 +317,7 @@ fn bottom(s: &State, scene: &Scene, w: f32, h: f32) -> El {
                     scene.pan = [0.; 2];
                     scene.zoom = 1.
                 } else {
-                    scene.zoom_at(scale(c.viewport, 0.5), factor)
+                    c.zoom(scene, factor)
                 }
             });
             tx.blur();
@@ -343,11 +330,7 @@ fn bottom(s: &State, scene: &Scene, w: f32, h: f32) -> El {
         ("board-undo", "撤销", "Undo", false),
         ("board-redo", "重做", "Redo", true),
     ] {
-        let enabled = if redo {
-            !s.board.redo.is_empty()
-        } else {
-            !s.board.undo.is_empty()
-        };
+        let enabled = s.board.can_undo(redo);
         let icon = if redo {
             ico(
                 &rune::Icon {
@@ -379,7 +362,69 @@ fn bottom(s: &State, scene: &Scene, w: f32, h: f32) -> El {
             b.opacity(0.3).inert()
         });
     }
-    controls = controls.child(history);
+    if !s.board.view_only {
+        controls = controls.child(history);
+    }
+    let mut opts = panel(s);
+    for (key, zh, en, active, icon) in [
+        (
+            "pin",
+            "连续绘制",
+            "Keep tool active",
+            s.board.pin_tool,
+            &LOCK,
+        ),
+        (
+            "grid",
+            "吸附到网格",
+            "Snap to grid",
+            s.board.snap,
+            &LAYOUT_GRID,
+        ),
+        (
+            "guide",
+            "对齐辅助线",
+            "Snap to objects",
+            s.board.guides,
+            &MOVE,
+        ),
+        (
+            "find",
+            "查找文字  ⌘F",
+            "Find text  ⌘F",
+            s.board.searching,
+            &SEARCH,
+        ),
+    ] {
+        opts = opts.child(
+            button(s, &format!("board-{key}"), tr(s, zh, en), active)
+                .child(ico(icon, 16.).color(ink(s, 0)))
+                .on_press_tx(move |s: &mut State, tx| {
+                    match key {
+                        "pin" => s.board.pin_tool = !active,
+                        "grid" => {
+                            s.board.snap = !active;
+                            if !active {
+                                s.board.grid_hidden = false;
+                                s.board.guides = false;
+                            }
+                        }
+                        "guide" => {
+                            s.board.guides = !active;
+                            if !active {
+                                s.board.snap = false;
+                            }
+                        }
+                        "find" => search(s, tx),
+                        _ => unreachable!(),
+                    }
+                    tx.instant();
+                }),
+        );
+    }
+    if w > 480. && !s.board.view_only {
+        controls = controls.child(opts);
+    }
     let fit=panel(s).absolute(w-54.,h-54.).child(button(s,"board-fit",tr(s,"适应内容","Fit drawing"),false)
         .child(ico(&rune::Icon{name:"board-fit",view:24.,body:r#"<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V4h5M16 4h5v5M3 15v5h5M16 20h5v-5M9 10h6v4H9z"/></svg>"#},18.).color(ink(s,0)))
         .on_press_tx(|s:&mut State,tx|{finish(s);update(s,|c,scene|c.fit(scene));tx.blur();tx.instant();}));
@@ -390,56 +435,11 @@ fn overlay(s: &State, scene: &Scene, w: f32, h: f32) -> El {
     let board = &s.board;
     let mut out = el().absolute(0., 0.).size(w, h);
     let color = accent(s);
-    if let Some(edit) = &board.editing {
-        let item = &scene.items[edit.index];
-        let [l, t, r, b] = item.bounds();
-        let size = (item.font * scene.zoom).clamp(12., 58.);
-        let width = (size * 16.).min(w - 16.);
-        let (x, y) = if item.kind == Text {
-            (l, t)
-        } else {
-            (
-                (l + r) / 2. - width / scene.zoom / 2.,
-                (t + b) / 2. - item.font / 2.,
-            )
-        };
-        let [x, y] = scene.screen([x, y]);
-        let field = text_input(&board.input, font(size, weight::REGULAR))
-            .key("board-text")
-            .single_line()
-            .label(tr(s, "文字", "Text"))
-            .w_full()
-            .h(size * 1.6)
-            .color(ink(s, item.ink))
-            .caret(color, color.alpha(0.2))
-            .on_edit(|s: &mut State| &mut s.board.input)
-            .on_input_key(|s: &mut State, e, tx| {
-                if !matches!(e.key, Key::Escape | Key::Enter) || s.board.input.is_composing() {
-                    return false;
-                }
-                update(s, |c, scene| c.finish_text(scene, e.key == Key::Escape));
-                tx.blur();
-                tx.instant();
-                true
-            });
-        return out.child(
-            row()
-                .absolute(
-                    (x - 6.).clamp(8., w - width - 8.),
-                    (y - 4.).clamp(48., (h - size * 1.6 - 12.).max(48.)),
-                )
-                .w(width)
-                .padding(5.)
-                .radius(radius::SM)
-                .fill(c(s.theme().choose(0xffffff, 0x25262a)))
-                .border(1., color)
-                .child(field),
-        );
+    if let Some(id) = board.editing() {
+        return out.child(inline::field(s, scene, id, w, h));
     }
-    if let Some(g) = &board.drag
-        && matches!(g.action, Action::Marquee)
-    {
-        let [x, y, r, b] = bounds([scene.screen(g.start), scene.screen(g.last)]);
+    if let Some([start, last]) = board.marquee() {
+        let [x, y, r, b] = bounds([scene.screen(start), scene.screen(last)]);
         out = out.child(
             el().absolute(x, y)
                 .size(r - x, b - y)
@@ -449,8 +449,59 @@ fn overlay(s: &State, scene: &Scene, w: f32, h: f32) -> El {
         );
     }
     if let Some(rect) = board.selection(scene)
-        && board.tool == Select
+        && board.tool() == Select
     {
+        if board.locked(scene) {
+            return out;
+        }
+        if board.endpoints(scene).is_some() {
+            for (p, _, insert) in board.handles(scene) {
+                let [x, y] = scene.screen(p);
+                out = out.child(
+                    el().opacity(if insert { 0.5 } else { 1. })
+                        .absolute(x - 5., y - 5.)
+                        .size(10., 10.)
+                        .radius(5.)
+                        .fill(Color::WHITE)
+                        .border(1.5, color)
+                        .inert(),
+                );
+            }
+            let id = board.selected()[0];
+            for target in scene.items[id].links.iter().flatten() {
+                if let Some(i) = scene.items.iter().find(|i| i.anchor == Some(*target)) {
+                    let [l, t, r, b] = i.extent();
+                    let [x, y] = scene.screen([l, t]);
+                    out = out.child(
+                        el().absolute(x - 4., y - 4.)
+                            .size((r - l) * scene.zoom + 8., (b - t) * scene.zoom + 8.)
+                            .radius(8.)
+                            .border(1.5, color.alpha(0.55))
+                            .inert(),
+                    );
+                }
+            }
+            return out;
+        }
+        if let Some(p) = board.rotation_handle(scene) {
+            let [x, y] = scene.screen(p);
+            out = out
+                .child(
+                    el().absolute(x - 0.5, y + 4.)
+                        .size(1., 19.)
+                        .fill(color)
+                        .inert(),
+                )
+                .child(
+                    el().key("board-rotate")
+                        .absolute(x - 5., y - 5.)
+                        .size(10., 10.)
+                        .radius(5.)
+                        .fill(Color::WHITE)
+                        .border(1.4, color)
+                        .inert(),
+                );
+        }
         let [l, t, r, b] = rect;
         let [x, y] = scene.screen([l, t]);
         out = out.child(
@@ -480,25 +531,32 @@ pub fn view(s: &State, w: f32, h: f32) -> El {
         .and_then(|n| n.board.as_ref())
         .expect("whiteboard note owns a scene");
     let controller = &s.board;
-    let cursor = match controller.tool {
+    let cursor = match controller.tool() {
         Select => Cursor::Default,
-        Hand if controller.drag.is_some() => Cursor::Grabbing,
+        Hand if controller.dragging() => Cursor::Grabbing,
         Hand => Cursor::Grab,
         Draw(Text) => Cursor::Text,
         _ => Cursor::Crosshair,
     };
     let mut surface = el()
         .key("board-surface")
+        .no_focus_ring()
         .absolute(0., 0.)
         .size(w, h)
         .cursor(cursor)
         .on_layout_tx(|s: &mut State, r, tx| {
-            s.board.viewport = [r[2], r[3]];
-            tx.live_only();
+            let mut fit = false;
+            update(s, |c, scene| fit = c.layout(scene, [r[2], r[3]]));
+            if fit {
+                tx.instant();
+            } else {
+                tx.live_only();
+            }
         })
+        .on_secondary_press_local(context::menu)
         .on_drag(drag)
         .on_wheel(|s: &mut State, e, tx| {
-            if s.board.drag.is_some() {
+            if s.board.dragging() {
                 return true;
             }
             update(s, |_, scene| {
@@ -512,7 +570,7 @@ pub fn view(s: &State, w: f32, h: f32) -> El {
             true
         })
         .on_magnify(|s: &mut State, e, tx| {
-            if s.board.drag.is_none() {
+            if !s.board.dragging() {
                 update(s, |_, scene| {
                     scene.zoom_at([e.x, e.y], (1. + e.delta).max(0.1))
                 });
@@ -530,7 +588,7 @@ pub fn view(s: &State, w: f32, h: f32) -> El {
     }
     let dot = ink(s, 0).alpha(if s.theme().is_dark() { 0.15 } else { 0.115 });
     let mut y = scene.pan[1].rem_euclid(step);
-    while y < h {
+    while !controller.grid_hidden && y < h {
         let mut x = scene.pan[0].rem_euclid(step);
         while x < w {
             grid = grid.stroke(vec![[x, y], [x + 0.25, y]], 1.4, dot);
@@ -540,30 +598,75 @@ pub fn view(s: &State, w: f32, h: f32) -> El {
     }
     surface = surface.shape(grid);
     for (i, item) in scene.items.iter().enumerate() {
-        let [l, t, r, b] = item.bounds();
+        let [l, t, r, b] = item.extent();
         let [x, y] = scene.screen([l, t]);
         let [x2, y2] = scene.screen([r, b]);
         if x < w + 24. && y < h + 24. && x2 >= -24. && y2 >= -24. {
             surface = surface.child(element(s, scene, item, i));
         }
     }
+    let mut marks = Shape::new();
+    for (axis, guide) in controller.guide.iter().enumerate() {
+        if let Some(v) = guide {
+            let at = v * scene.zoom + scene.pan[axis];
+            marks = marks.stroke(
+                if axis == 0 {
+                    vec![[at, 0.], [at, h]]
+                } else {
+                    vec![[0., at], [w, at]]
+                },
+                1.,
+                c(0xe65080),
+            );
+        }
+    }
+    if controller.trace.len() > 1 {
+        let mut path: Vec<_> = controller.trace.iter().map(|&p| scene.screen(p)).collect();
+        if controller.tool() == Lasso {
+            path.push(path[0]);
+            marks = marks.stroke(path, 1.5, accent(s));
+        } else {
+            marks = marks
+                .stroke(path.clone(), 8., c(0xf44242).alpha(0.16))
+                .stroke(path, 2.7, c(0xfa4141));
+        }
+    }
+    surface = surface.child(el().absolute(0., 0.).size(w, h).shape(marks).inert());
     let mut root = el()
         .key("whiteboard")
         .size(w, h)
         .clip_rounded(0.)
         .child(surface)
-        .child(bottom(s, scene, w, h));
-    if controller.editing.is_none() {
-        root = root.child(tools(s, w));
-        if matches!(controller.tool, Draw(_)) || !controller.selected.is_empty() {
-            root = root.child(styles(s, scene, w));
-        } else if scene.items.is_empty() {
-            root = root.child(
-                el().absolute(0., h * 0.48)
-                    .size(w, 36.)
-                    .center()
-                    .inert()
+        .child(overlay(s, scene, w, h));
+    if controller.zen || controller.view_only {
+        return root.child(
+            panel(s).absolute(14., h - 54.).child(
+                button(s, "board-exit", tr(s, "退出  Esc", "Exit  Esc"), false)
+                    .w(82.)
                     .child(label(
+                        tr(s, "退出  Esc", "Exit  Esc"),
+                        12.,
+                        weight::MEDIUM,
+                        theme_ink(s.theme()),
+                    ))
+                    .on_press(|s: &mut State| {
+                        s.board.view_only = false;
+                        s.board.zen = false;
+                        s.board.set_tool(Select);
+                    }),
+            ),
+        );
+    }
+
+    let properties = controller.shows_properties();
+    if scene.items.is_empty() && controller.tool() == Select && !controller.dragging() {
+        root = root.child(
+            el().absolute(0., h * 0.48)
+                .size(w, 36.)
+                .center()
+                .inert()
+                .child(
+                    label(
                         tr(
                             s,
                             "选择工具开始绘制，或双击添加文字",
@@ -572,9 +675,29 @@ pub fn view(s: &State, w: f32, h: f32) -> El {
                         text::MD,
                         weight::REGULAR,
                         theme_muted(s.theme()),
-                    )),
-            );
-        }
+                    )
+                    .wrap(),
+                ),
+        );
     }
-    root.child(overlay(s, scene, w, h))
+    root = root.child(bottom(s, scene, w, h)).child(tools(s, w));
+    if properties && controller.compact {
+        root = root.child(
+            panel(s)
+                .key("board-properties-compact")
+                .absolute(12., 108.)
+                .keeps_text_selection()
+                .child(
+                    button(s, "board-style", tr(s, "样式", "Style"), false)
+                        .child(ico(&PALETTE, 17.).color(ink(s, 0)))
+                        .on_press(|s: &mut State| s.board.compact = false),
+                ),
+        );
+    } else if properties {
+        root = root.child(inspector::panel(s, scene, h));
+    }
+    if controller.searching {
+        root = root.child(context::query(s, w));
+    }
+    root
 }

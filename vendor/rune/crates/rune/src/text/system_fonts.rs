@@ -245,6 +245,12 @@ impl TextSystem {
         let (mut cjk, mut cjk_more, mut missing): (Vec<char>, Vec<char>, Vec<char>) = (Vec::new(), Vec::new(), Vec::new());
         let cjk_done = self.fallbacks.cjk.contains(&locale);
         for ch in text.chars() {
+            // ASCII uses the configured text faces, just as in an all-ASCII run.
+            // Mixed CJK and Latin input must not query system fonts for each new
+            // letter of an IME composition.
+            if ch.is_ascii() {
+                continue;
+            }
             if let Some(i) = fallback::SCRIPT_FONTS.iter().position(|fonts| fonts.covers(ch)) {
                 if self.scripts & (1 << i) == 0 {
                     self.scripts |= 1 << i;

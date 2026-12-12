@@ -29,7 +29,7 @@ pub struct Note {
     pub stamp: String,
     pub updated: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub board: Option<crate::board::Scene>,
+    pub board: Option<echo_board::Scene>,
     pub pan: [f32; 2],
     #[serde(default)]
     pub editor_version: u8,

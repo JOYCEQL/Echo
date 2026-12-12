@@ -172,7 +172,7 @@ pub fn workspace_shell(s: &State, editor: El, w: f32, h: f32, boundary: Boundary
                 // Only content is inset. The window clips the outer corners of the sheet.
                 let top = crate::ui::editor_content_top(s);
                 let mut surface = el().key("editor-surface").size(w - visible, h)
-                    .fill(crate::ui::content_sheet(s)).clip_rounded(0.);
+                    .fill(c(crate::ui::page_surface(s))).clip_rounded(0.);
                 let overlay = !s.sidebar_collapsed && s.window_chrome.get().trailing == 0.;
                 let header = if overlay { 36. } else { 0. };
                 let viewport_top = top + header;
