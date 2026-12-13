@@ -27,12 +27,13 @@
 </p>
 
 <p align="center">
-  <a href="docs/images/whiteboard.png"><img src="docs/images/whiteboard.png" width="100%" alt="Echo 白板《坐慢车去看海》，四个站点用箭头相连，下方是三张手绘便签"></a>
+  <a href="docs/images/whiteboard.png"><img src="docs/images/whiteboard.png" width="100%" alt="海边电车插画下方，四个站点用箭头相连，沿途安排写在三张彩色便签上"></a><br>
+  <strong>手绘白板</strong> · 坐慢车去看海
 </p>
 
 <p align="center">
-  <a href="docs/images/document.png">查看行程笔记《海边半日手记》</a> ·
-  <a href="docs/images/whiteboard.png">查看路线白板《坐慢车去看海》</a>
+  <a href="docs/images/document.png"><img src="docs/images/document.png" width="100%" alt="海边电车插画、从车站到灯塔的四站行程表和出门前的待办清单"></a><br>
+  <strong>结构化文档</strong> · 海边半日手记
 </p>
 
 ## 主要功能
@@ -69,13 +70,6 @@
 1. **试写一段行程。** 在新资料库的 **Work** 空间打开《Welcome to Echo》，改写周六的计划。在空行输入 `[]` 后按空格，添加一项出门前的待办。
 2. **调整路线。** 打开《Weekend Walk》白板，按 `V` 选择并拖动一个站点，双击文字改名。按 `H` 拖动画面，捏合触控板缩放。点击右下角的「适应内容」即可看完整张图。
 3. **新建自己的页面。** 点击「新建页面」，或在 macOS 按 `⌘ N`、Windows 按 `Ctrl + N`，选择「结构化文档」或「白板」。
-
-<details>
-<summary>查看文档示例 · 海边半日手记</summary>
-
-![Echo 文档中的海边电车插画、四站行程表和出门前的待办清单](docs/images/document.png)
-
-</details>
 
 ## 文件与备份
 

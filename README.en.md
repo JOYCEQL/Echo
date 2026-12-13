@@ -27,12 +27,13 @@
 </p>
 
 <p align="center">
-  <a href="docs/images/whiteboard-en.png"><img src="docs/images/whiteboard-en.png" width="100%" alt="Weekend Walk in Echo, with four connected stops along a coastal route and three illustrated notes"></a>
+  <a href="docs/images/whiteboard-en.png"><img src="docs/images/whiteboard-en.png" width="100%" alt="A coastal train illustration above four stops connected by arrows and three illustrated sticky notes"></a><br>
+  <strong>Whiteboard</strong> · Weekend Walk
 </p>
 
 <p align="center">
-  <a href="docs/images/document-en.png">Document (Welcome to Echo)</a> ·
-  <a href="docs/images/whiteboard-en.png">Whiteboard (Weekend Walk)</a>
+  <a href="docs/images/document-en.png"><img src="docs/images/document-en.png" width="100%" alt="A Saturday plan with a checkbox, a packing list, a quote, and a callout"></a><br>
+  <strong>Document</strong> · Welcome to Echo
 </p>
 
 ## Features
@@ -69,13 +70,6 @@ Echo starts in English. Choose **Settings → Appearance → Language** to switc
 1. **Edit a plan.** In a new library, open **Welcome to Echo** in the **Work** space. Change the plan for Saturday. On a new line, type `[]` followed by a space to add a packing task.
 2. **Rearrange the route.** Open **Weekend Walk**. Press `V` and drag a stop, then double-click its label to rename it. Press `H` to pan and pinch on a trackpad to zoom. Click **Fit drawing** in the lower-right corner to see the whole route.
 3. **Start your own page.** Click **New page**, or press `⌘ N` on macOS or `Ctrl + N` on Windows. Choose **Document** or **Whiteboard**.
-
-<details>
-<summary>View the sample document · Welcome to Echo</summary>
-
-![The Welcome to Echo document with an editable Saturday plan, a checklist, and a packing list](docs/images/document-en.png)
-
-</details>
 
 ## Files and backups
 
