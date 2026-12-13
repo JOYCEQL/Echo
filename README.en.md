@@ -47,16 +47,41 @@
 
 Release builds check for updates automatically. When an update is available, click the download button in the sidebar and restart Echo after verification. Use **Settings → Software updates** to check manually or turn off routine checks.
 
-<details>
-<summary>If you see a security warning on first launch</summary>
+### Security warnings on first launch
 
-Check that the installer came from this project's official download links and that the file is intact. Stop if your system reports malware or a damaged file.
+Echo v0.0.7 uses an ad hoc signature on macOS and has not been notarized by Apple. The Windows installer has no Authenticode signature. On first launch, your system may warn that it cannot verify the developer or recognize the app.
 
-**macOS** — If macOS cannot verify the developer, try opening Echo once and dismiss the alert. Go to **System Settings → Privacy & Security**, find Echo, and choose **Open Anyway**. See [Apple’s guide to opening apps safely](https://support.apple.com/en-us/102445).
+Use the official download links above and check the file against **SHA256SUMS** for [the version you downloaded](https://github.com/JOYCEQL/Echo/releases). **Stop if the checksum differs or your system reports malware or a damaged file.**
 
-**Windows** — If SmartScreen says the app is unrecognized, select **More info** to inspect the installer. If you trust the source, choose **Run anyway**. On a managed device, contact your administrator if the option is unavailable. See [Microsoft’s guide to SmartScreen reputation](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation).
+#### macOS
 
-</details>
+1. Drag `Echo.app` into Applications and double-click it once. If macOS cannot verify the developer, dismiss the alert.
+2. Open **System Settings → Privacy & Security**. Scroll down to **Security**, find the message about Echo, and click **Open Anyway**.
+3. Authenticate if prompted and confirm **Open**. Button labels may vary by macOS version. See [Apple’s guide to opening apps safely](https://support.apple.com/en-us/102445).
+
+**Optional Terminal method**
+
+Use this only after verifying the download and reviewing [how macOS quarantine works](https://developer.apple.com/forums/thread/813858). These commands remove the quarantine attribute from Echo and its contents, skipping the Gatekeeper check triggered by that attribute. They cannot repair a damaged file or an invalid signature. If you installed Echo elsewhere, adjust the path on both lines.
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Echo.app" &&
+open "/Applications/Echo.app"
+```
+
+If `xattr` reports `Permission denied` and you administer this Mac, use the following commands instead. Enter your administrator password when prompted. Terminal does not display characters as you type.
+
+```sh
+sudo xattr -dr com.apple.quarantine "/Applications/Echo.app" &&
+open "/Applications/Echo.app"
+```
+
+#### Windows
+
+1. Double-click the Echo installer. If SmartScreen displays “Windows protected your PC,” select **More info**.
+2. Check the filename. Once you confirm it is the Echo installer you verified, select **Run anyway** and follow the installation wizard.
+3. If **Run anyway** is unavailable, device policies or Windows Smart App Control may prevent installation. Contact your administrator and see [Microsoft’s guide to SmartScreen reputation](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation).
+
+Leave Gatekeeper, SmartScreen, and antivirus protection enabled. Echo uses Minisign to verify in-app updates. This check does not replace platform code signing or Apple notarization.
 
 ## Quick start
 

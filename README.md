@@ -47,16 +47,41 @@
 
 发行版默认自动检查更新。点击侧栏的下载按钮，等校验完成后重启即可升级。在「设置 → 软件更新」中可以手动检查更新，或关闭常规自动检查。
 
-<details>
-<summary>首次打开时遇到系统安全提示</summary>
+### 首次安装遇到系统安全提示
 
-请先确认安装包来自本项目的正式下载地址，且文件未被篡改。如果系统提示检测到恶意软件或文件已损坏，请停止安装。
+Echo v0.0.7 的 macOS 应用使用临时签名（ad hoc），未经 Apple 公证。Windows 安装程序没有 Authenticode 签名。首次打开时，系统可能提示无法验证开发者或不认识此应用。
 
-**macOS**　如果系统无法验证开发者，先尝试打开一次 Echo，关闭提示后前往「系统设置 → 隐私与安全性」，找到 Echo 并选择「仍要打开」。详见 [Apple 的安全打开说明](https://support.apple.com/zh-cn/102445)。
+请确认安装包来自上方的官方下载链接，并对照[对应版本的 SHA256SUMS](https://github.com/JOYCEQL/Echo/releases) 核对文件。**如果校验不符，或系统提示检测到恶意软件、文件已损坏，请停止安装。**
 
-**Windows**　如果 SmartScreen 提示应用无法识别，可点「更多信息」核对安装程序。确认来源可信后，按系统提示选择「仍要运行」。受管理的设备可能不提供此选项，请联系设备管理员。详见 [Microsoft 的 SmartScreen 说明](https://learn.microsoft.com/zh-cn/windows/apps/package-and-deploy/smartscreen-reputation)。
+#### macOS
 
-</details>
+1. 将 `Echo.app` 拖入「应用程序」，双击打开一次。如果系统提示无法验证开发者，关闭提示。
+2. 打开「系统设置 → 隐私与安全性」，向下滚动到「安全性」，找到 Echo 被阻止打开的提示，点击「仍要打开」。
+3. 按提示验证身份并确认「打开」。不同 macOS 版本的按钮名称可能略有差异，详见 [Apple 的安全打开说明](https://support.apple.com/zh-cn/102445)。
+
+**使用终端打开（可选）**
+
+仅当你已核实安装包来源和完整性，并了解[下载隔离属性的作用](https://developer.apple.com/forums/thread/813858)时使用。以下命令会移除 Echo 及其内部文件的下载隔离属性，跳过由该属性触发的 Gatekeeper 检查。这些命令无法修复文件损坏或无效签名。如果安装位置不同，请相应修改两行中的路径。
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Echo.app" &&
+open "/Applications/Echo.app"
+```
+
+如果 `xattr` 提示权限不足（`Permission denied`），且你有这台 Mac 的管理权限，可改用以下命令。按提示输入管理员账户的登录密码，输入时终端不会显示字符。
+
+```sh
+sudo xattr -dr com.apple.quarantine "/Applications/Echo.app" &&
+open "/Applications/Echo.app"
+```
+
+#### Windows
+
+1. 双击下载的 Echo 安装程序。如果 SmartScreen 显示「Windows 已保护你的电脑」，点击「更多信息」。
+2. 核对文件名，确认是刚才校验过的 Echo 安装程序后，点击「仍要运行」，按安装向导完成安装。
+3. 如果没有「仍要运行」选项，设备管理策略或 Windows 智能应用控制可能限制了运行。请联系设备管理员，详见 [Microsoft 的 SmartScreen 说明](https://learn.microsoft.com/zh-cn/windows/apps/package-and-deploy/smartscreen-reputation)。
+
+无需关闭 Gatekeeper、SmartScreen 或杀毒软件。Echo 的应用内更新使用 Minisign 校验下载文件，不能替代系统代码签名或 Apple 公证。
 
 ## 快速上手
 
