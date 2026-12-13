@@ -27,13 +27,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/images/whiteboard.png"><img src="docs/images/whiteboard.png" width="100%" alt="海边电车插画下方，四个站点用箭头相连，沿途安排写在三张彩色便签上"></a><br>
-  <strong>手绘白板</strong> · 坐慢车去看海
-</p>
-
-<p align="center">
-  <a href="docs/images/document.png"><img src="docs/images/document.png" width="100%" alt="海边电车插画、从车站到灯塔的四站行程表和出门前的待办清单"></a><br>
-  <strong>结构化文档</strong> · 海边半日手记
+  <a href="docs/images/document.png" title="结构化文档 · 海边半日手记"><img src="docs/images/document.png" width="56%" alt="结构化文档《海边半日手记》，包含电车插画、行程表和待办清单"></a>
+  <a href="docs/images/whiteboard.png" title="手绘白板 · 坐慢车去看海"><img src="docs/images/whiteboard.png" width="42%" alt="手绘白板《坐慢车去看海》，用箭头连接四个站点，配有三张插画便签"></a>
 </p>
 
 ## 主要功能

@@ -27,13 +27,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/images/whiteboard-en.png"><img src="docs/images/whiteboard-en.png" width="100%" alt="A coastal train illustration above four stops connected by arrows and three illustrated sticky notes"></a><br>
-  <strong>Whiteboard</strong> · Weekend Walk
-</p>
-
-<p align="center">
-  <a href="docs/images/document-en.png"><img src="docs/images/document-en.png" width="100%" alt="A Saturday plan with a checkbox, a packing list, a quote, and a callout"></a><br>
-  <strong>Document</strong> · Welcome to Echo
+  <a href="docs/images/document-en.png" title="Document · Welcome to Echo"><img src="docs/images/document-en.png" width="56%" alt="The Welcome to Echo document with a Saturday plan, a packing list, and a callout"></a>
+  <a href="docs/images/whiteboard-en.png" title="Whiteboard · Weekend Walk"><img src="docs/images/whiteboard-en.png" width="42%" alt="The Weekend Walk whiteboard with four connected stops and three illustrated sticky notes"></a>
 </p>
 
 ## Features
