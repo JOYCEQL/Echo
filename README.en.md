@@ -95,7 +95,8 @@ Echo starts in English. Choose **Settings → Appearance → Language** to switc
 
 | Task | How to do it |
 | --- | --- |
-| Import a file | Select a space and drop a `.md`, `.markdown`, or `.excalidraw` file into the window. You can also click the folder icon beside **New page**. |
+| Read a Markdown file | Drop a `.md` or `.markdown` file into the window to read it. Press Esc to return. The file and its images stay out of your library. |
+| Import a file | Select a space and click the folder icon beside **New page** to import Markdown or Excalidraw. You can also drop `.excalidraw` files into the window to import them. |
 | Share a document | Export Markdown from the page menu. If Echo creates a matching `.assets` folder, send it with the file. |
 | Share a whiteboard | Export an editable `.excalidraw` file or a PNG or SVG image. To export part of a board, select the objects and right-click the selection. |
 

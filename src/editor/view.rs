@@ -41,12 +41,11 @@ fn render_state<'a>(s: &'a State, selection: &'a Selection) -> RenderState<'a> {
     }
 }
 
-impl RenderState<'_> {
-
-    fn body_style(&self) -> TextStyle {
+impl State {
+    pub(crate) fn body_style(&self) -> TextStyle {
         font(BODY_SIZE, 400.).lh(BODY_LINE)
     }
-    fn heading_style(&self, level: u8) -> (f32, f32, f32) {
+    pub(crate) fn heading_style(&self, level: u8) -> (f32, f32, f32) {
         match level {
             1 => (26., 36.4, 500.),
             2 => (22., 30.8, 500.),

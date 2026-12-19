@@ -77,7 +77,7 @@ fn guide() -> DocDocument {
     heading(&mut doc, 2, "Make a page of your own");
     for step in ["Click + below the spaces in the sidebar. Name your new space Weekend and keep your walking plans there.",
         "Choose New page in the upper right and start a document. For ideas you want to move around, choose a whiteboard and sketch the connections between your ideas.",
-        "Use the import button beside New page or drag a Markdown file into the window. To export a note, open its page menu and choose Export Markdown."] {
+        "Drag a Markdown file into the window to read it. To add it to your space, use the folder button beside New page. To export a note, open its page menu and choose Export Markdown."] {
         paragraph(&mut doc, K::Ordered { start: None }, step);
     }
     paragraph(&mut doc, K::Text, "Click the magnifying glass to search titles and text. Restore deleted pages in Settings → Trash. To back up your spaces, open the data folder from Settings → Local data, quit Echo, and copy the folder. It includes your pictures and whiteboards.");

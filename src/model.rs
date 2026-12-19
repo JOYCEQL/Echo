@@ -90,7 +90,7 @@ pub enum NavDrag {
     },
 }
 
-enum SettingsReturnFocus {
+enum WorkspaceFocus {
     Native(String),
     Editor {
         cell: Option<(u64, usize, usize)>,
@@ -142,7 +142,8 @@ pub struct State {
     pub ui_scale: std::cell::Cell<f32>,
     pub window_chrome: std::cell::Cell<rune::ChromeInsets>,
     pub settings: Option<SettingsPage>,
-    settings_return_focus: Option<SettingsReturnFocus>,
+    pub reader: Option<crate::reader::Reader>,
+    workspace_focus: Option<WorkspaceFocus>,
     pub list_offset: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
     pub native_ready: bool,
     #[cfg(target_os = "windows")]
@@ -317,7 +318,8 @@ impl State {
             ui_scale: std::cell::Cell::new(1.),
             window_chrome: std::cell::Cell::new(rune::ChromeInsets::default()),
             settings: None,
-            settings_return_focus: None,
+            reader: None,
+            workspace_focus: None,
             list_offset: Default::default(),
             native_ready: false,
             #[cfg(target_os = "windows")]
@@ -884,7 +886,7 @@ impl State {
         self.remember();
         self.notes = notes;
         self.book_order = order;
-        self.settings_return_focus = None;
+        self.workspace_focus = None;
         if self.book.is_empty() {
             self.book = restored_book.clone();
         }
@@ -905,11 +907,11 @@ impl State {
             self.message = Some(format!("{}: {e}", self.tr("侧边栏状态保存失败")));
         }
     }
-    pub fn open_settings(&mut self, tx: &mut rune::Tx) {
+    fn leave_workspace(&mut self, tx: &mut rune::Tx) {
         self.doc_options_open = false;
         self.page_menu = None;
-        self.settings_return_focus = if self.editor.active.focused {
-            Some(SettingsReturnFocus::Editor {
+        self.workspace_focus = if self.editor.active.focused {
+            Some(WorkspaceFocus::Editor {
                 cell: self
                     .editor
                     .active
@@ -919,22 +921,43 @@ impl State {
             })
         } else {
             tx.focused()
-                .map(|key| SettingsReturnFocus::Native(key.to_owned()))
+                .map(|key| WorkspaceFocus::Native(key.to_owned()))
         };
         self.finish_edit();
+        self.editor.active.focused = false;
+    }
+    pub fn open_settings(&mut self, tx: &mut rune::Tx) {
+        self.leave_workspace(tx);
         self.settings = Some(SettingsPage::Appearance);
         tx.focus("settings-back", false);
     }
     pub fn close_settings(&mut self, tx: &mut rune::Tx) {
         self.settings = None;
+        self.return_to_workspace(tx);
+    }
+    pub fn open_reader(&mut self, reader: crate::reader::Reader, tx: &mut rune::Tx) {
+        if self.reader.is_none() {
+            self.leave_workspace(tx);
+        }
+        self.reader = Some(reader);
+        tx.blur();
+        tx.scroll_to_instant("reader-scroll", 0., 0.);
+        tx.instant();
+    }
+    pub fn close_reader(&mut self, tx: &mut rune::Tx) {
+        self.reader = None;
+        self.return_to_workspace(tx);
+        tx.instant();
+    }
+    fn return_to_workspace(&mut self, tx: &mut rune::Tx) {
         if let Some(n) = self.note() {
             self.pending_scroll = Some(n.pan);
         }
         let [x, y] = self.list_offset.get();
         tx.scroll_to_instant("notes-scroll", x, y);
-        match self.settings_return_focus.take() {
-            Some(SettingsReturnFocus::Native(key)) => tx.focus(key, false),
-            Some(SettingsReturnFocus::Editor { cell }) => {
+        match self.workspace_focus.take() {
+            Some(WorkspaceFocus::Native(key)) => tx.focus(key, false),
+            Some(WorkspaceFocus::Editor { cell }) => {
                 self.editor.active.focused = true;
                 if let Some((id, r, c)) = cell {
                     crate::doc_tables::begin(self, id, r, c, tx);
@@ -1351,6 +1374,8 @@ impl State {
         imported.extend(self.notes.iter().cloned());
         self.store.save_with_preferences(&imported, &selected, &[("selected_book", book)])?;
         self.remember();
+        self.reader = None;
+        self.workspace_focus = None;
         self.notes = imported;
         self.query.clear();
         self.activate_saved_note(&selected);
@@ -1489,14 +1514,16 @@ impl State {
     /// Mounted rows own the pixels. Rune shares handles for repeated
     /// draws and releases decoded pixels once the last element using them goes away.
     pub(crate) fn note_image(&self, src: &str, column_width: f32) -> Option<Image> {
-        let cache = self.cache.as_ref()?;
         let rel = match src {
             "builtin:architecture" => "images/echo-architecture.png",
             "builtin:handwritten" => "images/echo-handwritten.png",
             rel if rel.starts_with("images/") && Path::new(rel).components().all(|c| matches!(c, std::path::Component::Normal(_))) => rel,
             _ => return None,
         };
-        let path = self.store.root.join(rel);
+        self.image_preview(&self.store.root.join(rel), column_width)
+    }
+    pub(crate) fn image_preview(&self, path: &Path, column_width: f32) -> Option<Image> {
+        let cache = self.cache.as_ref()?;
         let pixels = (column_width * self.display_scale.get()).ceil() as u32;
         let image = cache.file_preview(path, pixels.clamp(1, 8192).next_multiple_of(128));
         if !image.is_ready() {

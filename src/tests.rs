@@ -152,33 +152,120 @@ fn markdown_import_picker_preserves_formatting_local_images_and_source_on_reopen
 }
 
 #[test]
-fn markdown_import_drop_creates_independent_pages_and_failed_batches_leave_no_partial_notes() {
+fn markdown_drop_is_read_only_and_never_creates_a_page_or_copies_images() {
+    let f = Fixture::new();
+    let files = tempfile::tempdir().unwrap();
+    let source = files.path().join("外部文档.MD");
+    let md = "\u{feff}# 只读样稿\r\n\r\n**内容**\r\n\r\n![示例](a%20b.png)\r\n";
+    std::fs::write(&source, md).unwrap();
+    std::fs::write(files.path().join("a b.png"), include_bytes!("../assets/architecture.png")).unwrap();
+    let mut s = State::from_root(f.0.clone());
+    s.create_doc_note("工作", None);
+    s.editor.active.focused = true;
+    s.cache = Some(rune::ImageCache::new(std::sync::Arc::new(|| {})));
+    let mut rt = runtime(s, (1000., 736.));
+    type_text(&mut rt, "原来的笔记");
+    let original = rt.state.editor.active.core.doc.to_plain_text();
+    assert!(original.contains("原来的笔记"));
+    let id = rt.state.current.clone();
+    let count = rt.state.notes.len();
+    let images = || std::fs::read_dir(f.0.join("images")).unwrap().count();
+    let before = images();
+    let at = rt.find("editor-surface");
+    rt.drop_files(vec![source.clone()], at);
+    rt.frame(0.1);
+    assert!(rt.find("markdown-reader").is_some(), "{:?}", rt.state.message);
+    assert!(rt.find("editor-surface").is_none());
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("只读样稿") && e.visible[3] > 0.));
+    let start = std::time::Instant::now();
+    while !rt.state.pending_images.borrow().is_empty() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "image decode never settled");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rt.frame(0.02);
+    }
+    assert!(rt.elements().iter().any(|e| e.label.as_deref() == Some("示例") && e.rect[3] > 100.));
+    assert!(!rt.state.editor.active.focused);
+    type_text(&mut rt, "不应写入");
+    rt.paste("不要粘贴");
+    command(&mut rt, 'n', false);
+    command(&mut rt, 's', false);
+    assert!(rt.state.library_dialogs.new_page.is_none());
+    assert_eq!(rt.state.editor.active.core.doc.to_plain_text(), original);
+    assert_eq!(rt.state.notes.len(), count);
+    assert_eq!(rt.state.current, id);
+    assert_eq!(images(), before);
+    rt.state.save();
+    let reopened = State::from_root(f.0.clone());
+    assert!(reopened.reader.is_none());
+    assert_eq!(reopened.current, id);
+    assert_eq!(reopened.notes.len(), count);
+    assert_eq!(reopened.editor.active.core.doc.to_plain_text(), original);
+    press(&mut rt, Key::Escape);
+    assert!(rt.find("editor-surface").is_some());
+    assert!(rt.state.editor.active.focused);
+    assert_eq!(std::fs::read_to_string(source).unwrap(), md);
+}
+
+#[test]
+fn markdown_drop_can_page_through_files_and_keeps_the_reader_on_failure() {
+    let f = Fixture::new();
     let files = tempfile::tempdir().unwrap();
     let a = files.path().join("one.md");
     let b = files.path().join("two.markdown");
-    std::fs::write(&a, "same title\n=====\n\n- item\n").unwrap();
-    std::fs::write(&b, "# same title\n\nBody\n").unwrap();
-    {
-        let f = Fixture::new();
-        let mut s = State::from_root(f.0.clone());
-         s.create_doc_note("工作", None);
-        let mut rt = runtime(s, (1000., 736.));
-        let before = rt.state.notes.len();
-        let page = rect(&rt, "editor-surface");
-        let at = Some((page[0] + 150., page[1] + 130.));
-        rt.drop_files(vec![a.clone(), files.path().join("missing.md")], at);
-        rt.frame(0.1);
-        assert_eq!(rt.state.notes.len(), before);
-        assert!(rt.state.message.as_deref().is_some_and(|s| s.contains("missing.md")));
-        rt.drop_files(vec![a.clone(), b.clone()], at);
-        rt.frame(0.1);
-        assert_eq!(rt.state.notes.len(), before + 2, "{:?}", rt.state.message);
-        let reopened = State::from_root(f.0.clone());
-        assert_eq!(reopened.note().unwrap().title, "same title");
-        assert_eq!(reopened.notes.iter().filter(|n| n.title == "same title").count(), 2);
-        assert_eq!(rt.state.mode, WorkspaceMode::Document);
-        assert_eq!(rt.state.editor.active.note_id, rt.state.current);
-    }
+    std::fs::write(&a, format!("# First\n\n{}", "- item\n".repeat(60))).unwrap();
+    std::fs::write(&b, "# Second\n\nBody\n").unwrap();
+    let mut rt = runtime(State::from_root(f.0.clone()), (1000., 736.));
+    let before = rt.state.notes.len();
+    let at = Some((600., 320.));
+    let shown = |rt: &Runtime<State>, title: &str| rt.elements().iter()
+        .any(|e| e.text.as_deref() == Some(title) && e.visible[3] > 0.);
+    rt.drop_files(vec![a.clone(), b.clone()], at);
+    rt.frame(0.1);
+    assert!(shown(&rt, "First"));
+    rt.wheel(600., 320., -500.);
+    rt.frame(0.5);
+    assert!(rect(&rt, "reader-page")[1] < 0.);
+    tap(&mut rt, "reader-next");
+    assert!(shown(&rt, "Second"));
+    tap(&mut rt, "reader-previous");
+    assert!(shown(&rt, "First"));
+    rt.drop_files(vec![b.clone(), files.path().join("missing.md")], at);
+    rt.frame(0.1);
+    assert!(rt.state.message.as_deref().is_some_and(|s| s.contains("missing.md")));
+    assert!(shown(&rt, "First"));
+    rt.drop_files(vec![b], at);
+    rt.frame(0.1);
+    assert!(shown(&rt, "Second"));
+    assert!(rt.find("reader-next").is_none());
+    tap(&mut rt, "reader-back");
+    assert!(rt.state.reader.is_none());
+    assert_eq!(rt.state.notes.len(), before);
+}
+
+#[test]
+fn markdown_drop_mixed_with_excalidraw_only_imports_the_whiteboard() {
+    let f = Fixture::new();
+    let files = tempfile::tempdir().unwrap();
+    let a = files.path().join("one.md");
+    let b = files.path().join("drawing.excalidraw");
+    std::fs::write(&a, "# First\n").unwrap();
+    std::fs::write(&b, r#"{"type":"excalidraw","version":2,"elements":[]}"#).unwrap();
+    let mut rt = runtime(State::from_root(f.0.clone()), (1000., 736.));
+    let before = rt.state.notes.len();
+    let at = Some((600., 320.));
+    rt.drop_files(vec![b.clone(), files.path().join("missing.md")], at);
+    rt.frame(0.1);
+    assert_eq!(rt.state.notes.len(), before);
+    assert!(rt.state.reader.is_none());
+    rt.drop_files(vec![a, b], at);
+    rt.frame(0.1);
+    assert!(rt.state.reader.is_some(), "{:?}", rt.state.message);
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.state.mode, WorkspaceMode::Whiteboard);
+    assert_eq!(rt.state.note().unwrap().title, "drawing");
+    let reopened = State::from_root(f.0.clone());
+    assert_eq!(reopened.notes.len(), before + 1);
+    assert_eq!(reopened.note().unwrap().title, "drawing");
 }
 
 #[path = "performance_audit.rs"]

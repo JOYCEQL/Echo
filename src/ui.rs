@@ -156,7 +156,7 @@ pub fn editor_content_top(s: &State) -> f32 {
 }
 pub fn chrome_muted(s: &State) -> u32 { nav_muted(s) }
 fn window_chrome(s: &State, _w: f32) -> El {
-    let width = if s.sidebar_collapsed || s.pane_widths.stacked { crate::platform::CHROME_LEADING } else { crate::navigation::RAIL_WIDTH };
+    let width = if s.reader.is_some() || s.sidebar_collapsed || s.pane_widths.stacked { crate::platform::CHROME_LEADING } else { crate::navigation::RAIL_WIDTH };
     el().key("window-chrome").absolute(0., 0.)
         .size(width, CHROME_HEIGHT).window_drag()
 }
@@ -418,9 +418,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.focus_ring(2., 1., c(accent(s)));
     let scale = 1.;
     s.ui_scale.set(scale);
-    let content = match s.settings {
-        Some(page) => crate::settings::view(s, page, w, h),
-        None => workspace(s, cx, w, h),
+    let content = match (&s.reader, s.settings) {
+        (Some(reader), _) => reader.view(s, w, h),
+        (_, Some(page)) => crate::settings::view(s, page, w, h),
+        _ => workspace(s, cx, w, h),
     };
     let mut app = el().key("window-content").size(w, h);
     if !s.theme().is_dark() {
@@ -459,8 +460,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     for overlay in crate::library_ui::layers(s, w, h) { app = app.child(overlay); }
     if let Some(notice) = crate::update::policy_notice(s, w, h) { app = app.child(notice); }
-    let mut window = el().key("window").w_full().h_full()
-        .on_paste_content(crate::doc_editor::on_paste).child(app);
+    let mut window = el().key("window").w_full().h_full().child(app);
+    if s.reader.is_none() {
+        window = window.on_paste_content(crate::doc_editor::on_paste);
+    }
     if s.settings.is_none() {
         window = window.on_drop_files(crate::import::drop_pages).accepts_files(crate::import::is_page_file);
     }

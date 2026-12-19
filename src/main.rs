@@ -44,6 +44,7 @@ mod overlays;
 mod page_tree;
 mod panes;
 mod platform;
+mod reader;
 #[path = "persistence/writer.rs"]
 mod save_writer;
 mod settings;
@@ -73,6 +74,13 @@ pub(crate) fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.updater.required_ready() {
         if e.key == Key::Enter { update::act(s, tx); }
         return true;
+    }
+    if s.reader.is_some() {
+        if e.key == Key::Escape {
+            s.close_reader(tx);
+            return true;
+        }
+        return false; // Rune handles selection, copying and keyboard navigation.
     }
     if e.key == Key::Escape && s.nav_drag.is_some() {
         s.nav_drag = None;

@@ -95,7 +95,8 @@ open "/Applications/Echo.app"
 
 | 用途 | 操作 |
 | --- | --- |
-| 导入 | 选中目标空间，把 `.md`、`.markdown` 或 `.excalidraw` 文件拖入窗口，也可以点击「新建页面」旁的文件夹图标。 |
+| 临时阅读 | 将 `.md` 或 `.markdown` 拖入窗口即可只读浏览，按 Esc 返回。文件和图片不会加入笔记库。 |
+| 导入 | 选中目标空间，点击「新建页面」旁的文件夹图标，选择 Markdown 或 Excalidraw 文件。`.excalidraw` 也可以直接拖入窗口导入。 |
 | 分享文档 | 在页面菜单中导出 Markdown。如果生成了同名的 `.assets` 文件夹，请一起发送。 |
 | 分享白板 | 导出可编辑的 `.excalidraw` 文件，或导出 PNG、SVG 图片。只需要局部时，选中对象后右键导出。 |
 
