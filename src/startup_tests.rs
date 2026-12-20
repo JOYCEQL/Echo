@@ -22,6 +22,10 @@ fn invalid_settings_never_seed_or_overwrite_a_library() {
             r#"{"ui_language":"zh-CN","sidebar_material_light":"{\"grain\":101}"}"#,
             "grain",
         ),
+        (
+            r#"{"sidebar_material_light":"{\"grain\":0,\"palette\":\"Invalid\"}"}"#,
+            "sidebar_material_light",
+        ),
         (r#"{"document_outlines":"{}"}"#, "document_outlines"),
         (r#"{"pane_widths_light":"bad"}"#, "pane_widths_light"),
     ] {
@@ -253,6 +257,8 @@ fn installer_open_does_not_consume_the_first_installed_session() {
         let root = dir.path().to_path_buf();
         let mut state = State::from_root(root.clone());
         state.prepare_installation(true);
+        crate::onboarding::begin(&mut state);
+        assert!(state.onboarding.is_none());
         let mut rt = runtime(state, (1000., 736.));
         assert!(rt.state.message.as_ref().unwrap().contains("Applications"));
         tap(&mut rt, "welcome-language");
@@ -285,6 +291,8 @@ fn installer_open_does_not_consume_the_first_installed_session() {
         assert_eq!(installed.show_welcome_actions, action == "install");
         assert!(installed.message.is_none());
         assert!(!installed.welcome_after_install);
+        crate::onboarding::begin(&mut installed);
+        assert_eq!(installed.onboarding.is_some(), action == "install");
         drop(installed);
         let mut next = State::from_root(root);
         next.prepare_installation(false);
@@ -311,4 +319,158 @@ fn changing_language_only_updates_the_active_installation_notice() {
     s.message = None;
     s.set_language(Language::English);
     assert!(s.message.is_none());
+}
+
+fn intro_runtime(root: &Path) -> Runtime<State> {
+    let mut state = State::from_root(root.to_owned());
+    crate::onboarding::begin(&mut state);
+    runtime(state, (1000., 736.))
+}
+
+fn advance(rt: &mut Runtime<State>, seconds: f64) {
+    for _ in 0..(seconds * 30.).ceil() as usize {
+        rt.frame(1. / 30.);
+    }
+}
+
+#[test]
+fn onboarding_is_once_per_library_and_skip_never_creates_a_page() {
+    for escape in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = intro_runtime(dir.path());
+        assert!(rt.find("doc-editor-stage").is_none());
+        assert!(rt.find("intro-skip").is_some());
+        let before = rt.state.editor.active.core.doc.clone();
+        type_text(&mut rt, "no hidden edits");
+        rt.key(KeyEvent {
+            key: Key::Command('n'),
+            mods: Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        if escape {
+            press(&mut rt, Key::Escape);
+        } else {
+            advance(&mut rt, 17.);
+            assert!(rt.find("intro-zh").is_some());
+            let commits = rt.stats.commits;
+            advance(&mut rt, 1.);
+            assert_eq!(rt.stats.commits, commits);
+            tap(&mut rt, "intro-replay");
+            tap(&mut rt, "intro-skip");
+        }
+        assert!(rt.state.onboarding.is_none());
+        assert_eq!(rt.state.editor.active.core.doc, before);
+        assert_eq!(rt.state.notes.len(), 2);
+        assert!(rt.find("welcome-actions").is_none());
+        drop(rt);
+        assert!(intro_runtime(dir.path()).state.onboarding.is_none());
+    }
+}
+
+#[test]
+fn new_library_uses_two_columns_until_another_layout_is_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = intro_runtime(dir.path());
+    press(&mut rt, Key::Escape);
+    assert!(rt.state.pane_widths.stacked);
+    assert_eq!(rect(&rt, "editor-surface")[0], 268.);
+    assert!(rect(&rt, "spaces-heading")[1] < rect(&rt, "notes-heading")[1]);
+    assert_eq!(rect(&rt, "book-icon-0")[0], rect(&rt, "notes-heading")[0]);
+    drag_key(&mut rt, "split-documents", 40., 0.);
+    assert_eq!(rect(&rt, "editor-surface")[0], 308.);
+    tap(&mut rt, "toggle-layout");
+    rt.frame(1.);
+    assert!(!rt.state.pane_widths.stacked);
+    assert_eq!(rect(&rt, "note-list")[0], crate::navigation::RAIL_WIDTH);
+    drop(rt);
+    let mut reopened = intro_runtime(dir.path());
+    assert!(!reopened.state.pane_widths.stacked);
+    tap(&mut reopened, "toggle-layout");
+    reopened.frame(1.);
+    assert_eq!(rect(&reopened, "editor-surface")[0], 308.);
+}
+
+#[test]
+fn onboarding_follow_system_tracks_appearance_and_persists() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rt = intro_runtime(dir.path());
+    rt.set_system_reduced_motion(true);
+    advance(&mut rt, 0.1);
+    assert!(rt.find("intro-mark").is_none());
+    tap(&mut rt, "intro-en");
+    advance(&mut rt, 0.1);
+    tap(&mut rt, "intro-auto");
+    advance(&mut rt, 0.1);
+    for dark in [true, false] {
+        rt.set_system_dark(dark);
+        rt.frame(0.1);
+        assert_eq!(rt.state.theme().is_dark(), dark);
+    }
+    tap(&mut rt, "intro-enter");
+    advance(&mut rt, 0.1);
+    assert!(rt.state.onboarding.is_none());
+    drop(rt);
+    let mut reopened = intro_runtime(dir.path());
+    assert_eq!(reopened.state.sidebar_material.mode, LookMode::Auto);
+    for dark in [true, false] {
+        reopened.set_system_dark(dark);
+        reopened.frame(1.);
+        assert_eq!(reopened.state.theme().is_dark(), dark);
+    }
+}
+
+#[test]
+fn onboarding_saves_only_language_and_appearance_then_reveals_the_sample() {
+    for reduced in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = intro_runtime(dir.path());
+        let before = rt.state.editor.active.core.doc.clone();
+        rt.set_system_reduced_motion(reduced);
+        let wait = if reduced { 0.07 } else { 0.7 };
+        advance(&mut rt, if reduced { 0.07 } else { 5.3 });
+        tap(&mut rt, "intro-en");
+        advance(&mut rt, wait);
+        tap(&mut rt, "intro-back");
+        advance(&mut rt, wait);
+        tap(&mut rt, "intro-zh");
+        advance(&mut rt, wait);
+        assert!(rt.find("doc-editor-stage").is_none());
+        tap(&mut rt, "intro-dark");
+        advance(&mut rt, wait);
+        assert!(rt.find("intro-preview").is_some());
+        assert!(rt.find("welcome-actions").is_none());
+        assert!(rt.state.pane_widths.stacked);
+        assert_eq!(rt.state.sidebar_material.palette, crate::material::SidebarPalette::Apricot);
+        for (palette, _, key) in crate::material::SidebarPalette::ALL {
+            tap(&mut rt, key);
+            assert_eq!(rt.state.sidebar_material.palette, palette);
+            assert!(rt.find("intro-preview").is_some());
+        }
+        type_text(&mut rt, "no edits in preview");
+        tap(&mut rt, "intro-back");
+        advance(&mut rt, wait);
+        assert!(rt.find("intro-preview").is_none());
+        tap(&mut rt, "intro-dark");
+        advance(&mut rt, wait);
+        assert_eq!(rt.state.sidebar_material.palette, crate::material::SidebarPalette::Cloud);
+        tap(&mut rt, "intro-enter");
+        advance(&mut rt, if reduced { 0.07 } else { 1. });
+        assert!(rt.state.onboarding.is_none());
+        assert!(rt.find("navigation-strip").is_some());
+        assert!(rt.find("doc-editor-stage").is_some());
+        assert!(rt.find("welcome-actions").is_none());
+        assert_eq!(rt.state.editor.active.core.doc, before);
+        assert_eq!(rt.state.current, welcome::DOCUMENT_ID);
+        assert_eq!(rt.state.notes.len(), 2);
+        drop(rt);
+        let reopened = intro_runtime(dir.path());
+        assert!(reopened.state.onboarding.is_none());
+        assert_eq!(reopened.state.current, welcome::DOCUMENT_ID);
+        assert_eq!(reopened.state.language, Language::Chinese);
+        assert_eq!(reopened.state.sidebar_material.mode, LookMode::Dark);
+        assert_eq!(reopened.state.sidebar_material.palette, crate::material::SidebarPalette::Cloud);
+        assert_eq!(reopened.state.editor.active.core.doc, before);
+    }
 }

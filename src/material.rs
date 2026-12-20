@@ -3,11 +3,13 @@ use rune::compose::{Compositor, DeviceKey, Frame};
 use rune::render::KIND_EFFECT;
 use rune_fx::{Fx, FxFrame, FxOptions, FxRenderer, FxSlot, GrainParams, Shape};
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
     pub grain: u8,
     #[serde(default)]
     pub mode: LookMode,
+    #[serde(default)]
+    pub palette: SidebarPalette,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LookMode {
@@ -16,9 +18,40 @@ pub enum LookMode {
     Light,
     Dark,
 }
-impl Default for Settings {
-    fn default() -> Self {
-        Self { grain: 0, mode: LookMode::Light }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SidebarPalette {
+    #[default]
+    Apricot,
+    Peach,
+    Wisteria,
+    SeaSalt,
+    Celadon,
+    Cloud,
+}
+
+impl SidebarPalette {
+    pub const ALL: [(Self, &'static str, &'static str); 6] = [
+        (Self::Apricot, "奶杏", "sidebar-apricot"),
+        (Self::Peach, "白桃", "sidebar-peach"),
+        (Self::Wisteria, "藤雾", "sidebar-wisteria"),
+        (Self::SeaSalt, "海盐", "sidebar-sea-salt"),
+        (Self::Celadon, "青瓷", "sidebar-celadon"),
+        (Self::Cloud, "云灰", "sidebar-cloud"),
+    ];
+
+    // Store a single choice. A system appearance change only swaps the stops.
+    pub fn stops(self, dark: bool) -> [(f32, rune::Color); 3] {
+        use crate::ui::c;
+        let (day, night) = match self {
+            Self::Apricot => ([0xf8debe, 0xfff4df, 0xf7e6d5], [0x58463b, 0x3e3937, 0x493d37]),
+            Self::Peach => ([0xf8d9d6, 0xfff1e7, 0xfadfc4], [0x584048, 0x42363a, 0x524039]),
+            Self::Wisteria => ([0xdedbf7, 0xf2eefa, 0xf3dfe8], [0x494663, 0x393849, 0x493d4d]),
+            Self::SeaSalt => ([0xcee1f9, 0xe8f0fa, 0xf5f0e7], [0x354c66, 0x303c50, 0x40414a]),
+            Self::Celadon => ([0xcfe7dd, 0xedf4e9, 0xf5ebd6], [0x334e4a, 0x333f40, 0x414337]),
+            Self::Cloud => ([0xdddfe2, 0xf2f3f3, 0xeae8e5], [0x44484e, 0x373a40, 0x3b3a3d]),
+        };
+        let [top, middle, bottom] = if dark { night } else { day };
+        [(0., c(top).alpha(0.87)), (0.46, c(middle).alpha(0.78)), (1., c(bottom).alpha(0.86))]
     }
 }
 impl Settings {
@@ -59,10 +92,16 @@ pub const GRAIN: u32 = 0x4543484f;
 #[derive(Default)]
 pub struct MaterialCompositor {
     renderer: Option<(DeviceKey, FxRenderer)>,
+    lights: Option<crate::onboarding::Lights>,
 }
 
 impl Compositor<crate::model::State> for MaterialCompositor {
     fn render(&mut self, f: &mut Frame<'_, crate::model::State>) {
+        if f.rt.state.onboarding.is_some() {
+            crate::onboarding::Lights::render(&mut self.lights, f);
+            return;
+        }
+        self.lights = None;
         let slots: Vec<_> =
             f.rt.instances
                 .iter()

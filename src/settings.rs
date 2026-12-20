@@ -102,7 +102,9 @@ fn appearance(s: &State, width: f32) -> El {
                     .wrap(),
                 ),
         )
-        .child(crate::look::mode_cards(s, inner_w));
+        .child(crate::look::mode_cards(s, inner_w))
+        .child(rule(s))
+        .child(crate::look::sidebar_palettes(s, inner_w));
 
     let texture_card = settings_card(s)
         .px(20.)
@@ -656,7 +658,7 @@ pub fn view(s: &State, page: SettingsPage, w: f32, h: f32) -> El {
     };
     let top = crate::ui::window_content_top(s);
     row().key("settings-page").size(w, h).absolute(0., 0.)
-        .children(paper)
+        .child(paper)
         .child(rail(s, page, rail_w, h))
         .child(col().key("settings-body").size(w - rail_w, h)
             .fill(crate::ui::content_sheet(s))

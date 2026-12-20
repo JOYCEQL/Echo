@@ -16,6 +16,14 @@ impl Language {
     }
     pub fn text(self, key: &str) -> &'static str {
         let (zh, en) = match key {
+        "进入 Echo" => ("进入 Echo", "Enter Echo"),
+        "跳过" => ("跳过", "Skip"),
+        "返回" => ("返回", "Back"),
+        "重播开场" => ("重播开场", "Replay intro"),
+        "关闭音乐" => ("关闭音乐", "Mute music"),
+        "播放音乐" => ("播放音乐", "Play music"),
+        "选择侧边栏配色" => ("选择侧边栏配色", "Choose a sidebar color"),
+        "选择外观" => ("选择外观", "Choose your look"),
         "Mermaid图表" => ("Mermaid图表", "Mermaid diagram"),
         "流程图、时序图与关系图" => ("流程图、时序图与关系图", "Flowcharts, sequences and relationships"),
         "数学公式" => ("数学公式", "Math formula"),
@@ -57,6 +65,13 @@ impl Language {
         "已关闭" => ("已关闭", "Off"),
         "窗口质感" => ("窗口质感", "Window material"),
         "显示模式" => ("显示模式", "Display mode"),
+        "侧边栏配色" => ("侧边栏配色", "Sidebar color"),
+        "奶杏" => ("奶杏", "Apricot"),
+        "白桃" => ("白桃", "Peach"),
+        "藤雾" => ("藤雾", "Wisteria"),
+        "海盐" => ("海盐", "Sea Salt"),
+        "青瓷" => ("青瓷", "Celadon"),
+        "云灰" => ("云灰", "Cloud"),
         "明亮" => ("明亮", "Light"),
         "暗色" => ("暗色", "Dark"),
         "杏白" => ("杏白", "Linen"),

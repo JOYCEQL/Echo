@@ -37,6 +37,7 @@ mod material;
 mod model;
 mod navigation;
 mod notebook_icons;
+mod onboarding;
 mod page_icons;
 #[path = "editor/rich_render.rs"]
 mod rich_render;
@@ -74,12 +75,16 @@ fn setup(s: &mut State, waker: Waker) {
     if let Ok(executable) = std::env::current_exe() {
         s.prepare_installation(platform::app_bundle(&executable).is_some_and(platform::needs_installation));
     }
+    onboarding::begin(s);
     update::show_release_note(s);
 }
 pub(crate) fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     if s.updater.required_ready() {
         if e.key == Key::Enter { update::act(s, tx); }
         return true;
+    }
+    if s.onboarding.is_some() {
+        return onboarding::key(s, e, tx);
     }
     if s.reader.is_some() {
         if e.key == Key::Escape {
@@ -182,6 +187,7 @@ pub(crate) fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     s.clock = t;
     let update_changed = update::poll(s, tx);
+    let intro_changed = onboarding::poll(s, tx);
     let images_ready = s.poll_images();
     let formulas_ready = s.formulas.poll(s.cache.as_ref());
     s.editor.active.poll_caret(
@@ -241,6 +247,7 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         }
     }
     update_changed
+        || intro_changed
         || formulas_ready
         || board_changed
         || images_ready
@@ -345,6 +352,7 @@ fn main() {
     app = app.on_ready(move |_| {
         appearance_handle.update(|s, tx| {
             s.native_ready = true;
+            onboarding::ready(s, tx);
             #[cfg(target_os = "macos")]
             appearance::apply(s.sidebar_material.mode);
             tx.instant();

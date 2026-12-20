@@ -49,7 +49,7 @@ fn update_settings_render_states_in_both_languages_and_persist_automatic_choice(
 fn notebook_creation_follows_books_and_update_progress_stays_above_settings() {
     use crate::update::Status;
     let f = Fixture::new();
-    let mut rt = runtime(State::from_root(f.0.clone()), (1000., 736.));
+    let mut rt = runtime(f.three_columns(), (1000., 736.));
     for status in [Status::Unavailable, Status::Idle, Status::Checking, Status::Current, Status::CheckFailed("Offline".into())] {
         rt.update(move |s, tx| { s.updater.status = status; tx.instant(); });
         rt.frame(0.02);
@@ -99,7 +99,7 @@ fn notebook_creation_follows_books_and_update_progress_stays_above_settings() {
 #[test]
 fn new_notebook_scrolls_with_a_long_list_while_footer_stays_fixed() {
     let f = Fixture::new();
-    let mut s = State::from_root(f.0.clone());
+    let mut s = f.three_columns();
     for n in 0..18 { s.book_order.push(format!("scroll-book-{n}")); }
     let last = format!("book-{}", s.book_order.len() - 1);
     let mut rt = runtime(s, (800., 600.));
@@ -1380,6 +1380,12 @@ fn million_character_document_virtualizes_reveals_and_settles() {
 }
 struct Fixture(PathBuf);
 impl Fixture {
+    fn three_columns(&self) -> State {
+        let mut state = State::from_root(self.0.clone());
+        state.pane_widths.stacked = false;
+        state
+    }
+
     fn new() -> Self {
         let f = Self(std::env::temp_dir().join(format!("noteflow-test-{}", uid())));
         let mut store = crate::storage::Store::open(f.0.clone()).unwrap();
@@ -1626,6 +1632,53 @@ fn unified_appearance_ignores_old_themes_and_preserves_notes() {
     press(&mut rt, Key::Escape);
     assert!(rt.state.settings.is_none());
     assert_eq!(State::from_root(f.0.clone()).notes, before);
+}
+
+#[test]
+fn sidebar_palettes_apply_in_both_layouts_and_follow_system_without_changing_notes() {
+    use crate::material::{LookMode, SidebarPalette};
+    let f = Fixture::new();
+    let mut rt = runtime(State::from_root(f.0.clone()), (1280., 943.));
+    let notes = rt.state.notes.clone();
+    let rendered = |rt: &Runtime<State>| {
+        let bounds = rect(rt, "sidebar-gradient");
+        rt.instances.iter()
+            .filter(|i| i.params[1] == rune::render::KIND_RADIAL && i.rect == bounds)
+            .map(|i| (i.fill, i.border)).collect::<Vec<_>>()
+    };
+    tap(&mut rt, "settings");
+    tap(&mut rt, "look-mode-auto");
+    tap(&mut rt, "grain-preset-20");
+    let mut day = Vec::new();
+    let mut night = Vec::new();
+    for (palette, _, key) in SidebarPalette::ALL {
+        tap(&mut rt, key);
+        assert_eq!(rt.state.sidebar_material.palette, palette);
+        assert_eq!(rect(&rt, "sidebar-gradient"), rect(&rt, "settings-rail"));
+        for (dark, samples) in [(false, &mut day), (true, &mut night)] {
+            rt.set_system_dark(dark);
+            rt.frame(1.);
+            let colors = rendered(&rt);
+            assert!(colors.len() >= 2 && !samples.contains(&colors), "{key} dark={dark}");
+            samples.push(colors);
+        }
+        assert_ne!(day.last(), night.last());
+        rt.set_system_dark(false);
+        rt.frame(1.);
+        assert_eq!(day.last(), Some(&rendered(&rt)));
+    }
+    tap(&mut rt, "settings-back");
+    rt.frame(1.);
+    assert_eq!(rendered(&rt), *day.last().unwrap());
+    tap(&mut rt, "toggle-layout");
+    rt.frame(1.);
+    assert_eq!(rendered(&rt), *day.last().unwrap());
+    drop(rt);
+    let restored = State::from_root(f.0.clone());
+    assert_eq!(restored.sidebar_material.palette, SidebarPalette::Cloud);
+    assert_eq!(restored.sidebar_material.mode, LookMode::Auto);
+    assert_eq!(restored.sidebar_material.grain, 20);
+    assert_eq!(restored.notes, notes);
 }
 
 #[test]
@@ -2672,7 +2725,7 @@ fn insert_menu_accepts_chinese_trigger() {
 fn pane_dividers_resize_clamp_and_persist_in_both_modes() {
     use crate::panes::{pane_widths, document_width, Boundary};
     let f = Fixture::new();
-    let mut rt = runtime(State::from_root(f.0.clone()), (1280., 943.));
+    let mut rt = runtime(f.three_columns(), (1280., 943.));
     rt.frame(1.);
     let before = pane_widths(&rt.state, 1280.);
     let (x, y) = rt.find("split-notes").unwrap();
@@ -2797,7 +2850,7 @@ fn settings_cards_fit_compact_and_wide_windows() {
 fn shared_navigation_search_nested_pages_and_moves_work_in_both_modes() {
     for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
         let f = Fixture::new();
-        let mut state = State::from_root(f.0.clone()); state.choose_mode(mode);
+        let mut state = f.three_columns(); state.choose_mode(mode);
         let mut rt = runtime(state, (1000., 736.));
         create_same_type(&mut rt); type_text(&mut rt, "导航审查父页面"); press(&mut rt, Key::Enter);
         let parent = rt.state.current.clone();
@@ -2949,7 +3002,7 @@ fn structured_rename_updates_markdown_title_and_file_path() {
 fn stacked_navigation_keeps_the_editor_and_remembers_each_layout_width() {
     for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
         let f = Fixture::new();
-        let mut state = State::from_root(f.0.clone());
+        let mut state = f.three_columns();
         state.choose_mode(mode);
         state.pane_widths.documents = Some(420.);
         let current = state.current.clone();
@@ -3072,7 +3125,7 @@ fn unified_sidebar_places_labels_next_to_icons_and_notes_in_the_second_column() 
     for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
         for width in [860., 1280.] {
             let f = Fixture::new();
-            let mut state = State::from_root(f.0.clone());
+            let mut state = f.three_columns();
             state.choose_mode(mode);
             let current = state.current.clone();
             let other = state.book_order[1].clone();
@@ -3116,7 +3169,7 @@ fn editor_reaches_window_edges_and_reserves_navigation_traffic_lights() {
         for dark in [false, true] {
             for width in [860., 1280.] {
                 let f = Fixture::new();
-                let mut state = State::from_root(f.0.clone());
+                let mut state = f.three_columns();
                 state.choose_mode(mode);
                 state.sidebar_material.mode = if dark { crate::material::LookMode::Dark } else { crate::material::LookMode::Light };
                 let mut rt = runtime(state, (width, 660.));
@@ -3242,7 +3295,7 @@ fn navigation_settings_and_collapse_preserve_content_edge_and_actions() {
 }
 
 #[test]
-fn single_palette_keeps_mode_and_texture_preferences_without_changing_spaces() {
+fn legacy_material_keeps_mode_and_texture_preferences_without_changing_spaces() {
     let f = Fixture::new();
     let state = State::from_root(f.0.clone());
     let order = state.book_order.clone();
@@ -3266,6 +3319,7 @@ fn single_palette_keeps_mode_and_texture_preferences_without_changing_spaces() {
     let restored = State::from_root(f.0.clone());
     assert!(!restored.store.preference("sidebar_material_light").unwrap().contains("transparency"));
     assert_eq!(restored.sidebar_material.grain, 5);
+    assert_eq!(restored.sidebar_material.palette, crate::material::SidebarPalette::Apricot);
     assert!(!restored.theme().is_dark());
     assert_eq!(restored.notes, notes);
     assert_eq!(restored.book_order, order);
@@ -3499,6 +3553,12 @@ fn deleting_last_notebook_keeps_an_empty_library_after_relaunch() {
     assert!(state.notes.is_empty(), "deleting all content must not reseed sample notes");
     assert!(state.book_order.is_empty());
     let mut rt = runtime(state, (1000.,736.));
+    assert!(rt.find("new-notebook").is_some());
+    tap(&mut rt, "new-notebook");
+    assert!(rt.state.library_dialogs.new_book_open);
+    press(&mut rt, Key::Escape);
+    tap(&mut rt, "toggle-layout");
+    rt.frame(1.);
     assert!(rt.find("empty-new-notebook").is_some());
     command(&mut rt, 'n', false);
     assert!(rt.state.library_dialogs.new_book_open);
@@ -3585,19 +3645,25 @@ fn assert_sidebar_gradient(rt: &Runtime<State>, bounds: [f32; 4]) {
     }
 }
 
-fn assert_neutral_dark_sidebar(rt: &Runtime<State>) {
+fn assert_dark_sidebar(rt: &Runtime<State>) {
     assert!(rt.state.theme().is_dark());
-    assert_eq!(crate::ui::nav_selection(&rt.state), crate::ui::c(0xffffff).alpha(0.11));
-    assert!(!rt.elements().iter().any(|e| matches!(
-        e.key.as_deref(), Some("sidebar-gradient" | "sidebar-paper" | "window-glow")
-    )));
+    assert_eq!(crate::ui::nav_selection(&rt.state), crate::ui::c(0xffffff).alpha(0.12));
+    assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("window-glow")));
+    let paper = rect(rt, "sidebar-paper");
+    if rt.state.sidebar_collapsed {
+        assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("sidebar-gradient") && e.visible[2] < 0.1));
+    } else {
+        let width = if rt.state.settings.is_some() { rect(rt, "settings-rail")[2] } else { rect(rt, "editor-surface")[0] };
+        assert_eq!(paper[2], width);
+        assert_sidebar_gradient(rt, paper);
+    }
 }
 
 #[test]
 fn window_glow_stays_behind_translucent_sidebar_and_opaque_editor() {
     for mode in [WorkspaceMode::Document, WorkspaceMode::Whiteboard] {
         let f = Fixture::new();
-        let mut state = State::from_root(f.0.clone());
+        let mut state = f.three_columns();
         state.choose_mode(mode);
         let mut rt = runtime(state, (1280., 943.));
         let glow = rect(&rt, "window-glow");
@@ -3631,18 +3697,18 @@ fn window_glow_stays_behind_translucent_sidebar_and_opaque_editor() {
             tx.instant();
         });
         rt.frame(1.);
-        assert_neutral_dark_sidebar(&rt);
+        assert_dark_sidebar(&rt);
         let editor = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("editor-surface")).unwrap();
         assert_eq!(editor.fill, crate::ui::c(0x262625));
         tap(&mut rt, "toggle-sidebar");
         rt.frame(1.);
-        assert_neutral_dark_sidebar(&rt);
+        assert_dark_sidebar(&rt);
         tap(&mut rt, "toggle-layout");
         rt.frame(1.);
-        assert_neutral_dark_sidebar(&rt);
+        assert_dark_sidebar(&rt);
         tap(&mut rt, "settings");
         rt.frame(1.);
-        assert_neutral_dark_sidebar(&rt);
+        assert_dark_sidebar(&rt);
         rt.update(|s, tx| {
             s.set_look_mode(crate::material::LookMode::Auto);
             tx.instant();
@@ -3652,7 +3718,7 @@ fn window_glow_stays_behind_translucent_sidebar_and_opaque_editor() {
         assert_sidebar_gradient(&rt, rect(&rt, "settings-rail"));
         rt.set_system_dark(true);
         rt.frame(1.);
-        assert_neutral_dark_sidebar(&rt);
+        assert_dark_sidebar(&rt);
     }
 }
 
@@ -3986,18 +4052,21 @@ fn document_overlay_family_animates_and_stays_inside_editor() {
 #[test]
 fn unified_appearance_controls_fit_both_languages_and_display_modes() {
     for english in [true, false] {
-        for width in [860., 1280.] {
+        for (width, stacked) in [(860., true), (1000., false), (1280., true)] {
             let f = Fixture::new();
             let mut state = State::from_root(f.0.clone());
+            state.pane_widths.stacked = stacked;
             state.language = if english { crate::i18n::Language::English } else { crate::i18n::Language::Chinese };
             let mut rt = runtime(state, (width, 736.));
             tap(&mut rt, "settings");
             for key in ["look-mode-dark", "look-mode-light", "look-mode-auto"] {
                 tap(&mut rt, key);
                 let content = rect(&rt, "settings-content");
-                for control in [key, "sidebar-grain", "language-select"] {
+                let swatches = crate::material::SidebarPalette::ALL.map(|(_, _, key)| key);
+                for control in [key, "sidebar-grain", "language-select"].into_iter().chain(swatches) {
                     let r = rect(&rt, control);
                     assert!(r[0] >= content[0] && r[0] + r[2] <= content[0] + content[2] + 1.);
+                    assert!(r[2] > 0. && r[3] > 0.);
                 }
             }
         }
@@ -4101,7 +4170,7 @@ fn page_creation_toolbar_and_tree_disclosure_geometry() {
     for english in [false, true] {
         for mode in [WorkspaceMode::Whiteboard, WorkspaceMode::Document] {
             let f = Fixture::new();
-            let mut s = State::from_root(f.0.clone());
+            let mut s = f.three_columns();
             s.language = if english { crate::i18n::Language::English } else { crate::i18n::Language::Chinese };
             s.choose_mode(mode);
             let root = s.create_doc_note("工作", None);
@@ -4208,7 +4277,7 @@ fn new_page_notebook_select_routes_creation_and_preserves_cancel() {
 fn sidebar_footer_and_settings_return_keep_bottom_padding() {
     for size in [(800., 600.), (1420., 1046.)] {
         let f = Fixture::new();
-        let mut s = State::from_root(f.0.clone());
+        let mut s = f.three_columns();
         let doc = s.create_doc_note("工作", None);
         let mut rt = runtime(s, size);
         let bottom = |r: [f32;4]| r[1] + r[3];

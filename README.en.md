@@ -49,7 +49,7 @@ Release builds check for updates automatically. When an update is available, cli
 
 ### Security warnings on first launch
 
-Echo v0.0.8 uses an ad hoc signature on macOS and has not been notarized by Apple. The Windows installer has no Authenticode signature. On first launch, your system may warn that it cannot verify the developer or recognize the app.
+Echo v0.0.9 uses an ad hoc signature on macOS and has not been notarized by Apple. The Windows installer has no Authenticode signature. On first launch, your system may warn that it cannot verify the developer or recognize the app.
 
 Use the official download links above and check the file against **SHA256SUMS** for [the version you downloaded](https://github.com/JOYCEQL/Echo/releases). **Stop if the checksum differs or your system reports malware or a damaged file.**
 
@@ -85,11 +85,13 @@ Leave Gatekeeper, SmartScreen, and antivirus protection enabled. Echo uses Minis
 
 ## Quick start
 
-On the first launch with a new library, click **Start writing** under **Welcome to Echo**. Type a title and press Enter to start the body of your note. Echo saves it on your computer as you write. Choose **Try whiteboard** to explore the sample route instead.
+When you open a new library, choose your language, then select **Light**, **Dark**, or **Follow system**. Preview the six sidebar colors in the two-column layout and click **Enter Echo** to open **Welcome to Echo**. Use the lower corners to replay the intro or mute the music. Click **Skip** or press Esc to go straight to the welcome document.
 
-In the current source build, these shortcuts appear when you open a new library. If you opened Echo from the Mac disk image, quit the app, drag Echo.app to Applications, and open it from there. The shortcuts will still be available if you left the welcome page open without dismissing them.
+New libraries start with two columns, with Spaces above Notes in the sidebar. Click the layout button at the top of the sidebar to switch to three columns. Choose from six colors in **Settings → Appearance → Sidebar color**. The default is Apricot.
 
-Click **简体中文** on the welcome page to switch languages, or use **Settings → Appearance → Language** in an existing library or an earlier release. Page titles and content stay in their original language. The examples in your installed release may differ from the screenshots.
+If you opened Echo from the Mac disk image, quit the app, drag Echo.app to Applications, and open it from there. You’ll still see the intro if you left the welcome page open without dismissing its shortcuts.
+
+In an existing library or an earlier release, use **Settings → Appearance → Language** to switch languages. Page titles and content stay in their original language. The examples in your installed release may differ from the screenshots.
 
 1. **Edit a plan.** In a new library, open **Welcome to Echo** in the **Work** space. Change the plan for Saturday. On a new line, type `[]` followed by a space to add a packing task.
 2. **Rearrange the route.** Open **Weekend Walk**. Press `V` and drag a stop, then double-click its label to rename it. Press `H` to pan and pinch on a trackpad to zoom. Click **Fit drawing** in the lower-right corner to see the whole route.

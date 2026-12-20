@@ -2,14 +2,19 @@
 use crate::{model::State, ui::c};
 use rune::{Cursor, El, Key, Phase, el};
 use serde::{Deserialize, Serialize};
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Widths {
     pub folders: Option<f32>,
     pub notes: Option<f32>,
     pub documents: Option<f32>,
-    #[serde(default)]
     pub stacked: bool,
     pub stacked_width: Option<f32>,
+}
+impl Default for Widths {
+    fn default() -> Self {
+        Self { folders: None, notes: None, documents: None, stacked: true, stacked_width: None }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Boundary {
@@ -161,7 +166,7 @@ pub fn workspace_shell(s: &State, editor: El, w: f32, h: f32, boundary: Boundary
         .offset_motion(spring);
     let mut navigation = el().key("navigation-viewport").size(visible, h)
         .clip_rounded(0.)
-        .children(crate::ui::sidebar_paper(s, full, h))
+        .child(crate::ui::sidebar_paper(s, full, h))
         .child(strip);
     if s.sidebar_collapsed { navigation = navigation.inert().a11y_hidden(); }
     let mut shell = rune::row().key("app").size(w, h).absolute(0., 0.)

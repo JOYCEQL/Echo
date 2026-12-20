@@ -80,30 +80,25 @@ pub fn content_sheet(s: &State) -> Color {
     c(page_surface(s)).alpha(s.sidebar_material.sheet_opacity(s.system_dark.get()))
 }
 
-/// Both columns share the light paper wash. Dark mode exposes the native backdrop.
-pub fn sidebar_paper(s: &State, w: f32, h: f32) -> Option<El> {
-    if s.theme().is_dark() {
-        return None;
-    }
-    let stops = [
-        (0., c(0xffb17c).alpha(0.50)),
-        (0.48, c(0xffedc1).alpha(0.33)),
-        (1., c(0xffa8a0).alpha(0.45)),
-    ];
+/// One continuous wash across the navigation area in either layout.
+pub fn sidebar_paper(s: &State, w: f32, h: f32) -> El {
+    let dark = s.theme().is_dark();
+    let stops = s.sidebar_material.palette.stops(dark);
     let surface = el().key("sidebar-gradient").absolute(0., 0.).size(w, h)
         .clip_rounded(0.).inert()
         .linear_gradient(158_f32.to_radians(), stops);
     // Keep the original paper fibres at a fixed scale as the sidebar resizes.
     const TILE: f32 = 256.;
     let mut paper = el().key("sidebar-paper").absolute(0., 0.).size(w, h)
-        .inert().fill(c(0xfff8ea).alpha(0.16));
+        .inert().fill(stops[1].1.alpha(0.08));
     for y in 0..(h / TILE).ceil() as usize {
         for x in 0..(w / TILE).ceil() as usize {
             paper = paper.child(el().absolute(x as f32 * TILE, y as f32 * TILE)
-                .size(TILE, TILE).pixels(&s.page_icons.sidebar_paper).opacity(0.05).inert());
+                .size(TILE, TILE).pixels(&s.page_icons.sidebar_paper)
+                .opacity(if dark { 0.016 } else { 0.045 }).inert());
         }
     }
-    Some(surface.child(paper))
+    surface.child(paper)
 }
 
 /// Fixed edge tints stay in place when the navigation slides or resizes.
@@ -120,8 +115,8 @@ fn window_glow(w: f32, h: f32) -> El {
             ])
     };
     el().key("window-glow").absolute(0., 0.).size(width, h).inert()
-        .child(wash(0., [490., 455.], 0xbacffa, 0.125))
-        .child(wash(0.73, [420., 480.], 0xfab6c9, 0.09))
+        .child(wash(0., [490., 455.], 0xf5f7ff, 0.14))
+        .child(wash(0.73, [420., 480.], 0xffefdc, 0.08))
 }
 
 pub fn nav_dark(s: &State) -> bool {
@@ -143,7 +138,7 @@ pub fn nav_label(s: &State, active: bool) -> u32 {
     if active { nav_ink(s) } else { s.theme().choose(0x383b3d, 0xd1d4da) }
 }
 pub fn nav_selection(s: &State) -> Color {
-    c(0xffffff).alpha(if nav_dark(s) { 0.11 } else { 0.64 })
+    c(0xffffff).alpha(if nav_dark(s) { 0.12 } else { 0.73 })
 }
 pub fn nav_hover(s: &State) -> Color {
     if nav_dark(s) { c(0xffffff).alpha(0.06) } else { c(0x000000).alpha(0.045) }
@@ -343,6 +338,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let scale = 1.;
     s.ui_scale.set(scale);
     let content = match (&s.reader, s.settings) {
+        _ if s.onboarding.is_some() => crate::onboarding::view(s, cx, w, h),
         (Some(reader), _) => reader.view(s, w, h),
         (_, Some(page)) => crate::settings::view(s, page, w, h),
         _ => workspace(s, cx, w, h),
@@ -385,15 +381,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     for overlay in crate::library_ui::layers(s, w, h) { app = app.child(overlay); }
     if let Some(notice) = crate::update::policy_notice(s, w, h) { app = app.child(notice); }
     let mut window = el().key("window").w_full().h_full().child(app);
-    if s.reader.is_none() {
+    if s.reader.is_none() && s.onboarding.is_none() {
         window = window.on_paste_content(crate::doc_editor::on_paste);
     }
-    if s.settings.is_none() {
+    if s.settings.is_none() && s.onboarding.is_none() {
         window = window.on_drop_files(crate::import::drop_pages).accepts_files(crate::import::is_page_file);
     }
     crate::platform::backdrop(s, window)
 }
-fn workspace(s: &State, cx: &mut Cx<State>, w: f32, h: f32) -> El {
+pub(crate) fn workspace(s: &State, cx: &mut Cx<State>, w: f32, h: f32) -> El {
     if s.mode == WorkspaceMode::Document {
         return crate::doc_mode::view(s, cx, w, h);
     }

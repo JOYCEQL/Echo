@@ -118,6 +118,7 @@ pub struct State {
     pub editor: crate::editor_sessions::Sessions,
     pub language: crate::i18n::Language,
     pub show_welcome_actions: bool,
+    pub onboarding: Option<crate::onboarding::Intro>,
     pub(crate) welcome_after_install: bool,
     pub pending_document_save: Option<(std::time::Instant, std::time::Instant)>,
     pub document_save_failed: bool,
@@ -293,6 +294,7 @@ impl State {
         let mut state = Self {
             editor: Default::default(),
             language,
+            onboarding: None,
             show_welcome_actions: first_launch || recovered_welcome,
             welcome_after_install: preference("welcome_after_install") == Some("1"),
             pane_widths,

@@ -1663,7 +1663,7 @@ pub fn render_editor(
         .pt(doc_style::PAGE_TOP_INSET + (crate::ui::EDITOR_TOOLBAR_HEIGHT - crate::ui::editor_content_top(s)).max(0.))
         .child(render_title(&render_state(s, &selection), doc_col_w));
 
-    if s.show_welcome_actions && note.id == crate::welcome::DOCUMENT_ID {
+    if s.show_welcome_actions && s.onboarding.is_none() && note.id == crate::welcome::DOCUMENT_ID {
         header = header.child(crate::welcome::quick_start(s, doc_col_w));
     }
 

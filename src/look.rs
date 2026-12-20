@@ -1,7 +1,7 @@
 //! Display mode preview cards and window texture workshop controls.
 use crate::{
     icons::{AUTO, CHECK, MOON, PALETTE, ROTATE_CCW, SUN, ico},
-    material::LookMode,
+    material::{LookMode, SidebarPalette},
     model::State,
     tokens::{control, radius, text, weight},
     ui::{c, editor_colors, label, theme_ink, theme_muted, theme_subtle},
@@ -9,7 +9,7 @@ use crate::{
 use rune::{Cursor, El, Key, Phase, Shadow, col, el, row};
 
 // Mini Echo window skeleton rendered with pure Rune primitives for theme cards.
-fn mini_window(dark: bool) -> El {
+fn mini_window(dark: bool, palette: SidebarPalette) -> El {
     let backdrop_top = if dark { 0x1a1c20 } else { 0xeef3fb };
     let backdrop_bottom = if dark { 0x25272d } else { 0xf9f1ea };
     let frame_bg = if dark { 0x222326 } else { 0xf7f5f0 };
@@ -63,6 +63,7 @@ fn mini_window(dark: bool) -> El {
     let sidebar = col()
         .w(42.)
         .h_full()
+        .linear_gradient(158_f32.to_radians(), palette.stops(dark))
         .pt(7.)
         .px(6.)
         .gap(5.)
@@ -134,7 +135,7 @@ fn mini_window(dark: bool) -> El {
         .inert()
 }
 
-fn auto_mini_window() -> El {
+fn auto_mini_window(palette: SidebarPalette) -> El {
     // One unified window split down the middle: Light sidebar on the left, Dark editor on the right.
     let dots = row()
         .gap(3.)
@@ -165,6 +166,7 @@ fn auto_mini_window() -> El {
                     col()
                         .w(42.)
                         .h_full()
+                        .linear_gradient(158_f32.to_radians(), palette.stops(false))
                         .pt(7.)
                         .px(6.)
                         .gap(5.)
@@ -272,10 +274,11 @@ pub fn mode_cards(s: &State, width: f32) -> El {
         (LookMode::Auto, "跟随系统", "look-mode-auto", &AUTO),
     ] {
         let selected = s.sidebar_material.mode == mode;
+        let palette = s.sidebar_material.palette;
         let preview_content = match mode {
-            LookMode::Light => mini_window(false),
-            LookMode::Dark => mini_window(true),
-            LookMode::Auto => auto_mini_window(),
+            LookMode::Light => mini_window(false, palette),
+            LookMode::Dark => mini_window(true, palette),
+            LookMode::Auto => auto_mini_window(palette),
         };
         let mut preview = el()
             .w_full()
@@ -572,6 +575,49 @@ fn slider(s: &State, width: f32) -> El {
                 )
                 .inert(),
         )
+}
+
+pub fn sidebar_palettes(s: &State, width: f32) -> El {
+    let dark = s.theme().is_dark();
+    let accent = c(crate::ui::accent(s));
+    let ink = theme_ink(s.theme());
+    let columns = if width >= 480. { 6 } else if width >= 224. { 3 } else { 2 };
+    let mut group = col().w_full().gap(10.)
+        .child(label(s.tr("侧边栏配色"), text::MD, weight::SEMIBOLD, ink));
+    for entries in SidebarPalette::ALL.chunks(columns) {
+        let mut line = row().w_full().gap(10.);
+        for &(palette, name, key) in entries {
+            let selected = s.sidebar_material.palette == palette;
+            let mut swatch = el().w_full().h(40.).radius(radius::MD).clip_rounded(radius::MD)
+                .linear_gradient(158_f32.to_radians(), palette.stops(dark))
+                .border(if selected { 1.5 } else { 0.75 },
+                    accent.alpha(if selected { 0.9 } else { 0.15 }))
+                .center().inert();
+            if selected {
+                swatch = swatch.child(el().size(18., 18.).radius(9.).center().fill(accent)
+                    .child(ico(&CHECK, 12.).color(c(editor_colors(s.theme()).page))));
+            }
+            let title = s.tr(name);
+            line = line.child(
+                col().key(key).w(0.).grow(1.).min_w(0.).center().gap(6.)
+                    .role("radio").label(title).checked(selected)
+                    .focusable(true).focus_ring(2., 2., accent).cursor(Cursor::Pointer)
+                    .radius(radius::MD).hover(accent.alpha(0.05)).press_scale(0.97)
+                    .child(swatch)
+                    .child(label(title, text::SM, if selected { weight::SEMIBOLD } else { weight::REGULAR },
+                        if selected { ink } else { theme_muted(s.theme()) }))
+                    .on_press_tx(move |s: &mut State, tx| {
+                        if s.sidebar_material.palette != palette {
+                            s.sidebar_material.palette = palette;
+                            s.save_sidebar_material();
+                            tx.instant();
+                        }
+                    }),
+            );
+        }
+        group = group.child(line);
+    }
+    group
 }
 
 pub fn controls(s: &State, width: f32) -> El {
