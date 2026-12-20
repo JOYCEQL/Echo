@@ -49,7 +49,7 @@ Release builds check for updates automatically. When an update is available, cli
 
 ### Security warnings on first launch
 
-Echo v0.0.7 uses an ad hoc signature on macOS and has not been notarized by Apple. The Windows installer has no Authenticode signature. On first launch, your system may warn that it cannot verify the developer or recognize the app.
+Echo v0.0.8 uses an ad hoc signature on macOS and has not been notarized by Apple. The Windows installer has no Authenticode signature. On first launch, your system may warn that it cannot verify the developer or recognize the app.
 
 Use the official download links above and check the file against **SHA256SUMS** for [the version you downloaded](https://github.com/JOYCEQL/Echo/releases). **Stop if the checksum differs or your system reports malware or a damaged file.**
 

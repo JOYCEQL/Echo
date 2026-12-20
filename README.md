@@ -49,7 +49,7 @@
 
 ### 首次安装遇到系统安全提示
 
-Echo v0.0.7 的 macOS 应用使用临时签名（ad hoc），未经 Apple 公证。Windows 安装程序没有 Authenticode 签名。首次打开时，系统可能提示无法验证开发者或不认识此应用。
+Echo v0.0.8 的 macOS 应用使用临时签名（ad hoc），未经 Apple 公证。Windows 安装程序没有 Authenticode 签名。首次打开时，系统可能提示无法验证开发者或不认识此应用。
 
 请确认安装包来自上方的官方下载链接，并对照[对应版本的 SHA256SUMS](https://github.com/JOYCEQL/Echo/releases) 核对文件。**如果校验不符，或系统提示检测到恶意软件、文件已损坏，请停止安装。**
 
