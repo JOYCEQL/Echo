@@ -30,6 +30,10 @@ CloseApplications=yes
 CloseApplicationsFilter=Echo.exe
 RestartApplications=no
 
+[Messages]
+FinishedHeadingLabel=Echo is ready
+FinishedLabel=Open Echo and press Ctrl+N to create a document or whiteboard. Echo saves your work on this computer as you go.
+
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 

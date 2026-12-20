@@ -41,7 +41,7 @@ pub(crate) fn render_nav_drag_ghost(
             (
                 *pointer,
                 s.book_name(book).to_owned(),
-                crate::notebook_icons::space(s.theme()),
+                crate::notebook_icons::sidebar_space(book, s.theme()).key("drag-space-icon"),
                 s.tr("松开以调整顺序").to_owned(),
             )
         }

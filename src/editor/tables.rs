@@ -1,10 +1,11 @@
 //! Structured document tables: native multiline inputs and document-level history.
+use crate::doc_style;
 use crate::{
     doc_core::{DocBlockKind, DocPos},
     doc_editor::sync_to_state,
     model::State,
     table_data::TableData,
-    ui::{c, font, label},
+    ui::{c, label},
 };
 use rune::{
     Align, Cursor, El, Key, KeyEvent, Phase, PopupItem, PopupMenu, TextEdit, Tx, col, el, row,
@@ -352,13 +353,13 @@ pub fn render(
     width: f32,
     table_selected: bool,
 ) -> El {
-    let cell_line = 22.;
+    let palette = doc_style::colors(s.theme());
     let min_col = 96.;
     let widths = sizes(t, width - 2., min_col);
     let total: f32 = widths.iter().sum();
     let mut grid = col()
         .w(total)
-        .border(1., c(crate::ui::editor_colors(s.theme()).border));
+        .border(1., c(palette.border));
     for (r, values) in t.rows.iter().enumerate() {
         let mut line = row().w(total);
         for (ci, value) in values.iter().enumerate() {
@@ -373,7 +374,8 @@ pub fn render(
                 .active
                 .table_selection
                 .is_some_and(|sel| sel.block == id && sel.contains(r, ci));
-            let style = font(14., if r == 0 { 500. } else { 400. }).lh(cell_line);
+            let style = doc_style::table_font(r == 0);
+            let cell_line = style.line_height;
             let align = match t.align.get(ci) {
                 Some(1) => Align::Center,
                 Some(2) => Align::End,
@@ -386,11 +388,11 @@ pub fn render(
                 .px(12.)
                 .py(9.)
                 .fill(c(if table_selected || (selected && !active) {
-                    crate::ui::accent_soft(s)
+                    doc_style::soft(s)
                 } else if r == 0 {
-                    crate::ui::editor_colors(s.theme()).inset
+                    palette.inset
                 } else {
-                    crate::ui::editor_colors(s.theme()).page
+                    palette.page
                 }))
                 .border_sides(
                     [
@@ -399,7 +401,7 @@ pub fn render(
                         1.,
                         if ci == 0 { 1. } else { 0. },
                     ],
-                    c(crate::ui::editor_colors(s.theme()).border),
+                    c(palette.border),
                 )
                 .cursor(Cursor::Text)
                 .on_press_tx(move |s: &mut State, tx| {
@@ -487,8 +489,8 @@ pub fn render(
                 .tab_index(-1)
                 .w_full()
                 .min_h(cell_line)
-                .color(c(crate::ui::theme_ink(s.theme())))
-                .caret(c(crate::ui::accent(s)), c(crate::ui::accent(s)).alpha(0.32))
+                .color(c(doc_style::ink(s.theme())))
+                .caret(c(doc_style::accent(s)), doc_style::selection(s))
                 .on_input_key(key)
                 .on_submit(|s: &mut State, _| {
                     if let Some((_, _, _, key)) = &s.editor.active.editing_cell {
@@ -531,6 +533,11 @@ pub fn render(
                     activate_cell(s, id, r, ci)
                 })
             });
+            if active {
+                cell = cell.child(el().key("doc-cell-focus")
+                    .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                    .border(2., c(doc_style::primary(s))).inert());
+            }
             if ci + 1 < widths.len() {
                 let initial = widths.clone();
                 cell = cell.child(
@@ -580,11 +587,13 @@ pub fn render(
         grid = grid.child(line);
     }
     col()
+        .hover_group()
         .w(width)
-        .gap(4.)
+        .gap(2.)
         .child(el().w(width).scroll_x().child(grid))
         .child(
             row()
+                .group_opacity(0., 1.)
                 .gap(4.)
                 .child(
                     el().key(format!("doc-table-add-row-{id}"))
@@ -592,9 +601,9 @@ pub fn render(
                         .h(crate::tokens::control::BTN_SM_H)
                         .radius(crate::tokens::radius::SM)
                         .center()
-                        .hover(c(s
-                            .theme()
-                            .choose(0xf2f3f5, crate::ui::editor_colors(s.theme()).inset)))
+                        .hover(c(doc_style::soft(s)))
+                        .focusable(true)
+                        .focus_ring(2., 1., c(doc_style::accent(s)))
                         .cursor(Cursor::Pointer)
                         .role("button")
                         .label(s.tr("添加行"))
@@ -606,7 +615,7 @@ pub fn render(
                             s.tr("＋ 行"),
                             crate::tokens::text::SM,
                             crate::tokens::weight::MEDIUM,
-                            s.theme().choose(0x8f959e, 0x9297a3),
+                            doc_style::accent(s),
                         )),
                 )
                 .child(
@@ -615,9 +624,9 @@ pub fn render(
                         .h(crate::tokens::control::BTN_SM_H)
                         .radius(crate::tokens::radius::SM)
                         .center()
-                        .hover(c(s
-                            .theme()
-                            .choose(0xf2f3f5, crate::ui::editor_colors(s.theme()).inset)))
+                        .hover(c(doc_style::soft(s)))
+                        .focusable(true)
+                        .focus_ring(2., 1., c(doc_style::accent(s)))
                         .cursor(Cursor::Pointer)
                         .role("button")
                         .label(s.tr("添加列"))
@@ -638,7 +647,7 @@ pub fn render(
                             s.tr("＋ 列"),
                             crate::tokens::text::SM,
                             crate::tokens::weight::MEDIUM,
-                            s.theme().choose(0x8f959e, 0x9297a3),
+                            doc_style::accent(s),
                         )),
                 ),
         )

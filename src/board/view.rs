@@ -76,16 +76,62 @@ fn alignment(justify: Justify) -> rune::Align {
     }
 }
 
-fn element(s: &State, scene: &Scene, item: &Item, index: usize) -> El {
-    let z = scene.zoom;
+// Pen geometry is local to the item. Pan moves its origin without changing
+// any stroke segment. Only visible items have a memo in the current view.
+struct Samples<'a>(&'a [Point]);
+impl std::hash::Hash for Samples<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_usize(self.0.len());
+        for p in self.0 {
+            state.write_u32(p[0].to_bits());
+            state.write_u32(p[1].to_bits());
+        }
+    }
+}
+
+fn stroke(s: &State, camera: Camera, item: &Item, index: usize, size: Point) -> El {
+    // Scale the cached path with the camera. Below the minimum line width
+    // the path still shrinks while its stroke stays at 0.6 screen points.
+    let min_zoom = Item::MIN_STROKE_WIDTH / item.width;
+    let base = if camera.zoom < min_zoom {
+        camera.zoom
+    } else {
+        min_zoom.max(1.)
+    };
+    let version = (
+        s.theme().is_dark(),
+        base.to_bits(),
+        item.seed,
+        item.ink,
+        item.foreground,
+        item.stroke as u8,
+        item.width.to_bits(),
+        item.style.opacity,
+        item.style.rough,
+        item.style.pressure,
+        Samples(&item.points),
+    );
+    // Rune centres scaled shapes in the pixel-snapped box. Keep that box
+    // aligned to the device grid so zoom does not shift the ink origin.
+    let k = camera.zoom / base;
+    let pixels = s.display_scale.get();
+    let [w, h] = size.map(|v| (v * pixels).ceil().max(1.) / (pixels * k));
+    rune::memo(format!("board-pen-{index}"), version, || {
+        element(s, item, index, base)
+    })
+    .origin(0., 0.)
+    .size(w, h)
+    .scale(k)
+}
+
+fn element(s: &State, item: &Item, index: usize, z: f32) -> El {
     let [l, t, r, b] = item.bounds();
-    let [x, y] = scene.screen([l, t]);
     let w = ((r - l) * z).max(1.);
     let h = ((b - t) * z).max(1.);
     let tint = item_ink(s, item);
-    let width = (item.width * z).max(0.6);
+    let width = (item.width * z).max(Item::MIN_STROKE_WIDTH);
     let mut shape = Shape::new();
-    let mut root = el().absolute(x, y).size(w, h).inert();
+    let mut root = el().size(w, h).inert();
     let drawing = item.drawing(z);
     if let Some(fill) = drawing.fill {
         shape = shape.fill(
@@ -285,7 +331,7 @@ mod inline;
 pub(super) use inline::{caret_at, text_size, text_target};
 mod inspector;
 pub(super) use context::search;
-fn bottom(s: &State, scene: &Scene, w: f32, h: f32) -> El {
+fn bottom(s: &State, camera: Camera, w: f32, h: f32) -> El {
     let mut controls = row()
         .key("board-bottom")
         .absolute(14., h - 54.)
@@ -300,7 +346,7 @@ fn bottom(s: &State, scene: &Scene, w: f32, h: f32) -> El {
         let mut b = button(s, key, tr(s, zh, en), false);
         b = if factor == 0. {
             b.w(52.).child(label(
-                format!("{}%", (scene.zoom * 100.).round()),
+                format!("{}%", (camera.zoom * 100.).round()),
                 text::SM,
                 weight::MEDIUM,
                 theme_ink(s.theme()),
@@ -430,15 +476,15 @@ fn bottom(s: &State, scene: &Scene, w: f32, h: f32) -> El {
     el().absolute(0., 0.).size(w, h).child(controls).child(fit)
 }
 
-fn overlay(s: &State, scene: &Scene, w: f32, h: f32) -> El {
+fn overlay(s: &State, scene: &Scene, camera: Camera, w: f32, h: f32) -> El {
     let board = &s.board;
     let mut out = el().absolute(0., 0.).size(w, h);
     let color = accent(s);
     if let Some(id) = board.editing() {
-        return out.child(inline::field(s, scene, id, w, h));
+        return out.child(inline::field(s, camera, &scene.items[id], id, w, h));
     }
     if let Some([start, last]) = board.marquee() {
-        let [x, y, r, b] = bounds([scene.screen(start), scene.screen(last)]);
+        let [x, y, r, b] = bounds([camera.screen(start), camera.screen(last)]);
         out = out.child(
             el().absolute(x, y)
                 .size(r - x, b - y)
@@ -455,7 +501,7 @@ fn overlay(s: &State, scene: &Scene, w: f32, h: f32) -> El {
         }
         if board.endpoints(scene).is_some() {
             for (p, _, insert) in board.handles(scene) {
-                let [x, y] = scene.screen(p);
+                let [x, y] = camera.screen(p);
                 out = out.child(
                     el().opacity(if insert { 0.5 } else { 1. })
                         .absolute(x - 5., y - 5.)
@@ -470,10 +516,10 @@ fn overlay(s: &State, scene: &Scene, w: f32, h: f32) -> El {
             for target in scene.items[id].links.iter().flatten() {
                 if let Some(i) = scene.items.iter().find(|i| i.anchor == Some(*target)) {
                     let [l, t, r, b] = i.extent();
-                    let [x, y] = scene.screen([l, t]);
+                    let [x, y] = camera.screen([l, t]);
                     out = out.child(
                         el().absolute(x - 4., y - 4.)
-                            .size((r - l) * scene.zoom + 8., (b - t) * scene.zoom + 8.)
+                            .size((r - l) * camera.zoom + 8., (b - t) * camera.zoom + 8.)
                             .radius(8.)
                             .border(1.5, color.alpha(0.55))
                             .inert(),
@@ -483,7 +529,7 @@ fn overlay(s: &State, scene: &Scene, w: f32, h: f32) -> El {
             return out;
         }
         if let Some(p) = board.rotation_handle(scene) {
-            let [x, y] = scene.screen(p);
+            let [x, y] = camera.screen(p);
             out = out
                 .child(
                     el().absolute(x - 0.5, y + 4.)
@@ -502,15 +548,15 @@ fn overlay(s: &State, scene: &Scene, w: f32, h: f32) -> El {
                 );
         }
         let [l, t, r, b] = rect;
-        let [x, y] = scene.screen([l, t]);
+        let [x, y] = camera.screen([l, t]);
         out = out.child(
             el().absolute(x - 3., y - 3.)
-                .size((r - l) * scene.zoom + 6., (b - t) * scene.zoom + 6.)
+                .size((r - l) * camera.zoom + 6., (b - t) * camera.zoom + 6.)
                 .border(1., color)
                 .inert(),
         );
         for p in corners(rect) {
-            let [x, y] = scene.screen(p);
+            let [x, y] = camera.screen(p);
             out = out.child(
                 el().absolute(x - 4., y - 4.)
                     .size(8., 8.)
@@ -530,6 +576,7 @@ pub fn view(s: &State, w: f32, h: f32) -> El {
         .and_then(|n| n.board.as_ref())
         .expect("whiteboard note owns a scene");
     let controller = &s.board;
+    let camera = controller.camera(scene);
     let cursor = match controller.tool() {
         Select => Cursor::Default,
         Hand if controller.dragging() => Cursor::Grabbing,
@@ -544,9 +591,14 @@ pub fn view(s: &State, w: f32, h: f32) -> El {
         .size(w, h)
         .cursor(cursor)
         .on_layout_tx(|s: &mut State, r, tx| {
-            let mut fit = false;
-            update(s, |c, scene| fit = c.layout(scene, [r[2], r[3]]));
-            if fit {
+            let scene = s
+                .notes
+                .iter()
+                .find(|n| n.id == s.current)
+                .and_then(|n| n.board.as_ref());
+            if let Some(scene) = scene
+                && s.board.preview_layout(scene, [r[2], r[3]])
+            {
                 tx.instant();
             } else {
                 tx.live_only();
@@ -577,37 +629,59 @@ pub fn view(s: &State, w: f32, h: f32) -> El {
             }
             true
         });
-    let mut grid = Shape::new();
-    let mut step = 24. * scene.zoom;
-    while step < 17. {
-        step *= 2.;
-    }
-    while step > 36. {
-        step /= 2.;
-    }
-    let dot = ink(s, 0).alpha(if s.theme().is_dark() { 0.15 } else { 0.115 });
-    let mut y = scene.pan[1].rem_euclid(step);
-    while !controller.grid_hidden && y < h {
-        let mut x = scene.pan[0].rem_euclid(step);
-        while x < w {
-            grid = grid.stroke(vec![[x, y], [x + 0.25, y]], 1.4, dot);
-            x += step;
+    if !controller.grid_hidden {
+        let mut step = 24. * camera.zoom;
+        while step < 17. {
+            step *= 2.;
         }
-        y += step;
+        while step > 36. {
+            step /= 2.;
+        }
+        let [x0, y0] = camera.pan.map(|v| v.rem_euclid(step));
+        let grid = rune::memo(
+            "board-grid",
+            ([w, h, step, x0, y0].map(f32::to_bits), s.theme().is_dark()),
+            || {
+                let mut grid = Shape::new();
+                let dot = ink(s, 0).alpha(if s.theme().is_dark() { 0.15 } else { 0.115 });
+                let mut y = y0;
+                while y < h {
+                    let mut x = x0;
+                    while x < w {
+                        grid = grid.stroke(vec![[x, y], [x + 0.25, y]], 1.4, dot);
+                        x += step;
+                    }
+                    y += step;
+                }
+                el().absolute(0., 0.).size(w, h).shape(grid).inert()
+            },
+        );
+        surface = surface.child(grid);
     }
-    surface = surface.shape(grid);
     for (i, item) in scene.items.iter().enumerate() {
         let [l, t, r, b] = item.extent();
-        let [x, y] = scene.screen([l, t]);
-        let [x2, y2] = scene.screen([r, b]);
+        let [x, y] = camera.screen([l, t]);
+        let [x2, y2] = camera.screen([r, b]);
         if x < w + 24. && y < h + 24. && x2 >= -24. && y2 >= -24. {
-            surface = surface.child(element(s, scene, item, i));
+            let layer = if item.kind == Pen && item.text.is_empty() && item.angle == 0. {
+                stroke(s, camera, item, i, [x2 - x, y2 - y])
+            } else {
+                element(s, item, i, camera.zoom)
+            };
+            let [x, y] = if item.angle == 0. {
+                [x, y]
+            } else {
+                let [l, t, _, _] = item.bounds();
+                camera.screen([l, t])
+            };
+            surface = surface.child(layer.absolute(x, y));
         }
     }
+    s.release_hidden_board_images();
     let mut marks = Shape::new();
     for (axis, guide) in controller.guide.iter().enumerate() {
         if let Some(v) = guide {
-            let at = v * scene.zoom + scene.pan[axis];
+            let at = v * camera.zoom + camera.pan[axis];
             marks = marks.stroke(
                 if axis == 0 {
                     vec![[at, 0.], [at, h]]
@@ -620,7 +694,7 @@ pub fn view(s: &State, w: f32, h: f32) -> El {
         }
     }
     if controller.trace.len() > 1 {
-        let mut path: Vec<_> = controller.trace.iter().map(|&p| scene.screen(p)).collect();
+        let mut path: Vec<_> = controller.trace.iter().map(|&p| camera.screen(p)).collect();
         if controller.tool() == Lasso {
             path.push(path[0]);
             marks = marks.stroke(path, 1.5, accent(s));
@@ -636,7 +710,7 @@ pub fn view(s: &State, w: f32, h: f32) -> El {
         .size(w, h)
         .clip_rounded(0.)
         .child(surface)
-        .child(overlay(s, scene, w, h));
+        .child(overlay(s, scene, camera, w, h));
     if controller.zen || controller.view_only {
         return root.child(
             panel(s).absolute(14., h - 54.).child(
@@ -679,7 +753,7 @@ pub fn view(s: &State, w: f32, h: f32) -> El {
                 ),
         );
     }
-    root = root.child(bottom(s, scene, w, h)).child(tools(s, w));
+    root = root.child(bottom(s, camera, w, h)).child(tools(s, w));
     if properties && controller.compact {
         root = root.child(
             panel(s)

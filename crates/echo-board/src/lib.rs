@@ -9,7 +9,7 @@ mod exchange;
 mod geometry;
 mod relations;
 pub use drawing::{Drawing, Path};
-pub use engine::{Command, Engine, Layout};
+pub use engine::{BoardChange, Command, Engine, Layout};
 pub use exchange::PictureData;
 pub use geometry::*;
 use serde::{Deserialize, Serialize};
@@ -165,33 +165,66 @@ impl Item {
         bounds(self.points.iter().copied())
     }
     pub fn hit(&self, p: Point, tolerance: f32) -> bool {
+        self.hit_segment(p, p, tolerance)
+    }
+    // Treat the full path between input events as a continuous sweep,
+    // including in the local coordinate system of rotated shapes.
+    fn hit_segment(&self, mut a: Point, mut b: Point, tolerance: f32) -> bool {
         let rect = self.bounds();
-        let p = rotate(p, center(rect), -self.angle);
-        if !contains(rect, p, tolerance) {
+        if self.angle != 0. {
+            let mid = center(rect);
+            a = rotate(a, mid, -self.angle);
+            b = rotate(b, mid, -self.angle);
+        }
+        let pad = if matches!(self.kind, Pen | Line | Arrow) {
+            tolerance + self.width * 0.5
+        } else {
+            tolerance
+        };
+        if !intersects_rect(a, b, rect, pad) {
             return false;
         }
-        let [l, t, r, b] = rect;
-        let u = (2. * p[0] - l - r).abs() / ((r - l) + 2. * tolerance);
-        let v = (2. * p[1] - t - b).abs() / ((b - t) + 2. * tolerance);
         match self.kind {
             Pen | Line | Arrow => self
                 .route_points()
                 .windows(2)
-                .any(|w| segment_distance(p, w[0], w[1]) < tolerance + self.width / 2.),
-            Frame => {
-                (p[0] - l)
-                    .abs()
-                    .min((p[0] - r).abs())
-                    .min((p[1] - t).abs())
-                    .min((p[1] - b).abs())
-                    < tolerance + 2.
+                .any(|w| touches_stroke(a, b, w[0], w[1], pad)),
+            Frame => !contains(rect, a, -pad - 2.) || !contains(rect, b, -pad - 2.),
+            Diamond | Ellipse => {
+                let [l, t, r, bottom] = rect;
+                let unit = |[x, y]: Point| {
+                    [
+                        (2. * x - l - r) / (r - l + 2. * pad),
+                        (2. * y - t - bottom) / (bottom - t + 2. * pad),
+                    ]
+                };
+                if self.kind == Ellipse {
+                    segment_distance([0.; 2], unit(a), unit(b)) <= 1.
+                } else {
+                    // In these coordinates |x| + |y| <= 1 becomes a square.
+                    let square = |[x, y]: Point| [x + y, x - y];
+                    intersects_rect(square(unit(a)), square(unit(b)), [-1., -1., 1., 1.], 0.)
+                }
             }
-            Diamond => u + v <= 1.,
-            Ellipse => u * u + v * v <= 1.,
             _ => true,
         }
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    pub zoom: f32,
+    pub pan: Point,
+}
+impl Camera {
+    pub fn screen(self, p: Point) -> Point {
+        add(scale(p, self.zoom), self.pan)
+    }
+    fn apply(self, scene: &mut Scene) {
+        scene.zoom = self.zoom;
+        scene.pan = self.pan;
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Scene {
     pub items: Vec<Item>,
@@ -233,8 +266,14 @@ impl Scene {
         }
         self.validate_links()
     }
+    pub fn camera(&self) -> Camera {
+        Camera {
+            zoom: self.zoom,
+            pan: self.pan,
+        }
+    }
     pub fn screen(&self, p: Point) -> Point {
-        add(scale(p, self.zoom), self.pan)
+        self.camera().screen(p)
     }
     pub fn world(&self, p: Point) -> Point {
         scale(sub(p, self.pan), 1. / self.zoom)

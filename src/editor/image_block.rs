@@ -1,3 +1,4 @@
+use crate::doc_style;
 use super::*;
 
 pub(super) struct Resize {
@@ -67,8 +68,8 @@ fn resize(
 
 fn toolbar(s: &RenderState<'_>, id: u64, align: DocAlign) -> El {
     use crate::tokens::{control, radius};
-    let colors = crate::ui::editor_colors(s.theme());
-    let accent = c(crate::ui::accent(s));
+    let colors = doc_style::colors(s.theme());
+    let accent = c(doc_style::accent(s));
     let mut bar = row()
         .padding(control::BAR_PADDING)
         .gap(control::BAR_GAP)
@@ -92,11 +93,11 @@ fn toolbar(s: &RenderState<'_>, id: u64, align: DocAlign) -> El {
             .label(s.tr(title))
             .help(s.tr(title))
             .checked(active)
-            .hover(c(crate::ui::accent_soft(s)))
+            .hover(c(doc_style::soft(s)))
             .child(ico(icon, control::ICON_SM).color(if active {
                 accent
             } else {
-                c(crate::ui::theme_ink(s.theme()))
+                c(doc_style::ink(s.theme()))
             }));
         if active {
             button = button.fill(accent.alpha(0.14));
@@ -139,7 +140,7 @@ pub(super) fn render(
         .unwrap_or(available)
         .clamp(1., available);
     let selected = session.focused && session.core.block_sel == Some((id, id));
-    let accent = c(crate::ui::accent(s));
+    let accent = c(doc_style::accent(s));
     let radius = 5.;
     let mut figure = col().w(w).gap(4.);
     let mut external_bar = false;
@@ -213,8 +214,8 @@ pub(super) fn render(
                 .center()
                 .gap(8.)
                 .radius(8.)
-                .fill(c(crate::ui::editor_colors(s.theme()).inset))
-                .child(ico(&IMAGE, crate::tokens::control::ICON_LG).color(c(crate::ui::theme_ink(s.theme()))))
+                .fill(c(doc_style::colors(s.theme()).inset))
+                .child(ico(&IMAGE, crate::tokens::control::ICON_LG).color(c(doc_style::ink(s.theme()))))
                 .child(label(
                     if src.is_empty() {
                         s.tr("图片缺失")
@@ -223,7 +224,7 @@ pub(super) fn render(
                     },
                     crate::tokens::text::BASE,
                     crate::tokens::weight::REGULAR,
-                    crate::ui::theme_ink(s.theme()),
+                    doc_style::ink(s.theme()),
                 ))
         };
     figure = figure.child(card);

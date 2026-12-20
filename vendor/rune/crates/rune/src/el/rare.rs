@@ -38,6 +38,7 @@ pub(crate) struct ElCold {
     pub(crate) virtual_estimate: Option<f32>,
     /// Rows `El::virtual_rows` builds at layout time, in place of `children`.
     pub(crate) virtual_rows: Option<Rc<crate::el::virtual_rows::RowSource>>,
+    pub(crate) block_child: Option<Rc<crate::el::virtual_rows::BlockChild>>,
     /// [`El::virtual_rows_version`](crate::El::virtual_rows_version), hashed.
     pub(crate) virtual_rows_version: Option<u64>,
     /// The memo this element was expanded from (`El::expand_memo`) to mount virtual rows.
@@ -85,6 +86,7 @@ impl Empty for ElCold {
         growth: None,
         virtual_estimate: None,
         virtual_rows: None,
+        block_child: None,
         virtual_rows_version: None,
         expanded_memo: None,
         glide: None,

@@ -22,6 +22,8 @@ pub(crate) struct VirtualList {
     /// Row keys in order; replace them with [`VirtualList::set_keys`].
     pub keys: Vec<String>,
     rows: HashMap<String, Row>,
+    /// Opt-in document geometry, shared with the owner while this list is unmounted.
+    pub block_heights: Option<std::rc::Rc<crate::el::BlockHeights>>,
     /// The commit each row in `keys` first appeared in.
     born: Vec<u64>,
     /// `keys` changed since the frame began ([`VirtualList::frame_begins`]).
@@ -237,9 +239,13 @@ impl VirtualList {
         let mut rows = HashMap::with_capacity_and_hasher(keys.len(), Default::default());
         let mut born = Vec::with_capacity(keys.len());
         let mut heights = Vec::with_capacity(keys.len());
+        let saved = self.block_heights.as_ref().map(|h| h.0.borrow());
         for (index, key) in keys.iter().enumerate() {
             let old = self.rows.get(key);
-            let height = old.and_then(|r| r.height);
+            let height = match &saved {
+                Some(heights) => heights.get(key).copied(),
+                None => old.and_then(|r| r.height),
+            };
             born.push(old.map_or(commit, |r| self.born[r.index]));
             heights.push(height.unwrap_or(self.estimate));
             assert!(rows.insert(key.clone(), Row { index, height }).is_none(), "virtual row keys must be unique");
@@ -277,6 +283,9 @@ impl VirtualList {
 
     pub fn set_height(&mut self, key: &str, height: f32) {
         let Some(row) = self.rows.get_mut(key) else { return };
+        if row.height != Some(height) && let Some(saved) = &self.block_heights {
+            saved.0.borrow_mut().insert(key.to_owned(), height);
+        }
         row.height = Some(height);
         let i = row.index;
         if self.row_heights[i] != height {

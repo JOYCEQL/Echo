@@ -1,19 +1,22 @@
 use super::*;
 mod arrangement;
+mod erase;
+mod select;
 mod viewport;
 use crate::relations::remap_copies;
 pub use arrangement::Layout;
+pub use viewport::BoardChange;
 use viewport::PanDrag;
 enum Action {
     Pan(PanDrag),
-    Marquee,
-    Move,
+    Marquee(select::Marquee),
+    Move(Option<select::Movement>),
     Resize(Bounds, usize),
     Rotate(Point, f32),
     Endpoint(usize, usize, bool),
     Paint(Kind),
-    Erase,
-    Lasso,
+    Erase(erase::Erasure),
+    Lasso(Vec<select::LassoPoint>),
     Laser,
 }
 struct Gesture {
@@ -26,6 +29,49 @@ struct Editing {
     index: usize,
     before: Vec<Item>,
 }
+// A pen gesture only appends an unbound stroke. Its inverse can move that
+// stroke between the scene and redo history without copying the rest.
+enum History {
+    Snapshot(Vec<Item>),
+    RemoveStroke,
+    RestoreStroke(Box<Item>),
+    RestoreErased(Vec<(usize, Item)>),
+    RemoveErased(Vec<usize>),
+    Move(Vec<select::Position>),
+}
+
+impl History {
+    fn apply(self, items: &mut Vec<Item>) -> Self {
+        match self {
+            Self::Snapshot(previous) => Self::Snapshot(std::mem::replace(items, previous)),
+            Self::Move(mut positions) => {
+                for position in &mut positions {
+                    position.swap(items);
+                }
+                Self::Move(positions)
+            }
+            Self::RestoreErased(removed) => Self::RemoveErased(erase::restore(items, removed)),
+            Self::RemoveErased(ids) => Self::RestoreErased(
+                ids.iter()
+                    .copied()
+                    .zip(erase::extract(items, &ids))
+                    .collect(),
+            ),
+            Self::RemoveStroke => {
+                let stroke = items
+                    .pop()
+                    .expect("a completed stroke is last in paint order");
+                debug_assert_eq!(stroke.kind, Pen);
+                Self::RestoreStroke(Box::new(stroke))
+            }
+            Self::RestoreStroke(stroke) => {
+                items.push(*stroke);
+                Self::RemoveStroke
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Engine {
     tool: Tool,
@@ -48,9 +94,11 @@ pub struct Engine {
     selected: Vec<usize>,
     drag: Option<Gesture>,
     editing: Option<Editing>,
-    undo: Vec<Vec<Item>>,
-    redo: Vec<Vec<Item>>,
+    undo: Vec<History>,
+    redo: Vec<History>,
     viewport: Point,
+    // A projection for this window only. Never enters scene snapshots or history.
+    preview_camera: Option<Camera>,
     changed: bool,
     auto_fit: bool,
 }
@@ -199,11 +247,14 @@ impl Engine {
         self.selected.clear();
     }
     fn remember(&mut self, before: Vec<Item>) {
+        self.record(History::Snapshot(before));
+    }
+    fn record(&mut self, change: History) {
         if self.undo.len() >= 80 {
             self.undo.remove(0);
         }
         self.changed = true;
-        self.undo.push(before);
+        self.undo.push(change);
         self.redo.clear();
     }
     fn change(&mut self, scene: &mut Scene, edit: impl FnOnce(&mut Self, &mut Vec<Item>)) {
@@ -225,7 +276,7 @@ impl Engine {
         };
         if let Some(previous) = from.pop() {
             self.changed = true;
-            to.push(std::mem::replace(&mut scene.items, previous));
+            to.push(previous.apply(&mut scene.items));
             self.selected.clear();
         }
     }
@@ -344,11 +395,7 @@ impl Engine {
         if self.snap && matches!(tool, Draw(k) if k!=Pen) {
             p = snap(p);
         }
-        let before = if matches!(tool, Hand | Laser | Lasso) {
-            Vec::new()
-        } else {
-            scene.items.clone()
-        };
+        let mut before = Vec::new();
         let action = match tool {
             Laser | Lasso => {
                 self.trace = vec![p];
@@ -357,7 +404,7 @@ impl Engine {
                     Action::Laser
                 } else {
                     self.selected.clear();
-                    Action::Lasso
+                    Action::Lasso(Vec::new())
                 }
             }
             Bucket => {
@@ -365,6 +412,7 @@ impl Engine {
                     && scene.items[id].kind.closed()
                     && !scene.items[id].locked
                 {
+                    before = scene.items.clone();
                     let item = &mut scene.items[id];
                     item.filled = self.brush.filled;
                     item.background = self.brush.background;
@@ -377,15 +425,19 @@ impl Engine {
             }
             Hand => Action::Pan(PanDrag::new(scene, self.viewport)),
             Eraser => {
+                let mut erasure = erase::Erasure::default();
                 self.selected.clear();
                 if let Some(i) = scene.hit(p)
                     && !scene.items[i].locked
                 {
-                    scene.items.remove(i);
+                    erasure.remove(scene, &[i]);
                 }
-                Action::Erase
+                Action::Erase(erasure)
             }
             Draw(kind) => {
+                if kind != Pen {
+                    before = scene.items.clone();
+                }
                 let i = scene.items.len();
                 let mut item = Item::new(kind, p, p);
                 item.copy_paint(&self.brush);
@@ -425,6 +477,7 @@ impl Engine {
                 });
                 if let Some((_, k, insert)) = endpoint {
                     let id = self.selected[0];
+                    before = scene.items.clone();
                     if clicks >= 2 && !insert && k > 0 && k + 1 < scene.items[id].points.len() {
                         scene.items[id].points.remove(k);
                         scene.resolve();
@@ -433,10 +486,12 @@ impl Engine {
                     }
                     Action::Endpoint(id, k, insert)
                 } else if turn.is_some() {
+                    before = scene.items.clone();
                     let pivot = center(self.selection(scene).unwrap());
                     let [x, y] = sub(p, pivot);
                     Action::Rotate(pivot, y.atan2(x))
                 } else if let Some((rect, corner)) = handle {
+                    before = scene.items.clone();
                     Action::Resize(rect, corner)
                 } else if let Some(i) = scene.hit(p) {
                     if scene.items[i].locked {
@@ -444,7 +499,7 @@ impl Engine {
                         return;
                     }
                     if clicks == 2 && scene.items[i].kind.accepts_text() {
-                        self.begin_text(i, before);
+                        self.begin_text(i, scene.items.clone());
                         return;
                     }
                     if shift {
@@ -463,15 +518,14 @@ impl Engine {
                         return;
                     }
                     self.brush = scene.items[i].brush();
-                    Action::Move
+                    Action::Move(None)
                 } else {
-                    self.selected.clear();
                     if clicks == 2 {
                         self.set_tool(Draw(Text));
                         self.begin(scene, screen, 1, shift);
                         return;
                     }
-                    Action::Marquee
+                    Action::Marquee(select::Marquee::begin(&mut self.selected, shift))
                 }
             }
         };
@@ -496,48 +550,30 @@ impl Engine {
             p = snap(p);
         }
         match g.action {
-            Action::Lasso | Action::Laser => {
+            Action::Lasso(_) | Action::Laser => {
                 if length(sub(p, g.last)) * scene.zoom < 1.5 {
                     return;
                 }
                 self.trace.push(p);
-                if matches!(g.action, Action::Lasso) {
-                    self.selected = scene
-                        .items
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(id, i)| {
-                            (!i.locked && inside(&self.trace, center(i.extent()))).then_some(id)
-                        })
-                        .collect();
-                    scene.expand(&mut self.selected);
+                if let Action::Lasso(points) = &mut g.action {
+                    select::extend_lasso(points, scene, [g.start, g.last, p], &mut self.selected);
                 }
                 g.last = p;
                 return;
             }
             Action::Pan(ref mut pan) => scene.pan = pan.motion(scene.pan, delta),
-            Action::Marquee => {
-                if length(sub(g.start, p)) * scene.zoom < 3. {
-                    self.selected.clear();
-                    g.last = g.start;
+            Action::Marquee(ref mut area) => {
+                if p == g.last {
                     return;
                 }
-                let rect = bounds([g.start, p]);
-                self.selected = scene
-                    .items
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, item)| {
-                        if item.locked {
-                            return None;
-                        }
-                        corners(item.extent())
-                            .iter()
-                            .all(|&v| contains(rect, v, 0.))
-                            .then_some(i)
-                    })
-                    .collect();
-                scene.expand(&mut self.selected);
+                let moved = length(sub(g.start, p)) * scene.zoom >= 3.;
+                area.update(
+                    scene,
+                    moved.then(|| bounds([g.start, p])),
+                    &mut self.selected,
+                );
+                g.last = if moved { p } else { g.start };
+                return;
             }
             Action::Endpoint(i, k, insert) => {
                 if insert && scene.items[i].points.len() == g.before[i].points.len() {
@@ -576,32 +612,15 @@ impl Engine {
                     }
                 }
             }
-            Action::Move => {
-                let mut delta = sub(p, g.start);
-                if shift {
-                    delta[usize::from(delta[0].abs() >= delta[1].abs())] = 0.;
+            Action::Move(ref mut movement) => {
+                if movement.is_none() && (p == g.start || self.selected.is_empty()) {
+                    return;
                 }
-                if self.snap
-                    && let Some(&id) = self.selected.first()
-                {
-                    let [x, y, _, _] = g.before[id].extent();
-                    delta = sub(snap(add([x, y], delta)), [x, y]);
-                }
-                if self.guides && !self.selected.is_empty() {
-                    self.guide =
-                        arrangement::magnet(&g.before, &self.selected, &mut delta, scene.zoom);
-                }
-                for &i in &self.selected {
-                    if self.selected.len() == 1
-                        && scene.items[i].kind == Arrow
-                        && length(sub(p, g.start)) * scene.zoom > 3.
-                    {
-                        scene.items[i].links = [None; 2];
-                    }
-                    for (v, old) in scene.items[i].points.iter_mut().zip(&g.before[i].points) {
-                        *v = add(*old, delta);
-                    }
-                }
+                let motion = movement.get_or_insert_with(|| {
+                    select::Movement::begin(scene, &self.selected, self.snap, self.guides)
+                });
+                self.guide = motion.update(scene, sub(p, g.start), shift);
+                return;
             }
             Action::Resize(rect, k) => {
                 let origin = corners(rect)[(k + 2) % 4];
@@ -623,41 +642,52 @@ impl Engine {
                     item.font = (g.before[i].font * x.min(y)).clamp(4., 256.);
                 }
             }
+            Action::Paint(Pen) => {
+                if p == g.last {
+                    return;
+                }
+                // Keep one live tip even below the sampling distance. Once
+                // it travels a screen point, retain it and begin a new tip.
+                let points = &mut scene.items.last_mut().unwrap().points;
+                let tip = points.len() - 1;
+                if length(sub(points[tip], points[tip - 1])) * scene.zoom >= 1. {
+                    points.push(p);
+                } else if tip > 1 && p == points[tip - 1] {
+                    points.pop();
+                } else {
+                    points[tip] = p;
+                }
+                g.last = p;
+                return;
+            }
             Action::Paint(kind) => {
                 let item = scene.items.last_mut().unwrap();
-                if kind == Pen {
-                    if length(sub(p, g.last)) * scene.zoom > 1. {
-                        item.points.push(p);
-                    } else {
-                        return;
-                    }
+                let [x, y] = sub(p, g.start);
+                item.points[1] = if shift && kind.closed() {
+                    let size = x.abs().max(y.abs());
+                    add(g.start, [size.copysign(x), size.copysign(y)])
+                } else if shift {
+                    let step = std::f32::consts::FRAC_PI_4;
+                    let angle = (y.atan2(x) / step).round() * step;
+                    add(g.start, scale([angle.cos(), angle.sin()], x.hypot(y)))
                 } else {
-                    let [x, y] = sub(p, g.start);
-                    item.points[1] = if shift && kind.closed() {
-                        let size = x.abs().max(y.abs());
-                        add(g.start, [size.copysign(x), size.copysign(y)])
-                    } else if shift {
-                        let step = std::f32::consts::FRAC_PI_4;
-                        let angle = (y.atan2(x) / step).round() * step;
-                        add(g.start, scale([angle.cos(), angle.sin()], x.hypot(y)))
-                    } else {
-                        p
-                    };
-                }
+                    p
+                };
             }
-            Action::Erase => {
-                let steps = (length(sub(p, g.last)) * scene.zoom / 5.)
-                    .ceil()
-                    .clamp(1., 256.) as usize;
-                scene.items.retain(|item| {
-                    item.locked
-                        || !(1..=steps).any(|j| {
-                            item.hit(
-                                add(g.last, scale(sub(p, g.last), j as f32 / steps as f32)),
-                                5. / scene.zoom,
-                            )
-                        })
-                });
+            Action::Erase(ref mut erasure) => {
+                if p != g.last {
+                    let pad = 5. / scene.zoom;
+                    let hits: Vec<_> = scene
+                        .items
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, item)| !item.locked && item.hit_segment(g.last, p, pad))
+                        .map(|(i, _)| i)
+                        .collect();
+                    erasure.remove(scene, &hits);
+                    g.last = p;
+                }
+                return;
             }
         }
         if matches!(g.action, Action::Paint(Arrow)) {
@@ -665,15 +695,24 @@ impl Engine {
             let end = scene.items[i].points[1];
             scene.bind(i, 1, end);
         }
-        if !matches!(g.action, Action::Pan(_) | Action::Marquee) {
+        if !matches!(g.action, Action::Pan(_)) {
             scene.resolve();
         }
         g.last = p;
     }
+    fn finish_change(&mut self, scene: &mut Scene, change: Option<History>, cancel: bool) {
+        if let Some(change) = change {
+            if cancel {
+                change.apply(&mut scene.items);
+            } else {
+                self.record(change);
+            }
+        }
+    }
     pub fn end(&mut self, scene: &mut Scene, cancel: bool) {
         let Some(g) = self.drag.take() else { return };
         self.guide = [None; 2];
-        if matches!(g.action, Action::Lasso | Action::Laser) {
+        if matches!(g.action, Action::Lasso(_) | Action::Laser) {
             if matches!(g.action, Action::Laser) && !cancel {
                 self.laser_end = Some(std::time::Instant::now());
             } else {
@@ -692,6 +731,33 @@ impl Engine {
             }
             return;
         }
+        if let Action::Marquee(area) = g.action {
+            if cancel {
+                self.selected = area.previous;
+            }
+            return;
+        }
+        if let Action::Erase(erasure) = g.action {
+            self.finish_change(scene, erasure.finish(), cancel);
+            return;
+        }
+        if let Action::Move(movement) = g.action {
+            let change = movement.and_then(|m| m.finish(scene));
+            self.finish_change(scene, change, cancel);
+            if cancel {
+                self.selected.clear();
+            }
+            return;
+        }
+        if matches!(g.action, Action::Paint(Pen)) {
+            self.selected.clear();
+            if cancel {
+                scene.items.pop();
+            } else {
+                self.record(History::RemoveStroke);
+            }
+            return;
+        }
         if cancel {
             scene.items = g.before;
             self.selected.clear();
@@ -699,36 +765,29 @@ impl Engine {
         }
         if let Action::Paint(kind) = g.action {
             let item = scene.items.last_mut().unwrap();
-            if kind == Pen {
-                if item.points.len() == 2 {
-                    item.points[1][0] += 0.5;
+            if length(sub(item.points[1], item.points[0])) * scene.zoom < 3. {
+                if matches!(kind, Rectangle | Diamond | Ellipse | Frame) {
+                    scene.items = g.before;
+                    self.selected.clear();
+                    return;
                 }
+                let size = if kind == Sticky {
+                    [170., 170.]
+                } else {
+                    [112., 0.]
+                };
+                item.points[1] = add(item.points[0], scale(size, 1. / scene.zoom));
+            }
+            if self.pin_tool {
                 self.selected.clear();
             } else {
-                if length(sub(item.points[1], item.points[0])) * scene.zoom < 3. {
-                    if matches!(kind, Rectangle | Diamond | Ellipse | Frame) {
-                        scene.items = g.before;
-                        self.selected.clear();
-                        return;
-                    }
-                    let size = if kind == Sticky {
-                        [170., 170.]
-                    } else {
-                        [112., 0.]
-                    };
-                    item.points[1] = add(item.points[0], scale(size, 1. / scene.zoom));
-                }
-                if self.pin_tool {
-                    self.selected.clear();
-                } else {
-                    self.tool = Select;
-                }
+                self.tool = Select;
             }
         }
         if matches!(g.action, Action::Paint(Frame)) {
             scene.capture_frame();
         }
-        if !matches!(g.action, Action::Marquee) && scene.items != g.before {
+        if scene.items != g.before {
             scene.resolve();
         }
         if scene.items != g.before {
@@ -774,7 +833,8 @@ impl Engine {
     }
     pub fn marquee(&self) -> Option<[Point; 2]> {
         self.drag.as_ref().and_then(|g| {
-            (matches!(g.action, Action::Marquee) && g.last != g.start).then_some([g.start, g.last])
+            (matches!(g.action, Action::Marquee(_)) && g.last != g.start)
+                .then_some([g.start, g.last])
         })
     }
     pub fn take_change(&mut self, view_changed: bool) -> bool {
@@ -801,7 +861,7 @@ impl Engine {
             .map(|(n, &p)| (p, n, false))
             .collect();
         for (n, w) in item.points.windows(2).enumerate() {
-            if length(sub(w[0], w[1])) * scene.zoom > 40. {
+            if length(sub(w[0], w[1])) * self.camera(scene).zoom > 40. {
                 let mid = if item.style.route == Route::Curve && item.points.len() == 2 {
                     let curve = item.route_points();
                     curve[curve.len() / 2]
@@ -818,7 +878,7 @@ impl Engine {
             return None;
         }
         let [l, t, r, _] = self.selection(scene)?;
-        Some([(l + r) * 0.5, t - 26. / scene.zoom])
+        Some([(l + r) * 0.5, t - 26. / self.camera(scene).zoom])
     }
     pub fn grouped(&self, scene: &Scene) -> bool {
         self.selected

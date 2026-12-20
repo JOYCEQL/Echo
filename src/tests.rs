@@ -178,7 +178,7 @@ fn markdown_drop_is_read_only_and_never_creates_a_page_or_copies_images() {
     assert!(rt.find("editor-surface").is_none());
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("只读样稿") && e.visible[3] > 0.));
     let start = std::time::Instant::now();
-    while !rt.state.pending_images.borrow().is_empty() {
+    while rt.state.images_loading() {
         assert!(start.elapsed() < std::time::Duration::from_secs(5), "image decode never settled");
         std::thread::sleep(std::time::Duration::from_millis(10));
         rt.frame(0.02);
@@ -207,6 +207,246 @@ fn markdown_drop_is_read_only_and_never_creates_a_page_or_copies_images() {
 }
 
 #[test]
+fn switching_pages_restores_scroll_selection_and_per_document_undo() {
+    use crate::doc_core::{DocBlockKind, DocDocument, DocPos};
+    for stacked in [false, true] {
+        let f = Fixture::new();
+        let mut state = State::from_root(f.0.clone());
+        state.pane_widths.stacked = stacked;
+        if stacked {
+            state.language = crate::i18n::Language::English;
+            state.sidebar_material.mode = crate::material::LookMode::Dark;
+        } else {
+            state.sidebar_material.mode = crate::material::LookMode::Light;
+        }
+        let other = state.create_doc_note("工作", None);
+        let main = state.create_doc_note("工作", None);
+        let mut doc = DocDocument::empty();
+        doc.blocks.clear();
+        for i in 0..240 {
+            let row = doc.new_block(DocBlockKind::Text, format!("正文第{i}段"));
+            doc.blocks.push(row);
+        }
+        let row = doc.blocks[18].id;
+        state.note_mut().unwrap().doc = Some(doc.clone());
+        state.editor.active.load(&main, doc, true);
+        state.save();
+        let mut rt = runtime(state, (1000., 736.));
+        rt.update(|s, tx| {
+            s.editor.active.core.set_head(DocPos::new(row, "正文".len()), false);
+            tx.scroll_to_instant(s.scroll_key(), 0., 490.);
+        });
+        rt.frame(0.1);
+        type_text(&mut rt, "新增");
+        rt.key(KeyEvent { key: Key::Left, mods: Mods { shift: true, ..Default::default() } });
+        rt.frame(0.1);
+        let selection = rt.state.editor.active.core.sel;
+        let offset = rt.state.scroll_pos.get().offset;
+        assert_eq!(rt.state.editor.active.core.selected_text(), "增");
+        assert!(offset[1] > 300.);
+        let switch = |rt: &mut Runtime<State>, id: &str| {
+            rt.update(|s, tx| { s.select_note(id); tx.animated(); });
+            rt.frame(0.016);
+            assert_eq!(rt.state.current, id);
+        };
+        switch(&mut rt, &other);
+        assert_eq!(rt.state.scroll_pos.get().offset, [0., 0.]);
+        assert!(!rt.state.editor.active.core.can_undo());
+        assert_eq!(rt.state.editor.active.core.sel.head.block, crate::doc_core::TITLE_ID);
+        press(&mut rt, Key::Enter);
+        type_text(&mut rt, "另一篇");
+        switch(&mut rt, &main);
+        assert_eq!(rt.state.scroll_pos.get().offset, offset, "first frame, stacked={stacked}");
+        assert_eq!(rt.state.editor.active.core.sel, selection);
+        for _ in 0..12 {
+            rt.frame(0.05);
+            assert_eq!(rt.state.scroll_pos.get().offset, offset);
+        }
+        assert!(rt.state.editor.active.core.can_undo());
+        command(&mut rt, 'z', false);
+        assert_eq!(rt.state.editor.active.core.text_of(row).unwrap().text, "正文第18段");
+        switch(&mut rt, "sample-0");
+        switch(&mut rt, &main);
+        command(&mut rt, 'z', true);
+        assert_eq!(rt.state.editor.active.core.text_of(row).unwrap().text, "正文新增第18段");
+        switch(&mut rt, &other);
+        assert_eq!(rt.state.editor.active.core.doc.blocks[0].text.text, "另一篇");
+        command(&mut rt, 'z', false);
+        assert!(rt.state.editor.active.core.doc.blocks[0].text.is_empty());
+        rt.state.finish_edit();
+        let reopened = State::from_root(f.0.clone());
+        let saved = reopened.notes.iter().find(|note| note.id == main).unwrap();
+        assert_eq!(saved.doc.as_ref().unwrap().blocks[18].text.text, "正文新增第18段");
+    }
+}
+
+fn fixture_note_file(f: &Fixture, id: &str) -> PathBuf {
+    let index: serde_json::Value = serde_json::from_slice(&std::fs::read(f.0.join(".echo/index.json")).unwrap()).unwrap();
+    let entry = index["entries"].as_array().unwrap().iter().find(|e| e["id"] == id).unwrap();
+    f.0.join(entry["path"].as_str().unwrap())
+}
+
+#[test]
+fn reselecting_an_unchanged_page_keeps_its_editor_but_reloads_an_external_edit() {
+    let f = Fixture::new();
+    let mut state = State::from_root(f.0.clone());
+    let id = state.create_doc_note("工作", None);
+    let mut rt = runtime(state, (1000., 736.));
+    press(&mut rt, Key::Enter);
+    type_text(&mut rt, "旧文");
+    let selection = rt.state.editor.active.core.sel;
+    tap(&mut rt, &format!("note-{id}"));
+    assert_eq!(rt.state.editor.active.core.sel, selection);
+    assert!(rt.state.editor.active.core.can_undo());
+    let file = fixture_note_file(&f, &id);
+    let source = std::fs::read_to_string(&file).unwrap();
+    let changed = source.replace("旧文", "新文");
+    assert_ne!(source, changed);
+    assert_eq!(source.len(), changed.len());
+    std::fs::write(&file, &changed).unwrap();
+    tap(&mut rt, &format!("note-{id}"));
+    assert_eq!(rt.state.editor.active.core.doc.blocks[0].text.text, "新文");
+    assert!(!rt.state.editor.active.core.can_undo());
+    assert_eq!(std::fs::read_to_string(file).unwrap(), changed);
+}
+
+#[test]
+fn failed_page_menu_navigation_never_trashes_the_open_page() {
+    for already_open in [false, true] {
+        let f = Fixture::new();
+        let mut state = State::from_root(f.0.clone());
+        let other = state.create_doc_note("工作", None);
+        let current = state.create_doc_note("工作", None);
+        let target = if already_open { &current } else { &other };
+        let mut rt = runtime(state, (1280., 943.));
+        rt.update(|s, tx| crate::navigation::page_menu(s, target, [380., 210.], None, tx));
+        rt.frame(0.3);
+        let path = fixture_note_file(&f, target);
+        std::fs::rename(&path, f.0.join("temporarily-missing.md")).unwrap();
+        let before = rt.state.notes.clone();
+        tap(&mut rt, "page-opt-trash");
+        assert_eq!(rt.state.current, current);
+        assert_eq!(rt.state.note().unwrap().notebook, "工作");
+        assert_eq!(rt.state.notes, before);
+        assert!(rt.state.message.is_some());
+    }
+}
+
+#[test]
+fn saved_scroll_survives_restart_and_rapid_switches_without_rewriting_other_pages() {
+    use crate::doc_core::{DocBlockKind, DocDocument};
+    let mut doc = DocDocument::empty();
+    for _ in 0..180 {
+        let block = doc.new_block(DocBlockKind::Text, "已保存的阅读位置");
+        doc.blocks.push(block);
+    }
+    let (f, mut rt) = layout_test_runtime(doc, (1420., 1046.));
+    let id = rt.state.current.clone();
+    rt.update(|s, tx| tx.scroll_to_instant(s.scroll_key(), 0., 1350.));
+    rt.frame(0.1);
+    command(&mut rt, 's', false);
+    assert_eq!(rt.state.note().unwrap().pan[1], 1350.);
+    drop(rt);
+    let state = State::from_root(f.0.clone());
+    assert_eq!(state.current, id);
+    let mut rt = runtime(state, (1420., 1046.));
+    assert_eq!(rt.state.scroll_pos.get().offset[1], 1350.);
+    let path = fixture_note_file(&f, &id);
+    let contents = std::fs::read(&path).unwrap();
+    rt.update(|s, tx| { s.create_doc_note("工作", None); tx.instant(); });
+    rt.frame(0.016);
+    let other = rt.state.current.clone();
+    rt.update(|s, _| assert!(s.select_note(&id)));
+    rt.frame(0.05);
+    assert_eq!(rt.state.scroll_pos.get().offset[1], 1350.);
+    rt.update(|s, tx| tx.scroll_to_instant(s.scroll_key(), 0., 950.));
+    rt.frame(0.05);
+    assert_eq!(rt.state.scroll_pos.get().offset[1], 950.);
+    rt.update(|s, _| {
+        assert!(s.select_note(&other));
+        assert!(s.select_note("sample-0"));
+        assert!(s.select_note(&id));
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.scroll_pos.get().offset[1], 950.);
+    rt.update(|s, _| assert!(s.select_note(&other)));
+    rt.frame(0.016);
+    assert_eq!(rt.state.scroll_pos.get().offset[1], 0.);
+    rt.state.save();
+    assert_eq!(std::fs::read(&path).unwrap(), contents, "switching is not an edit");
+}
+
+#[test]
+fn an_external_change_invalidates_a_parked_documents_undo() {
+    let f = Fixture::new();
+    let mut state = State::from_root(f.0.clone());
+    let id = state.create_doc_note("工作", None);
+    let mut rt = runtime(state, (1280., 800.));
+    press(&mut rt, Key::Enter);
+    type_text(&mut rt, "本地正文");
+    rt.update(|s, _| assert!(s.select_note("sample-0")));
+    rt.frame(0.016);
+    let file = fixture_note_file(&f, &id);
+    let source = std::fs::read_to_string(&file).unwrap();
+    let changed = source.replace("本地正文", "外部正文");
+    assert_ne!(source, changed);
+    std::fs::write(&file, &changed).unwrap();
+    rt.update(|s, _| assert!(s.select_note(&id)));
+    rt.frame(0.016);
+    assert_eq!(rt.state.editor.active.core.doc.blocks[0].text.text, "外部正文");
+    assert!(!rt.state.editor.active.core.can_undo());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), changed);
+}
+
+#[test]
+fn workspace_scroll_survives_reader_and_settings() {
+    use crate::doc_core::{DocBlockKind, DocDocument};
+    let files = tempfile::tempdir().unwrap();
+    let source = files.path().join("临时阅读.md");
+    std::fs::write(&source, "# 外部文件\n\n段落\n\n".repeat(50)).unwrap();
+    for stacked in [false, true] {
+        let mut doc = DocDocument::empty();
+        for i in 0..80 {
+            let block = doc.new_block(DocBlockKind::Text, format!("原笔记第 {i} 段"));
+            doc.blocks.push(block);
+        }
+        let (_fixture, mut rt) = layout_test_runtime(doc, (1000., 736.));
+        rt.update(|s, tx| {
+            s.pane_widths.stacked = stacked;
+            s.book_order.extend((0..30).map(|i| format!("extra-{i}")));
+            tx.instant();
+        });
+        rt.frame(0.1);
+        for (reader, offset) in [(true, 650.), (false, 370.)] {
+            rt.update(|s, tx| {
+                tx.scroll_to_instant(s.scroll_key(), 0., offset);
+                tx.scroll_to_instant("notebook-scroll", 0., 180.);
+            });
+            rt.frame(0.1);
+            let positions = |rt: &Runtime<State>| (rt.state.scroll_pos.get().offset[1], rect(rt, "book-0")[1]);
+            let before = positions(&rt);
+            assert_eq!(before.0, offset);
+            assert!(before.1 < 0.);
+            if reader {
+                rt.drop_files(vec![source.clone()], Some((760., 350.)));
+                rt.frame(0.1);
+                rt.wheel(760., 350., -280.);
+                rt.frame(0.5);
+                assert!(rect(&rt, "reader-page")[1] < 0.);
+                press(&mut rt, Key::Escape);
+            } else {
+                tap(&mut rt, "settings");
+                tap(&mut rt, "settings-back");
+            }
+            for _ in 0..12 {
+                assert_eq!(positions(&rt), before, "reader={reader}, stacked={stacked}");
+                rt.frame(0.05);
+            }
+        }
+    }
+}
+
+#[test]
 fn markdown_drop_can_page_through_files_and_keeps_the_reader_on_failure() {
     let f = Fixture::new();
     let files = tempfile::tempdir().unwrap();
@@ -224,15 +464,18 @@ fn markdown_drop_can_page_through_files_and_keeps_the_reader_on_failure() {
     assert!(shown(&rt, "First"));
     rt.wheel(600., 320., -500.);
     rt.frame(0.5);
-    assert!(rect(&rt, "reader-page")[1] < 0.);
+    let position = rect(&rt, "reader-page")[1];
+    assert!(position < 0.);
     tap(&mut rt, "reader-next");
     assert!(shown(&rt, "Second"));
     tap(&mut rt, "reader-previous");
-    assert!(shown(&rt, "First"));
+    assert!(shown(&rt, "one.md"));
+    assert_eq!(rect(&rt, "reader-page")[1], position);
     rt.drop_files(vec![b.clone(), files.path().join("missing.md")], at);
     rt.frame(0.1);
     assert!(rt.state.message.as_deref().is_some_and(|s| s.contains("missing.md")));
-    assert!(shown(&rt, "First"));
+    assert!(shown(&rt, "one.md"));
+    assert_eq!(rect(&rt, "reader-page")[1], position);
     rt.drop_files(vec![b], at);
     rt.frame(0.1);
     assert!(shown(&rt, "Second"));
@@ -270,6 +513,21 @@ fn markdown_drop_mixed_with_excalidraw_only_imports_the_whiteboard() {
 
 #[path = "performance_audit.rs"]
 mod performance_audit;
+
+#[path = "reader_tests.rs"]
+mod reader_tests;
+#[path = "idle_tests.rs"]
+mod idle_tests;
+#[path = "startup_tests.rs"]
+mod startup_tests;
+
+#[path = "board_tests.rs"]
+mod board_tests;
+
+#[path = "library/search_tests.rs"]
+mod search_tests;
+#[path = "library/space_tests.rs"]
+mod space_tests;
 
 fn choose_new_page(rt: &mut Runtime<State>, mode: WorkspaceMode) {
     rt.frame(0.02);
@@ -343,25 +601,25 @@ fn structured_interaction_colours_follow_theme_and_do_not_persist_command_marks(
         rt.frame(0.5);
         let elements = rt.elements();
         let caret = elements.iter().find(|e| e.key.as_deref() == Some("doc-caret")).unwrap();
-        assert_eq!(caret.fill, crate::ui::c(crate::ui::accent(&rt.state)));
+        assert_eq!(caret.fill, crate::ui::c(crate::doc_style::accent(&rt.state)));
         let selected = elements.iter().find(|e| e.key.as_deref() == Some("slash-item-text")).unwrap();
-        assert_eq!(selected.fill, crate::ui::c(crate::ui::accent_soft(&rt.state)));
+        assert_eq!(selected.fill, crate::ui::c(crate::doc_style::soft(&rt.state)));
         let id = rt.state.editor.active.core.sel.head.block;
         let meta = rt.state.editor.active.text_layout(id).unwrap();
-        assert!(meta.spans.iter().any(|span| span.color == Some(crate::ui::c(crate::ui::accent(&rt.state)))));
+        assert!(meta.spans.iter().any(|span| span.color == Some(crate::ui::c(crate::doc_style::accent(&rt.state)))));
         assert!(rt.state.editor.active.core.text_of(id).unwrap().runs.iter().all(|r| r.marks.color.is_none()));
         let before = rt.state.editor.active.core.doc.clone();
-        let old_accent = crate::ui::accent(&rt.state);
+        let old_accent = crate::doc_style::accent(&rt.state);
         rt.update(|s, tx| {
             s.set_look_mode(if theme.is_dark() { crate::material::LookMode::Light } else { crate::material::LookMode::Dark });
             tx.instant();
         });
         rt.frame(0.5);
-        assert_ne!(old_accent, crate::ui::accent(&rt.state));
+        assert_ne!(old_accent, crate::doc_style::accent(&rt.state));
         assert_eq!(rt.elements().iter().find(|e| e.key.as_deref() == Some("slash-item-text")).unwrap().fill,
-            crate::ui::c(crate::ui::accent_soft(&rt.state)));
+            crate::ui::c(crate::doc_style::soft(&rt.state)));
         assert!(rt.state.editor.active.text_layout(id).unwrap().spans.iter()
-            .any(|sp| sp.color == Some(crate::ui::c(crate::ui::accent(&rt.state)))));
+            .any(|sp| sp.color == Some(crate::ui::c(crate::doc_style::accent(&rt.state)))));
         assert_eq!(before, rt.state.editor.active.core.doc, "appearance must not rewrite document content");
         press(&mut rt, Key::Escape);
         rt.frame(0.5);
@@ -426,7 +684,7 @@ fn document_tree_selection_and_hover_follow_nested_widths() {
     rt.set_system_reduced_motion(true);
     let mut widths = Vec::new();
     for id in [&parent, &child, &grandchild] {
-        rt.update(|s, _| s.select_note(id));
+        rt.update(|s, _| assert!(s.select_note(id)));
         rt.frame(1.);
         let row = rect(&rt, &format!("note-{id}"));
         assert_navigation_selected(&rt, &format!("note-{id}"));
@@ -648,7 +906,7 @@ fn document_drag_across_table_scrolls_and_copies_in_both_directions() {
         rt.frame(0.016);
         let cell_key = format!("doc-cell-box-{id}-1-1");
         let cell = rt.elements().into_iter().find(|e| e.key.as_ref() == Some(&cell_key)).unwrap();
-        assert_eq!(cell.fill, crate::ui::c(crate::ui::accent_soft(&rt.state)));
+        assert_eq!(cell.fill, crate::ui::c(crate::doc_style::soft(&rt.state)));
         let first_head = rt.state.editor.active.core.sel.head;
         for _ in 0..48 { rt.frame(1. / 60.); }
         let moved = rt.state.scroll_pos.get().offset[1] - original;
@@ -726,11 +984,11 @@ fn document_outline_visibility_follows_each_document_and_survives_restart() {
     tap(&mut rt, "doc-outline-toggle");
     assert!(rt.state.document_outline_visible());
     assert_eq!(rt.state.store.load_note(&a).unwrap(), before, "outline is view state, not document content");
-    rt.update(|s, _| s.select_note(&b));
+    rt.update(|s, _| assert!(s.select_note(&b)));
     assert!(!rt.state.document_outline_visible(), "new documents do not inherit another document's outline");
     tap(&mut rt, "doc-outline-toggle");
     assert!(rt.state.document_outline_visible());
-    rt.update(|s, _| s.select_note(&a));
+    rt.update(|s, _| assert!(s.select_note(&a)));
     assert!(rt.state.document_outline_visible());
     tap(&mut rt, "doc-outline-toggle");
     assert!(!rt.state.document_outline_visible());
@@ -929,6 +1187,116 @@ fn file_library_transfer_preserves_order_and_preferences() {
     assert_eq!(store.load().unwrap(), notes);
     assert_eq!(store.preference("ui_language").as_deref(), Some("en"));
     assert!(!target.0.join("echo.sqlite3").exists());
+}
+
+#[test]
+fn autosave_status_tracks_the_writer_and_clears_only_its_own_alert() {
+    for english in [false, true] {
+        for dark in [false, true] {
+            let f = Fixture::new();
+            let mut s = State::from_root(f.0.clone());
+            s.language = if english { crate::i18n::Language::English } else { crate::i18n::Language::Chinese };
+            s.sidebar_material.mode = if dark { crate::material::LookMode::Dark } else { crate::material::LookMode::Light };
+            let id = s.create_doc_note("工作", None);
+            let path = fixture_note_file(&f, &id);
+            let mut rt = runtime(s, (1000., 736.));
+            press(&mut rt, Key::Enter);
+            type_text(&mut rt, "正在写");
+            let past = std::time::Instant::now() - std::time::Duration::from_secs(3);
+            rt.state.pending_document_save = Some((past, past));
+            rt.frame(0.01);
+            assert!(rt.state.store.saving());
+            assert!(rt.state.pending_document_save.is_none());
+            let status = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("save-status")).unwrap();
+            assert_eq!(status.label.as_deref(), Some(rt.state.tr("正在保存…")));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while rt.state.store.saving() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                rt.frame(0.01);
+            }
+            assert!(!rt.state.store.saving());
+            assert!(rt.find("save-status").is_none());
+            let original = std::fs::read(&path).unwrap();
+            type_text(&mut rt, "发生冲突");
+            std::fs::write(&path, "外部更改").unwrap();
+            command(&mut rt, 's', false);
+            assert!(rt.state.document_save_failed);
+            let alert = rt.state.message.as_deref().unwrap();
+            assert!(alert.contains(if english { "before closing" } else { "关闭前" }), "{alert}");
+            assert!(!alert.contains(f.0.to_str().unwrap()));
+            for key in ["message", "message-close", "save-status"] {
+                let [x, y, w, h] = rect(&rt, key);
+                assert!(x >= 0. && y >= 0. && x + w <= 1000. && y + h <= 736., "{key} in window");
+            }
+            if dark {
+                rt.state.message = Some("其他提示".into());
+            }
+            std::fs::write(&path, original).unwrap();
+            command(&mut rt, 's', false);
+            assert!(!rt.state.document_save_failed);
+            assert!(rt.find("save-status").is_none());
+            assert_eq!(rt.state.message.as_deref(), dark.then_some("其他提示"));
+            assert_eq!(rt.state.store.load_note(&id).unwrap().doc, rt.state.note().unwrap().doc);
+        }
+    }
+}
+
+#[test]
+fn autosave_conflict_stays_with_the_editor_when_a_preference_waits_for_the_writer() {
+    for poll_first in [false, true] {
+        let f = Fixture::new();
+        let mut s = State::from_root(f.0.clone());
+        let other = s.create_doc_note("工作", None);
+        let id = s.create_doc_note("工作", None);
+        let path = fixture_note_file(&f, &id);
+        let original = std::fs::read(&path).unwrap();
+        let mut rt = runtime(s, (1000., 736.));
+        press(&mut rt, Key::Enter);
+        type_text(&mut rt, "写了一半");
+        let local = rt.state.note().unwrap().doc.clone();
+        std::fs::write(&path, "外部改动").unwrap();
+        assert!(rt.state.start_document_save());
+        // A preference can need the same writer before Rune polls completion.
+        rt.state.toggle_sidebar();
+        assert!(rt.state.message.is_some());
+        if poll_first {
+            rt.frame(0.02);
+            assert!(rt.state.document_save_failed);
+            assert!(rt.state.document_save_deadline().is_none());
+        }
+        assert!(!rt.state.select_note(&other));
+        assert_eq!(rt.state.current, id);
+        assert!(rt.state.document_save_failed);
+        assert_eq!(rt.state.note().unwrap().doc, local);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "外部改动");
+        std::fs::write(&path, original).unwrap();
+        assert!(rt.state.select_note(&other));
+        assert_eq!(rt.state.store.load_note(&id).unwrap().doc, local);
+    }
+}
+
+#[test]
+fn autosave_conflict_does_not_consume_library_undo_or_discard_local_text() {
+    let f = Fixture::new();
+    let mut s = State::from_root(f.0.clone());
+    let id = s.create_doc_note("工作", None);
+    let path = fixture_note_file(&f, &id);
+    let original = std::fs::read(&path).unwrap();
+    s.remember();
+    let depth = s.undo.len();
+    s.editor.active.core.insert_text("冲突时保留本地输入");
+    crate::doc_editor::sync_to_state(&mut s);
+    let local = s.note().unwrap().doc.clone();
+    std::fs::write(&path, "外部改动").unwrap();
+    s.undo(false);
+    assert!(s.document_save_failed);
+    assert_eq!(s.undo.len(), depth);
+    assert_eq!(s.note().unwrap().doc, local);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "外部改动");
+    std::fs::write(&path, original).unwrap();
+    s.finish_edit();
+    assert!(!s.document_save_failed);
+    assert_eq!(s.store.load_note(&id).unwrap().doc, local);
 }
 
 #[test]
@@ -2624,6 +2992,49 @@ fn stacked_navigation_keeps_the_editor_and_remembers_each_layout_width() {
 }
 
 #[test]
+fn sidebar_folder_colour_follows_the_space_through_rename_and_drag() {
+    // A colour SVG has its own image in Rune's atlas. Compare the same image throughout the drag.
+    let image = |rt: &Runtime<State>, key: &str| {
+        let bounds = rect(rt, key);
+        assert_eq!(&bounds[2..], &[18., 18.]);
+        let icon = rt.instances.iter().find(|i| i.params[1] == rune::render::KIND_IMAGE && i.rect == bounds)
+            .unwrap_or_else(|| panic!("missing colour icon for {key}"));
+        (icon.params[0], icon.uv)
+    };
+    for mode in [crate::material::LookMode::Light, crate::material::LookMode::Dark] {
+        let f = Fixture::new();
+        let mut state = State::from_root(f.0.clone());
+        state.sidebar_material.mode = mode;
+        let mut rt = runtime(state, (1280., 943.));
+        rt.frame(1.);
+        let icons: Vec<_> = (0..6).map(|i| image(&rt, &format!("book-icon-{i}"))).collect();
+        for (i, icon) in icons.iter().enumerate() {
+            assert!(!icons[..i].contains(icon));
+        }
+        rt.update(|s, tx| {
+            s.begin_rename(RenameTarget::Book(0));
+            s.name_input = rune::TextEdit::new("项目");
+            s.end_rename(true);
+            tx.instant();
+        });
+        rt.frame(0.1);
+        assert_eq!(rt.state.book_name(rt.state.book_at(0)), "项目");
+        assert_eq!(image(&rt, "book-icon-0"), icons[0]);
+        let (x, y) = rt.find("book-0").unwrap();
+        let target_y = y + crate::navigation::PAGE_ROW_PITCH + 8.;
+        rt.pointer_down(x, y);
+        rt.frame(0.01);
+        rt.pointer_move(x, target_y);
+        rt.frame(0.02);
+        assert_eq!(image(&rt, "drag-space-icon"), icons[0]);
+        rt.pointer_up(x, target_y);
+        rt.frame(0.5);
+        assert_eq!(image(&rt, "book-icon-1"), icons[0]);
+        assert_eq!(image(&rt, "book-icon-0"), icons[1]);
+    }
+}
+
+#[test]
 fn stacked_navigation_scrolls_folders_separately_and_accepts_drops() {
     let f = Fixture::new();
     let mut state = State::from_root(f.0.clone());
@@ -2676,7 +3087,8 @@ fn unified_sidebar_places_labels_next_to_icons_and_notes_in_the_second_column() 
             assert_eq!(rect(&rt, "book-1")[1] - space[1], 31.);
             assert_eq!(&icon[2..], &[18., 18.]);
             assert_eq!(name[0] - icon[0] - icon[2], 10.);
-            assert_eq!(crate::ui::nav_selection(&rt.state), crate::ui::c(0).alpha(0.072));
+            let selection = crate::ui::nav_selection(&rt.state);
+            assert!(selection.luminance() > 0.9 && selection.a > 0. && selection.a < 1.);
             let list = rect(&rt, "note-list");
             let center = |r: [f32; 4]| r[1] + r[3] * 0.5;
             assert!((center(icon) - center(name)).abs() < 1.);
@@ -3157,6 +3569,30 @@ fn native_window_material_follows_appearance_without_rewriting_saved_colors() {
     assert_ne!(palettes[0], palettes[1]);
 }
 
+fn assert_sidebar_gradient(rt: &Runtime<State>, bounds: [f32; 4]) {
+    assert_eq!(rect(rt, "sidebar-gradient"), bounds);
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("sidebar-gradient") && e.inert));
+    // Rune paints each pair of linear gradient stops as a separate gradient instance.
+    let segments: Vec<_> = rt.instances.iter()
+        .filter(|i| i.params[1] == rune::render::KIND_RADIAL && i.rect == bounds)
+        .collect();
+    assert!(segments.len() >= 2);
+    for segment in segments {
+        assert_ne!(segment.fill, segment.border);
+        for [red, _, blue, alpha] in [segment.fill, segment.border] {
+            assert!(red > blue && alpha > 0. && alpha < 1., "expected a warm translucent stop");
+        }
+    }
+}
+
+fn assert_neutral_dark_sidebar(rt: &Runtime<State>) {
+    assert!(rt.state.theme().is_dark());
+    assert_eq!(crate::ui::nav_selection(&rt.state), crate::ui::c(0xffffff).alpha(0.11));
+    assert!(!rt.elements().iter().any(|e| matches!(
+        e.key.as_deref(), Some("sidebar-gradient" | "sidebar-paper" | "window-glow")
+    )));
+}
+
 #[test]
 fn window_glow_stays_behind_translucent_sidebar_and_opaque_editor() {
     for mode in [WorkspaceMode::Document, WorkspaceMode::Whiteboard] {
@@ -3166,6 +3602,7 @@ fn window_glow_stays_behind_translucent_sidebar_and_opaque_editor() {
         let mut rt = runtime(state, (1280., 943.));
         let glow = rect(&rt, "window-glow");
         let editor = rect(&rt, "editor-surface");
+        assert_sidebar_gradient(&rt, [0., 0., editor[0], editor[3]]);
         assert_eq!(rect(&rt, "sidebar-paper"), [0., 0., editor[0], editor[3]]);
         assert!(glow[2] > editor[0] && glow[2] < 1280.);
         assert!(rt.instances.iter().any(|i| i.params[1] == rune::render::KIND_RADIAL));
@@ -3183,19 +3620,39 @@ fn window_glow_stays_behind_translucent_sidebar_and_opaque_editor() {
         rt.update(|s, tx| { s.pane_widths.documents = Some(440.); tx.instant(); });
         rt.frame(1.);
         assert_eq!(rect(&rt, "sidebar-paper")[2], rect(&rt, "editor-surface")[0]);
+        assert_sidebar_gradient(&rt, rect(&rt, "sidebar-paper"));
         tap(&mut rt, "toggle-sidebar");
         rt.frame(1.);
         assert_eq!(rect(&rt, "window-glow"), glow);
         assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("sidebar-paper") && e.visible[2] < 0.1));
+        assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("sidebar-gradient") && e.visible[2] < 0.1));
         rt.update(|s, tx| {
             s.set_look_mode(crate::material::LookMode::Dark);
             tx.instant();
         });
         rt.frame(1.);
-        assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("window-glow")));
-        assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("sidebar-paper")));
+        assert_neutral_dark_sidebar(&rt);
         let editor = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("editor-surface")).unwrap();
         assert_eq!(editor.fill, crate::ui::c(0x262625));
+        tap(&mut rt, "toggle-sidebar");
+        rt.frame(1.);
+        assert_neutral_dark_sidebar(&rt);
+        tap(&mut rt, "toggle-layout");
+        rt.frame(1.);
+        assert_neutral_dark_sidebar(&rt);
+        tap(&mut rt, "settings");
+        rt.frame(1.);
+        assert_neutral_dark_sidebar(&rt);
+        rt.update(|s, tx| {
+            s.set_look_mode(crate::material::LookMode::Auto);
+            tx.instant();
+        });
+        rt.set_system_dark(false);
+        rt.frame(1.);
+        assert_sidebar_gradient(&rt, rect(&rt, "settings-rail"));
+        rt.set_system_dark(true);
+        rt.frame(1.);
+        assert_neutral_dark_sidebar(&rt);
     }
 }
 
@@ -3564,6 +4021,50 @@ fn native_window_palette_is_independent_of_window_and_sidebar_size() {
 }
 
 #[test]
+fn document_blue_is_shared_with_temporary_reading_and_stays_out_of_boards() {
+    use crate::{doc_style, material::LookMode, ui::c};
+    let files = tempfile::tempdir().unwrap();
+    let source = files.path().join("preview.md");
+    std::fs::write(&source, "# Preview\n\n- [x] Read only").unwrap();
+    let fill = |rt: &Runtime<State>, key: &str| {
+        rt.elements().iter().find(|e| e.key.as_deref() == Some(key)).unwrap().fill
+    };
+    for mode in [LookMode::Light, LookMode::Dark] {
+        let f = Fixture::new();
+        let mut state = State::from_root(f.0.clone());
+        state.choose_mode(WorkspaceMode::Document);
+        state.sidebar_material.mode = mode;
+        let mut rt = runtime(state, (1280., 943.));
+        let accent = c(doc_style::accent(&rt.state));
+        let soft = c(doc_style::soft(&rt.state));
+        let create = fill(&rt, "editor-new-page");
+        assert!(accent.b > accent.g && accent.g > accent.r);
+        assert_eq!(create.a, 0.);
+        let import = rect(&rt, "editor-import-markdown");
+        let add = rect(&rt, "editor-new-page");
+        let more = rect(&rt, "doc-more");
+        assert_eq!(&import[1..], &add[1..]);
+        assert_eq!(&add[1..], &more[1..]);
+        assert_eq!(add[0] - import[0], more[0] - add[0]);
+        let rule = fill(&rt, "doc-toolbar-rule");
+        rt.drop_files(vec![source.clone()], Some((600., 320.)));
+        rt.frame(0.2);
+        assert_eq!(fill(&rt, "reader-mode"), soft);
+        assert_eq!(fill(&rt, "doc-toolbar-rule"), rule);
+        press(&mut rt, Key::Escape);
+        rt.frame(0.5);
+        assert_eq!(fill(&rt, "editor-new-page"), create);
+        rt.update(|s, tx| {
+            s.choose_mode(WorkspaceMode::Whiteboard);
+            tx.instant();
+        });
+        rt.frame(0.5);
+        assert!(rt.find("doc-toolbar-rule").is_none());
+        assert_eq!(fill(&rt, "editor-new-page").a, 0.);
+    }
+}
+
+#[test]
 fn appearance_accents_keep_contrast_in_both_modes() {
     use crate::ui::{accent, accent_soft, c, editor_colors, theme_ink};
     use crate::material::LookMode;
@@ -3581,6 +4082,10 @@ fn appearance_accents_keep_contrast_in_both_modes() {
         }
         assert!(contrast(a, c(accent_soft(&s))) >= 4.5, "selected menu text");
         assert!(contrast(c(theme_ink(s.theme())),c(accent_soft(&s))) >= 4.5);
+        let doc = crate::doc_style::colors(s.theme());
+        for surface in [doc.page, doc.raised, doc.inset, crate::doc_style::soft(&s)] {
+            assert!(contrast(c(crate::doc_style::accent(&s)), c(surface)) >= 4.5, "document accent on {surface:x}");
+        }
         let kit = crate::ui::kit(&s);
         assert_eq!(kit.c.border_focus, a);
         assert_eq!(kit.c.bg_accent, a);
@@ -3708,7 +4213,7 @@ fn sidebar_footer_and_settings_return_keep_bottom_padding() {
         let mut rt = runtime(s, size);
         let bottom = |r: [f32;4]| r[1] + r[3];
         for note in [doc.as_str(), "sample-0"] {
-            rt.update(|s,_|s.select_note(note));
+            rt.update(|s, _| assert!(s.select_note(note)));
             rt.frame(0.5);
             let edge = bottom(rect(&rt, "editor-surface"));
             assert_eq!(bottom(rect(&rt, "settings")), edge - crate::ui::WINDOW_INSET);
@@ -3859,6 +4364,73 @@ fn navigation_destination_fade_respects_reduced_motion_and_empty_books() {
 }
 
 #[test]
+fn welcome_shortcuts_start_writing_in_one_click_and_keep_the_sample_intact() {
+    use crate::{i18n::Language, material::LookMode, welcome};
+    for (width, mode) in [(1280., LookMode::Light), (1000., LookMode::Dark)] {
+        let f = tempfile::tempdir().unwrap();
+        let mut s = State::from_root(f.path().to_owned());
+        s.sidebar_material.mode = mode;
+        s.pane_widths.documents = Some(540.);
+        let sample = s.note().unwrap().doc.clone();
+        let mut rt = runtime(s, (width, 736.));
+        rt.frame(0.4);
+        for language in [Language::English, Language::Chinese] {
+            if language == Language::Chinese {
+                tap(&mut rt, "welcome-language");
+            }
+            assert_eq!(rt.state.language, language);
+            let [x, y, w, h] = rect(&rt, "welcome-actions");
+            for key in ["welcome-write", "welcome-board-link", "welcome-language", "welcome-dismiss"] {
+                let [bx, by, bw, bh] = rect(&rt, key);
+                assert!(bx >= x && bx + bw <= x + w && by >= y && by + bh <= y + h, "{key}");
+            }
+        }
+        tap(&mut rt, "welcome-write");
+        assert!(rt.state.library_dialogs.new_page.is_none());
+        assert_eq!(rt.state.notes.len(), 3);
+        assert!(rt.state.editor.active.focused);
+        type_text(&mut rt, "第一篇笔记");
+        press(&mut rt, Key::Enter);
+        type_text(&mut rt, "第一行正文");
+        assert_eq!(rt.state.note().unwrap().title, "第一篇笔记");
+        rt.update(|s, tx| {
+            s.select_note(welcome::DOCUMENT_ID);
+            tx.instant();
+        });
+        rt.frame(0.1);
+        assert!(rt.find("welcome-actions").is_none());
+        assert_eq!(rt.state.note().unwrap().doc, sample);
+        drop(rt);
+        let reopened = State::from_root(f.path().to_owned());
+        assert_eq!(reopened.language, Language::Chinese);
+        assert!(!reopened.show_welcome_actions);
+        let note = reopened.notes.iter().find(|n| n.title == "第一篇笔记").unwrap();
+        assert!(note.doc.as_ref().unwrap().to_plain_text().contains("第一行正文"));
+    }
+}
+
+#[test]
+fn welcome_board_and_dismiss_keep_the_original_two_pages() {
+    let f = tempfile::tempdir().unwrap();
+    let mut rt = runtime(State::from_root(f.path().to_owned()), (1000., 736.));
+    tap(&mut rt, "welcome-board-link");
+    assert_eq!(rt.state.current, crate::welcome::BOARD_ID);
+    assert!(rt.find("board-surface").is_some());
+    rt.update(|s, tx| {
+        s.select_note(crate::welcome::DOCUMENT_ID);
+        tx.instant();
+    });
+    rt.frame(0.1);
+    tap(&mut rt, "welcome-dismiss");
+    assert!(rt.find("welcome-actions").is_none());
+    assert_eq!(rt.state.notes.len(), 2);
+    assert_eq!(rt.state.current, crate::welcome::DOCUMENT_ID);
+    drop(rt);
+    let reopened = runtime(State::from_root(f.path().to_owned()), (1000., 736.));
+    assert!(reopened.find("welcome-actions").is_none());
+}
+
+#[test]
 fn welcome_library_initializes_once_and_deleted_examples_stay_deleted() {
     let root=std::env::temp_dir().join(format!("echo-welcome-ui-{}",uid()));
     let s=State::from_root(root.clone());
@@ -3873,7 +4445,7 @@ fn welcome_library_initializes_once_and_deleted_examples_stay_deleted() {
     let mut rt=runtime(s,(1280.,943.));
     rt.frame(0.4);
     assert!(rt.find("doc-text-0").is_some());
-    rt.update(|s,_|s.select_note("welcome-board"));
+    rt.update(|s, _| assert!(s.select_note("welcome-board")));
     for _ in 0..30 { rt.frame(1./60.); }
     assert!(rt.find("board-surface").is_some());
     rt.update(|s,_| {
@@ -4438,7 +5010,7 @@ fn whiteboard_draw_edit_and_reopen() {
     let board = rt.state.current.clone();
     rt.update(|s, _| { s.create_doc_note("工作", None); });
     assert_eq!(rt.state.mode, WorkspaceMode::Document);
-    rt.update(|s, _| s.select_note(&board));
+    rt.update(|s, _| assert!(s.select_note(&board)));
     assert_eq!(scene(&rt), saved);
     // Run the same edit flush and library save as the window close handler.
     rt.update(|s, _| {

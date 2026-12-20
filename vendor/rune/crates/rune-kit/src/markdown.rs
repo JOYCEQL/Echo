@@ -66,7 +66,7 @@ mod style;
 mod table;
 
 pub use find::{Case, find};
-pub use image::ImageFrame;
+pub use image::{BlockImage, ImageFrame};
 pub use style::MarkdownStyle;
 #[cfg(feature = "mermaid")] pub(crate) use style::DiagramPaint;
 

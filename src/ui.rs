@@ -1,4 +1,5 @@
 use crate::{
+    doc_style,
     icons::*,
     model::{State, Theme, WorkspaceMode},
 };
@@ -79,22 +80,30 @@ pub fn content_sheet(s: &State) -> Color {
     c(page_surface(s)).alpha(s.sidebar_material.sheet_opacity(s.system_dark.get()))
 }
 
-/// One continuous paper surface behind both columns. Keep the fibres at a
-/// fixed scale while the sidebar resizes and the lists scroll independently.
+/// Both columns share the light paper wash. Dark mode exposes the native backdrop.
 pub fn sidebar_paper(s: &State, w: f32, h: f32) -> Option<El> {
     if s.theme().is_dark() {
         return None;
     }
+    let stops = [
+        (0., c(0xffb17c).alpha(0.50)),
+        (0.48, c(0xffedc1).alpha(0.33)),
+        (1., c(0xffa8a0).alpha(0.45)),
+    ];
+    let surface = el().key("sidebar-gradient").absolute(0., 0.).size(w, h)
+        .clip_rounded(0.).inert()
+        .linear_gradient(158_f32.to_radians(), stops);
+    // Keep the original paper fibres at a fixed scale as the sidebar resizes.
     const TILE: f32 = 256.;
     let mut paper = el().key("sidebar-paper").absolute(0., 0.).size(w, h)
-        .clip_rounded(0.).inert().fill(c(0xfff9ed).alpha(0.42));
+        .inert().fill(c(0xfff8ea).alpha(0.16));
     for y in 0..(h / TILE).ceil() as usize {
         for x in 0..(w / TILE).ceil() as usize {
             paper = paper.child(el().absolute(x as f32 * TILE, y as f32 * TILE)
-                .size(TILE, TILE).pixels(&s.page_icons.sidebar_paper).opacity(0.20).inert());
+                .size(TILE, TILE).pixels(&s.page_icons.sidebar_paper).opacity(0.05).inert());
         }
     }
-    Some(paper)
+    Some(surface.child(paper))
 }
 
 /// Fixed edge tints stay in place when the navigation slides or resizes.
@@ -134,7 +143,7 @@ pub fn nav_label(s: &State, active: bool) -> u32 {
     if active { nav_ink(s) } else { s.theme().choose(0x383b3d, 0xd1d4da) }
 }
 pub fn nav_selection(s: &State) -> Color {
-    if nav_dark(s) { c(0xffffff).alpha(0.11) } else { c(0x000000).alpha(0.072) }
+    c(0xffffff).alpha(if nav_dark(s) { 0.11 } else { 0.64 })
 }
 pub fn nav_hover(s: &State) -> Color {
     if nav_dark(s) { c(0xffffff).alpha(0.06) } else { c(0x000000).alpha(0.045) }
@@ -154,7 +163,6 @@ pub fn window_content_top(s: &State) -> f32 {
 pub fn editor_content_top(s: &State) -> f32 {
     if s.sidebar_collapsed { EDITOR_TOOLBAR_HEIGHT.max(window_content_top(s)) } else { window_content_top(s) }
 }
-pub fn chrome_muted(s: &State) -> u32 { nav_muted(s) }
 fn window_chrome(s: &State, _w: f32) -> El {
     let width = if s.reader.is_some() || s.sidebar_collapsed || s.pane_widths.stacked { crate::platform::CHROME_LEADING } else { crate::navigation::RAIL_WIDTH };
     el().key("window-chrome").absolute(0., 0.)
@@ -165,7 +173,8 @@ fn editor_breadcrumbs(s: &State, note: &crate::model::Note, width: f32) -> El {
     use crate::tokens::{control, radius, text, weight};
     let book = s.book_name(&note.notebook);
     let title = if note.title.trim().is_empty() { s.tr("未命名页面") } else { &note.title };
-    let muted = nav_muted(s);
+    let document = s.mode == WorkspaceMode::Document;
+    let muted = if document { doc_style::muted(s.theme()) } else { nav_muted(s) };
     let crumb = |key: &str, name: &str| row().key(key).h(control::BTN_SM_H).px(control::BTN_SM_PX).gap(control::BTN_SM_GAP).center_y()
         .radius(radius::SM).hover(nav_hover(s)).cursor(rune::Cursor::Pointer)
         .role("button").focusable(true).label(name).help(name).keeps_text_selection();
@@ -181,14 +190,19 @@ fn editor_breadcrumbs(s: &State, note: &crate::model::Note, width: f32) -> El {
             tx.animated();
         });
     let page = crumb("breadcrumb-page", title).shrink()
-        .child(label(title, text::BASE, weight::MEDIUM, nav_label(s, false)).shrink().truncate())
+        .children((document && width >= 180.).then(|| doc_style::file_icon(s)))
+        .child(label(title, text::BASE, weight::MEDIUM, if document { doc_style::ink(s.theme()) } else { nav_label(s, false) }).shrink().truncate())
         .on_press_tx(|s: &mut State, tx| {
             let id = s.current.clone();
             s.reveal_page(&id, tx);
         });
     row().key("editor-breadcrumbs").size(width, CHROME_HEIGHT).gap(2.).center_y()
         .window_drag().child(space)
-        .child(label("/", text::BASE, weight::REGULAR, nav_subtle(s)).inert())
+        .child(if document {
+            ico(&CHEVRON_RIGHT, control::ICON_XS).color(c(doc_style::subtle(s.theme()))).inert()
+        } else {
+            label("/", text::BASE, weight::REGULAR, nav_subtle(s)).inert()
+        })
         .child(page)
 }
 
@@ -198,8 +212,12 @@ pub fn editor_toolbar(s: &State, width: f32) -> El {
     let muted = nav_muted(s);
     let caption = s.window_chrome.get();
     let controls_width = width - caption.trailing;
+    let document = s.mode == WorkspaceMode::Document;
     let control_y = CHROME_CENTER_Y - control::ICON_BTN_MD / 2.;
     let mut bar = el().key("editor-toolbar").absolute(0., 0.).size(width, EDITOR_TOOLBAR_HEIGHT);
+    if document {
+        bar = bar.child(doc_style::toolbar_rule(s, width).absolute(0., EDITOR_TOOLBAR_HEIGHT - 1.));
+    }
     if s.sidebar_collapsed || caption.trailing > 0. { bar = bar.window_drag(); }
     if s.sidebar_collapsed {
         bar = bar
@@ -207,18 +225,23 @@ pub fn editor_toolbar(s: &State, width: f32) -> El {
             .child(crate::navigation::search_button(s).absolute(crate::platform::CHROME_LEADING + 36., control_y));
     }
     if s.book_order.contains(&s.book) {
-        let create = el().key("editor-new-page").size(control::ICON_BTN_MD, control::ICON_BTN_MD).radius(radius::SM).center()
-            .role("button").label(s.tr("新建页面")).help(s.tr("新建页面 · ⌘N"))
-            .focusable(true).cursor(rune::Cursor::Pointer).hover(nav_hover(s))
-            .child(crate::icons::ico(&crate::icons::PLUS, control::ICON_MD).color(c(chrome_muted(s))))
+        let action = |key, icon: &'static rune::Icon, title| {
+            if document {
+                crate::doc_mode::header_icon_btn(s, key, icon, title, false)
+            } else {
+                el().key(key).size(control::ICON_BTN_MD, control::ICON_BTN_MD).radius(radius::SM).center()
+                    .role("button").label(title).help(title)
+                    .focusable(true).cursor(rune::Cursor::Pointer).hover(nav_hover(s))
+                    .child(ico(icon, control::ICON_MD).color(c(muted)))
+            }
+        };
+        let create = action("editor-new-page", &PLUS, s.tr("新建页面"))
+            .help(s.tr("新建页面 · ⌘N"))
             .on_press_tx(|s: &mut State, tx| {
                 let book = s.book.clone();
                 crate::library_ui::open_new_page(s, &book, None, tx);
             });
-        let import = el().key("editor-import-markdown").size(control::ICON_BTN_MD, control::ICON_BTN_MD).radius(radius::SM).center()
-            .role("button").label(s.tr("导入文件")).help(s.tr("导入文件"))
-            .focusable(true).cursor(rune::Cursor::Pointer).hover(nav_hover(s))
-            .child(crate::icons::ico(&crate::icons::FOLDER_OPEN, control::ICON_MD).color(c(muted)))
+        let import = action("editor-import-markdown", &FOLDER_OPEN, s.tr("导入文件"))
             .on_press_tx(crate::import::choose_file);
         bar = bar.child(import.absolute(controls_width - 104., control_y));
         bar = bar.child(create.absolute(controls_width - 72., control_y));
@@ -235,41 +258,30 @@ pub fn editor_toolbar(s: &State, width: f32) -> El {
         };
         bar = bar.child(el().absolute(controls_width - 40., control_y).size(control::ICON_BTN_MD, control::ICON_BTN_MD).center().child(options));
     }
-    if s.document_save_failed || s.pending_document_save.is_some() {
+    if s.document_save_failed || s.pending_document_save.is_some() || s.store.saving_document() {
         let status = s.tr(if s.document_save_failed { "保存失败" } else { "正在保存…" });
         bar = bar.child(el().key("save-status").absolute(controls_width - 122., control_y)
             .size(12., control::ICON_BTN_MD).center().label(status).help(status)
             .child(el().size(5., 5.).radius(2.5)
-                .fill(c(if s.document_save_failed { if nav_dark(s) { 0xffbdb8 } else { 0xa94740 } } else { muted }))));
+                .fill(c(if s.document_save_failed { if nav_dark(s) { 0xffbdb8 } else { 0xa94740 } } else if document { doc_style::primary(s) } else { muted }))));
     }
     bar
-}
-/// Rune caches tokens by language and source. Colour-only spans preserve glyph advances.
-pub(crate) fn code_spans(language: &str, source: &str, dark: bool) -> Vec<rune::Span> {
-    let tokens = rune_kit::syntax::highlight(Some(language), source);
-    use rune_kit::syntax::{Syntax, SyntaxTheme};
-    let theme = if dark {
-        SyntaxTheme::neutral(true)
-            .with(Syntax::Function, c(0xb9d0ab))
-            .with(Syntax::Link, c(0xb9d0ab))
-    } else {
-        SyntaxTheme::neutral(false)
-            .with(Syntax::Function, c(0x526946))
-            .with(Syntax::Link, c(0x526946))
-            .with(Syntax::Variable, c(0x3d444d))
-            .with(Syntax::Comment, c(0x626b66))
-    };
-    theme.spans(&tokens, 0)
 }
 pub(crate) fn navigation_selection(t: Theme) -> Color {
     c(theme_ink(t)).alpha(if t.is_dark() {0.10} else {0.065})
 }
 pub(crate) fn selection_plate(s: &State, key: &str, rect: [f32; 4]) -> El {
     let [x, y, width, height] = rect;
-    el().key(key).absolute(x,y).size(width,height).radius(crate::navigation::ROW_RADIUS)
+    let plate = el().key(key).absolute(x,y).size(width,height).radius(crate::navigation::ROW_RADIUS)
         .fill(nav_selection(s))
         .animated_changes().token_motion(rune::tok::motion::SNAPPY)
-        .transition(rune::Transition::none()).inert().a11y_hidden()
+        .transition(rune::Transition::none()).inert().a11y_hidden();
+    if nav_dark(s) {
+        plate
+    } else {
+        plate.border(1., c(0xffffff).alpha(0.48))
+            .shadow(1., 3., c(0x683316).alpha(0.06))
+    }
 }
 pub(crate) fn keycap(s: &State, value: &str, compact: bool) -> El {
     use crate::tokens::{control, radius, text, weight};
@@ -299,94 +311,6 @@ pub(crate) fn keycap(s: &State, value: &str, compact: bool) -> El {
             .border(0.75, border)
             .shadow(0., 1., c(0x000000).alpha(shadow_alpha))
             .child(label(value, text::SM, weight::MEDIUM, ink))
-    }
-}
-
-pub(crate) fn segmented_track(s: &State, track: El) -> El {
-    let dark = s.theme().is_dark();
-    track
-        .padding(3.)
-        .gap(2.)
-        .radius(crate::tokens::radius::MD)
-        .continuous_corners()
-        .fill(if dark {
-            c(0x000000).alpha(0.24)
-        } else {
-            c(0x161922).alpha(0.042)
-        })
-        .border(
-            0.75,
-            if dark {
-                c(0xffffff).alpha(0.07)
-            } else {
-                c(0x14171f).alpha(0.065)
-            },
-        )
-        .box_shadow(rune::Shadow {
-            x: 0.,
-            y: 1.,
-            blur: 2.5,
-            spread: 0.,
-            color: c(0x000000).alpha(if dark { 0.28 } else { 0.045 }),
-            inset: true,
-        })
-}
-
-pub(crate) fn segmented_item(s: &State, item: El, selected: bool) -> El {
-    let dark = s.theme().is_dark();
-    let colors = editor_colors(s.theme());
-    let ink = theme_ink(s.theme());
-    let base = item.radius(crate::tokens::radius::SM).continuous_corners();
-    if selected {
-        base.fill(if dark {
-            c(0x3a3c42).alpha(0.95)
-        } else {
-            c(colors.raised)
-        })
-        .gradient(
-            c(0xffffff).alpha(if dark { 0.08 } else { 0.65 }),
-            c(0x000000).alpha(if dark { 0.06 } else { 0.015 }),
-        )
-        .border_gradient(
-            0.75,
-            if dark {
-                c(0xffffff).alpha(0.16)
-            } else {
-                c(0x14171f).alpha(0.06)
-            },
-            if dark {
-                c(0xffffff).alpha(0.06)
-            } else {
-                c(0x14171f).alpha(0.12)
-            },
-        )
-        .box_shadow(rune::Shadow {
-            x: 0.,
-            y: 1.,
-            blur: 0.5,
-            spread: 0.,
-            color: c(0xffffff).alpha(if dark { 0.12 } else { 0.90 }),
-            inset: true,
-        })
-        .box_shadow(rune::Shadow {
-            x: 0.,
-            y: 1.,
-            blur: 2.,
-            spread: 0.,
-            color: c(0x000000).alpha(if dark { 0.34 } else { 0.065 }),
-            inset: false,
-        })
-        .box_shadow(rune::Shadow {
-            x: 0.,
-            y: 3.,
-            blur: 8.,
-            spread: -1.,
-            color: c(0x000000).alpha(if dark { 0.28 } else { 0.085 }),
-            inset: false,
-        })
-    } else {
-        base.fill(rune::Color::TRANSPARENT)
-            .hover(c(ink).alpha(if dark { 0.065 } else { 0.045 }))
     }
 }
 

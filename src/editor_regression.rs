@@ -810,20 +810,279 @@ fn right_pane_outline_opens_hidden_heading_and_accepts_typing() {
 
 
 #[test]
-fn right_pane_ime_replacement_cancel_save_commit_and_undo() {
-    {
+fn horizontal_arrows_select_and_erase_whole_graphemes() {
+    let (_fixture, mut rt) = host();
+    let clusters = ["e\u{301}", "👍🏽", "🇨🇳", "👩‍💻", "👨‍👩‍👧‍👦", "✍️", "中"];
+    let text = clusters.concat();
+    type_text(&mut rt, &text);
+    let mut at = text.len();
+    for cluster in clusters.iter().rev() {
+        press(&mut rt, Key::Left);
+        at -= cluster.len();
+        assert_eq!(rt.state.editor.active.core.sel.head.offset, at, "{cluster}");
+        rt.key(KeyEvent { key: Key::Right, mods: Mods { shift: true, ..Default::default() } });
+        rt.frame(0.016);
+        assert_eq!(rt.state.editor.active.core.selected_text(), *cluster);
+        press(&mut rt, Key::Left);
+    }
+    for cluster in clusters {
+        press(&mut rt, Key::Right);
+        at += cluster.len();
+        assert_eq!(rt.state.editor.active.core.sel.head.offset, at, "{cluster}");
+    }
+    for cluster in clusters.iter().rev() {
+        press(&mut rt, Key::Backspace);
+        at -= cluster.len();
+        assert_eq!(persisted_doc(&rt.state).blocks[0].text.text, text[..at]);
+    }
+    command(&mut rt, 'z', false);
+    assert_eq!(persisted_doc(&rt.state).blocks[0].text.text, text);
+    assert_eq!(rt.state.editor.active.core.sel.head.offset, text.len());
+}
+
+#[test]
+fn caret_relocation_and_replacement_start_new_undo_steps() {
+    let (_fixture, mut rt) = host();
+    type_text(&mut rt, "甲乙");
+    press(&mut rt, Key::Left);
+    let caret = rt.state.editor.active.core.sel;
+    type_text(&mut rt, "中");
+    type_text(&mut rt, "文");
+    assert_eq!(persisted_doc(&rt.state).blocks[0].text.text, "甲中文乙");
+    command(&mut rt, 'z', false);
+    assert_eq!(persisted_doc(&rt.state).blocks[0].text.text, "甲乙");
+    assert_eq!(rt.state.editor.active.core.sel, caret);
+    command(&mut rt, 'z', true);
+    type_text(&mut rt, "字");
+    select_body(&mut rt);
+    let selected = rt.state.editor.active.core.sel;
+    type_text(&mut rt, "替换");
+    command(&mut rt, 'z', false);
+    assert_eq!(persisted_doc(&rt.state).blocks[0].text.text, "甲中文字乙");
+    assert_eq!(rt.state.editor.active.core.sel, selected);
+}
+
+#[test]
+fn block_paste_preserves_the_formatted_suffix_and_writing_position() {
+    for (source, prefix) in [
+        ("粘贴内容\n\n---\n", "前粘贴内容"),
+        ("| 名称 | 说明 |\n| --- | --- |\n| 甲 | 乙 |", "前"),
+        ("> 引用\n> 第二行", "前"),
+        ("```js\nconst a = 1;\n```", "前"),
+        ("## 小节\n", "前"),
+    ] {
         let (fixture, mut rt) = host();
+        type_text(&mut rt, "前后文");
+        let first = rt.state.editor.active.core.sel.head.block;
+        rt.update(|s, _| {
+            let core = &mut s.editor.active.core;
+            core.sel = DocSel { anchor: DocPos::new(first, "前".len()), head: core.sel.head };
+        });
+        command(&mut rt, 'b', false);
+        press(&mut rt, Key::Left);
+        let before = persisted_doc(&rt.state);
+        let caret = rt.state.editor.active.core.sel;
+        rt.paste(source);
+        rt.frame(0.02);
+        let pasted = persisted_doc(&rt.state);
+        assert_eq!(pasted.blocks.len(), 3, "{source}");
+        assert_eq!(pasted.blocks[0].text.text, prefix);
+        assert!(!matches!(pasted.blocks[1].kind, K::Text));
+        let tail = pasted.blocks.last().unwrap();
+        assert_eq!(tail.text.text, "后文", "{source}");
+        assert!(tail.text.marks_at("后".len()).bold);
+        assert_eq!(rt.state.editor.active.core.sel, DocSel::caret(DocPos::new(tail.id, 0)));
+        command(&mut rt, 'z', false);
+        assert_eq!(persisted_doc(&rt.state).blocks, before.blocks);
+        assert_eq!(rt.state.editor.active.core.sel, caret);
+        command(&mut rt, 'z', true);
+        assert_eq!(persisted_doc(&rt.state).blocks, pasted.blocks);
+        type_text(&mut rt, "新");
+        rt.state.finish_edit();
+        let reopened = State::from_root(fixture.0.clone());
+        let saved = persisted_doc(&reopened);
+        assert_eq!(saved.blocks[1], pasted.blocks[1]);
+        assert_eq!(saved.blocks.last().unwrap().text.text, "新后文");
+    }
+}
+
+#[test]
+fn document_modified_backspace_keeps_the_page_and_undo_restores_the_caret() {
+    let (fixture, mut rt) = host();
+    let note_id = rt.state.current.clone();
+    type_text(&mut rt, "上一行");
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..Default::default() } });
+    rt.frame(0.02);
+    type_text(&mut rt, "这一行🙂");
+    let caret = rt.state.editor.active.core.sel;
+    let original = persisted_doc(&rt.state);
+    let erase_line = |rt: &mut Runtime<State>| {
+        rt.key(KeyEvent { key: Key::Backspace, mods: Mods { cmd: true, ..Default::default() } });
+        rt.frame(0.02);
+    };
+    erase_line(&mut rt);
+    assert_eq!(rt.state.current, note_id, "a text shortcut must not trash the page");
+    assert_eq!(persisted_doc(&rt.state).blocks[0].text.text, "上一行\n");
+    erase_line(&mut rt);
+    assert_eq!(persisted_doc(&rt.state).blocks[0].text.text, "上一行\n");
+    command(&mut rt, 'z', false);
+    assert_eq!(rt.state.editor.active.core.sel, caret);
+    assert_eq!(persisted_doc(&rt.state), original);
+    command(&mut rt, 'z', true);
+    rt.state.finish_edit();
+    let reopened = State::from_root(fixture.0.clone());
+    assert_eq!(reopened.current, note_id);
+    assert_eq!(persisted_doc(&reopened).blocks[0].text.text, "上一行\n");
+}
+
+#[test]
+fn document_modified_backspace_only_erases_the_last_wrapped_line() {
+    let (_fixture, mut rt) = host();
+    rt.set_viewport((1000., 736.), 1.);
+    rt.frame(0.02);
+    let text = "一二三四五六七八九十".repeat(14);
+    type_text(&mut rt, &text);
+    let row = rt.state.editor.active.core.sel.head.block;
+    let meta = rt.state.editor.active.text_layout(row).unwrap();
+    let layout = rune::text::doc_text::measure_lines(
+        &meta.display_text, &meta.spans, meta.style, meta.max_width, meta.align,
+    );
+    let start = layout.lines.last().unwrap().start;
+    assert!(start > 0 && start < text.len());
+    rt.key(KeyEvent { key: Key::Backspace, mods: Mods { cmd: true, ..Default::default() } });
+    rt.frame(0.02);
+    assert_eq!(persisted_doc(&rt.state).blocks[0].text.text, text[..start]);
+    assert_eq!(rt.state.editor.active.core.sel.head, DocPos::new(row, start));
+    command(&mut rt, 'z', false);
+    assert_eq!(persisted_doc(&rt.state).blocks[0].text.text, text);
+}
+
+#[test]
+fn double_click_selects_the_word_under_both_halves_of_the_glyph() {
+    for (text, prefix, glyph, expected) in [
+        ("今天去公园散步", "今天去公", "园", "公园"),
+        ("hello world", "hell", "o", "hello"),
+    ] {
+        for fraction in [0.2, 0.8] {
+            let (_fixture, mut rt) = host();
+            type_text(&mut rt, text);
+            let row = rt.state.editor.active.core.sel.head.block;
+            let meta = rt.state.editor.active.text_layout(row).unwrap();
+            let caret = |offset| rune::text::doc_text::caret_rect(
+                &meta.display_text, &meta.spans, meta.style, meta.max_width, meta.align, offset,
+            );
+            let [left, top, _, height] = caret(prefix.len());
+            let right = caret(prefix.len() + glyph.len())[0];
+            let x = meta.rect[0] + (left + fraction * (right - left)) * meta.scale;
+            let y = meta.rect[1] + (top + height * 0.5) * meta.scale;
+            for _ in 0..2 {
+                rt.pointer_down(x, y);
+                rt.pointer_up(x, y);
+                rt.frame(0.016);
+            }
+            assert_eq!(rt.state.editor.active.core.selected_text(), expected, "{glyph} at {fraction}");
+        }
+    }
+}
+
+#[test]
+fn document_word_deletion_respects_selection_and_undo() {
+    let (_fixture, mut rt) = host();
+    type_text(&mut rt, "第一段 hello world");
+    let id = rt.state.editor.active.core.sel.head.block;
+    let word_key = |rt: &mut Runtime<State>, key, shift| {
+        let mods = Mods {
+            shift,
+            alt: cfg!(target_os = "macos"),
+            ctrl: !cfg!(target_os = "macos"),
+            cmd: !cfg!(target_os = "macos"),
+            ..Default::default()
+        };
+        rt.key(KeyEvent { key, mods });
+        rt.frame(0.02);
+    };
+    word_key(&mut rt, Key::Left, false);
+    assert_eq!(rt.state.editor.active.core.sel.head.offset, "第一段 hello ".len());
+    word_key(&mut rt, Key::Right, true);
+    assert_eq!(rt.state.editor.active.core.selected_text(), "world");
+    press(&mut rt, Key::Right);
+    word_key(&mut rt, Key::Backspace, false);
+    assert_eq!(persisted_doc(&rt.state).blocks[0].text.text, "第一段 hello ");
+    command(&mut rt, 'z', false);
+    rt.update(|s, _| s.editor.active.core.set_head(DocPos::new(id, "第一段 ".len()), false));
+    rt.frame(0.02);
+    word_key(&mut rt, Key::Delete, false);
+    assert_eq!(persisted_doc(&rt.state).blocks[0].text.text, "第一段  world");
+    let sel = DocSel { anchor: DocPos::new(id, 6), head: DocPos::new(id, 3) };
+    rt.update(|s, _| s.editor.active.core.sel = sel);
+    rt.frame(0.02);
+    word_key(&mut rt, Key::Backspace, false);
+    assert_eq!(persisted_doc(&rt.state).blocks[0].text.text, "第段  world");
+    command(&mut rt, 'z', false);
+    assert_eq!(rt.state.editor.active.core.sel, sel);
+    assert_eq!(persisted_doc(&rt.state).blocks[0].text.text, "第一段  world");
+    rt.key(KeyEvent { key: Key::Backspace, mods: Mods { cmd: true, ..Default::default() } });
+    rt.frame(0.02);
+    assert_eq!(persisted_doc(&rt.state).blocks[0].text.text, "第段  world");
+}
+
+#[test]
+fn ime_shortcuts_do_not_reach_library_actions() {
+    for (key, shift) in [
+        (Key::Backspace, false), (Key::Delete, false),
+        (Key::Command('z'), false), (Key::Command('z'), true),
+    ] {
+        let (_fixture, mut rt) = host();
+        type_text(&mut rt, "原来的内容");
+        let note_id = rt.state.current.clone();
+        let count = rt.state.notes.len();
+        let original = persisted_doc(&rt.state);
+        rt.update(|s, tx| {
+            assert!(crate::doc_editor::on_ime(s, &rune::Ime::Preedit("ni".into(), Some((2, 2)), vec![]), tx));
+        });
+        rt.frame(0.02);
+        rt.key(KeyEvent { key: key.clone(), mods: Mods { cmd: true, shift, ..Default::default() } });
+        rt.frame(0.02);
+        assert_eq!(rt.state.current, note_id, "{key:?} changed the active note during composition");
+        assert_eq!(rt.state.notes.len(), count);
+        assert_eq!(persisted_doc(&rt.state), original);
+        assert!(rt.state.editor.active.core.preedit.is_some());
+        press(&mut rt, Key::Escape);
+        assert!(rt.state.editor.active.core.preedit.is_none());
+    }
+}
+
+#[test]
+fn right_pane_ime_replacement_cancel_save_commit_and_undo() {
+    use crate::{i18n::Language, material::LookMode};
+    for (language, mode, size) in [
+        (Language::Chinese, LookMode::Light, (1420., 1046.)),
+        (Language::Chinese, LookMode::Dark, (1000., 736.)),
+        (Language::English, LookMode::Dark, (1420., 1046.)),
+        (Language::English, LookMode::Light, (1000., 736.)),
+    ] {
+        let (fixture, mut rt) = host();
+        rt.set_viewport(size, 1.);
+        rt.update(|s, tx| {
+            s.language = language;
+            s.sidebar_material.mode = mode;
+            tx.instant();
+        });
+        rt.frame(0.02);
         type_text(&mut rt, "甲🙂乙");
         let row = select_body(&mut rt);
         let sel = DocSel { anchor: DocPos::new(row, 7), head: DocPos::new(row, 3) };
         rt.update(|s, _| s.editor.active.core.sel = sel);
         rt.frame(0.02);
         assert!(rt.ime_area.is_some(), "selecting text must keep the OS input method enabled");
+        assert!(rt.find("doc-sel-toolbar").is_some());
         let ime = |rt: &mut Runtime<State>, event| {
             rt.update(|s, tx| { assert!(crate::doc_editor::on_ime(s, &event, tx)); });
             rt.frame(0.02);
         };
         ime(&mut rt, rune::Ime::Preedit("ni".into(), Some((2, 2)), Vec::new()));
+        assert!(rt.find("doc-sel-toolbar").is_none(), "formatting must not overlap composition");
+        assert!(rt.ime_area.is_some());
         assert_eq!(rt.state.editor.active.core.block(row).unwrap().text.text, "甲🙂乙");
         assert_eq!(rt.state.editor.active.text_layout(row).unwrap().display_text, "甲ni乙");
         command(&mut rt, 's', false);
@@ -831,6 +1090,7 @@ fn right_pane_ime_replacement_cancel_save_commit_and_undo() {
         assert_eq!(persisted_doc(&saved).blocks[0].text.text, "甲🙂乙");
         ime(&mut rt, rune::Ime::Disabled);
         assert!(rt.state.editor.active.core.preedit.is_none());
+        assert!(rt.find("doc-sel-toolbar").is_some());
         assert_eq!(rt.state.editor.active.core.sel, sel);
         ime(&mut rt, rune::Ime::Preedit("ni".into(), None, Vec::new()));
         ime(&mut rt, rune::Ime::Commit("你".into()));

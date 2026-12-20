@@ -1,5 +1,12 @@
 //! File library. Markdown contains the text; JSON contains settings, order and
 //! whiteboard scenes. A durable write-ahead file makes multi-file edits resumable.
+#[path = "open.rs"]
+mod opening;
+#[path = "write.rs"]
+mod writing;
+pub(crate) use opening::LibrarySource;
+use writing::{JOURNAL, atomic};
+
 use crate::{file_format, library_data::Note};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -7,7 +14,6 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     hash::{Hash, Hasher},
-    io::Write,
     path::{Component, Path, PathBuf},
 };
 
@@ -40,7 +46,14 @@ pub struct Store {
     logical: RefCell<HashMap<String, u64>>,
     locations: RefCell<HashMap<String, (String, String)>>,
     worker: crate::save_writer::Writer,
-    pending: RefCell<Option<std::sync::mpsc::Receiver<(Snapshot, Result<(), String>)>>>,
+    pending: RefCell<Option<PendingSave>>,
+}
+enum PendingSave {
+    Writing {
+        receiver: std::sync::mpsc::Receiver<(Snapshot, Result<(), String>)>,
+        includes_note: bool,
+    },
+    Failed(String),
 }
 struct Snapshot {
     index: Index,
@@ -91,27 +104,46 @@ pub(crate) fn safe_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
     }
     Ok(path)
 }
-fn atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = path.parent().ok_or("Missing parent directory")?;
-    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let tmp = parent.join(format!(".echo-write-{}", crate::identity::uid()));
-    let result = (|| {
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-            .map_err(|e| e.to_string())?;
-        f.write_all(bytes)
-            .and_then(|_| f.sync_all())
-            .map_err(|e| e.to_string())?;
-        drop(f);
-        crate::platform::replace_file(&tmp, path).map_err(|e| e.to_string())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(tmp);
-    }
-    result
+const EXTERNAL_EDIT: &str = "File changed outside Echo: ";
+
+pub(crate) fn conflict_name(error: &str) -> Option<&str> {
+    Path::new(error.strip_prefix(EXTERNAL_EDIT)?).file_name()?.to_str()
 }
+
+fn check_version(path: &Path, expected: Option<u64>) -> Result<(), String> {
+    if fingerprint(path)? != expected {
+        return Err(format!("{EXTERNAL_EDIT}{}", path.display()));
+    }
+    Ok(())
+}
+impl Entry {
+    // A new spelling can name the same file on case- or normalization-insensitive
+    // volumes. Keep its existing disk spelling only if every file matches.
+    // Separate destinations, even with identical contents, are conflicts.
+    fn same_files(&self, root: &Path, other: &Self) -> Result<bool, String> {
+        let same = |old: &str, new: &str| -> Result<bool, String> {
+            if old == new {
+                return Ok(true);
+            }
+            let target = safe_path(root, new)?;
+            if !target.try_exists().map_err(|e| e.to_string())? {
+                return Ok(false);
+            }
+            let source = safe_path(root, old)?;
+            Ok(source.canonicalize().map_err(|e| e.to_string())?
+                == target.canonicalize().map_err(|e| e.to_string())?)
+        };
+        if !same(&self.path, &other.path)? {
+            return Ok(false);
+        }
+        match (&self.layout, &other.layout) {
+            (None, None) => Ok(true),
+            (Some(a), Some(b)) => same(a, b),
+            _ => Ok(false),
+        }
+    }
+}
+
 fn json<T: Serialize>(value: &T) -> Result<String, String> {
     serde_json::to_string_pretty(value).map_err(|e| e.to_string())
 }
@@ -170,6 +202,26 @@ fn difference(a: &serde_json::Value, b: &serde_json::Value, path: &str) -> Strin
 fn note_hash(note: &Note) -> Result<u64, String> {
     Ok(hash(&serde_json::to_vec(note).map_err(|e| e.to_string())?))
 }
+// Most pages have nothing that can refer to an asset. Only make a mutable
+// copy when relative image paths or links may have to be adjusted for disk.
+fn disk_note(note: &Note) -> std::borrow::Cow<'_, Note> {
+    fn has_references(blocks: &[crate::doc_core::DocBlock]) -> bool {
+        use crate::doc_core::DocBlockKind;
+        blocks.iter().any(|block| {
+            matches!(block.kind, DocBlockKind::Image { .. } | DocBlockKind::Table(_))
+                || block.text.runs.iter().any(|run| run.marks.link.is_some())
+                || has_references(&block.children)
+        })
+    }
+    if note.doc.as_ref().is_some_and(|doc| has_references(&doc.blocks)) {
+        let mut copy = note.clone();
+        relocate_assets(&mut copy, true);
+        std::borrow::Cow::Owned(copy)
+    } else {
+        std::borrow::Cow::Borrowed(note)
+    }
+}
+
 fn relocate_assets(note: &mut Note, disk: bool) {
     fn path(s: &mut String, disk: bool) {
         if disk {
@@ -248,32 +300,44 @@ impl Store {
     pub fn saving(&self) -> bool {
         self.pending.borrow().is_some()
     }
+    pub fn saving_document(&self) -> bool {
+        matches!(self.pending.borrow().as_ref(), Some(PendingSave::Writing { includes_note: true, .. }))
+    }
     pub fn poll_save(&self) -> Option<Result<(), String>> {
-        let answer = match self.pending.borrow().as_ref()?.try_recv() {
-            Ok(answer) => Ok(answer),
-            Err(std::sync::mpsc::TryRecvError::Empty) => return None,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                Err("Background save worker stopped".to_string())
-            }
+        let result = match self.pending.borrow().as_ref()? {
+            PendingSave::Failed(error) => Err(error.clone()),
+            PendingSave::Writing { receiver, .. } => match receiver.try_recv() {
+                Ok(answer) => self.accept(answer),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Err("Background save worker stopped".into())
+                }
+            },
         };
         self.pending.borrow_mut().take();
-        Some(answer.and_then(|answer| self.accept(answer)))
+        Some(result)
     }
     pub fn flush_background(&self) -> Result<(), String> {
-        let pending = self.pending.borrow_mut().take();
-        if let Some(receiver) = pending {
-            self.accept(
-                receiver
-                    .recv()
-                    .map_err(|_| "Background save worker stopped".to_string())?,
-            )?;
+        match self.pending.borrow_mut().take() {
+            None => Ok(()),
+            Some(PendingSave::Failed(error)) => Err(error),
+            Some(PendingSave::Writing { receiver, .. }) => self.accept(
+                receiver.recv().map_err(|_| "Background save worker stopped".to_string())?,
+            ),
         }
-        Ok(())
+    }
+    // A preference write or a read can wait on an autosave, but only the editor's
+    // poll or save barrier may acknowledge its failure and decide when to retry.
+    fn wait_for_background(&self) -> Result<(), String> {
+        self.flush_background().inspect_err(|error| {
+            *self.pending.borrow_mut() = Some(PendingSave::Failed(error.clone()));
+        })
     }
     /// Submit one durable write. No newer request can cancel this transaction.
     /// The channel is the durability barrier for explicit save, reads, structural edits and drop.
     pub fn save_background(&self, note: Option<Note>, selected: String, book: String) -> Result<(), String> {
         assert!(!self.saving(), "one durable writer per library");
+        let includes_note = note.is_some();
         let state = self.snapshot();
         let root = self.root.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -291,328 +355,81 @@ impl Store {
                 .and_then(|_| disk.set_preferences(&[("selected", &selected), ("selected_book", &book)]));
             let _ = sender.send((disk.snapshot(), result));
         })?;
-        *self.pending.borrow_mut() = Some(receiver);
+        *self.pending.borrow_mut() = Some(PendingSave::Writing { receiver, includes_note });
         Ok(())
     }
-    pub fn open(root: PathBuf) -> Result<Self, String> {
-        fs::create_dir_all(root.join(".echo")).map_err(|e| e.to_string())?;
-        Self::recover(&root)?;
-        let mut index = match read_optional(&root.join(".echo/index.json"))? {
-            Some(bytes) => {
-                let i: Index = serde_json::from_slice(&bytes)
-                    .map_err(|e| format!("Invalid library index: {e}"))?;
-                if i.version != 1 {
-                    return Err("Unsupported file library version".into());
-                }
-                i
-            }
-            None => {
-                if root.join("echo.sqlite3").exists() || root.join("noteflow.sqlite3").exists() {
-                    return Err("This library requires the one-time scripts/migrate_sqlite.py migration. No data has been changed.".into());
-                }
-                Index {
-                    version: 1,
-                    entries: vec![],
-                }
-            }
-        };
-        index.entries.retain(|e| e.path.starts_with("Documents/") || e.path.starts_with("Boards/"));
-        Self::discover(&root, &mut index)?;
-        fs::create_dir_all(root.join("images")).map_err(|e| e.to_string())?;
-        for (name, data) in [
-            (
-                "echo-architecture.png",
-                include_bytes!("../../assets/architecture.png").as_slice(),
-            ),
-            (
-                "echo-handwritten.png",
-                include_bytes!("../../assets/handwritten.png").as_slice(),
-            ),
-        ] {
-            let p = root.join("images").join(name);
-            if !p.exists() {
-                atomic(&p, data)?;
-            }
-        }
-        let s = Self {
-            root,
-            index: RefCell::new(index),
-            baseline: RefCell::new(HashMap::new()),
-            logical: RefCell::new(HashMap::new()),
-            locations: RefCell::new(HashMap::new()),
-            worker: Default::default(),
-            pending: RefCell::new(None),
-        };
-        for p in [".echo/index.json", ".echo/settings.json"] {
-            s.observe(p)?;
-        }
-        Ok(s)
-    }
-    fn discover(root: &Path, index: &mut Index) -> Result<(), String> {
-        fn walk(root: &Path, dir: &Path, found: &mut Vec<String>) -> Result<(), String> {
-            if !dir.exists() {
-                return Ok(());
-            }
-            for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
-                let entry = entry.map_err(|e| e.to_string())?;
-                let ty = entry.file_type().map_err(|e| e.to_string())?;
-                if entry.file_name().to_string_lossy().starts_with('.') {
-                    continue;
-                }
-                if ty.is_symlink() {
-                    return Err(format!(
-                        "Symlink in note library: {}",
-                        entry.path().display()
-                    ));
-                }
-                if ty.is_dir() {
-                    walk(root, &entry.path(), found)?;
-                } else if entry.path().extension().is_some_and(|x| x == "md") {
-                    // Index paths and Markdown image references always use `/`, even
-                    // when read_dir returns Windows-native backslash separators.
-                    let path = entry.path();
-                    let parts = path.strip_prefix(root).map_err(|e| e.to_string())?
-                        .iter().map(|part| part.to_str().ok_or("Non-Unicode note filename"))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    found.push(parts.join("/"));
-                }
-            }
-            Ok(())
-        }
-        let mut paths = vec![];
-        for dir in ["Documents", "Boards"] {
-            walk(root, &root.join(dir), &mut paths)?;
-        }
-        paths.sort();
-        let mut discovered = vec![];
-        let mut ids = HashSet::new();
-        for path in paths {
-            let md = fs::read_to_string(safe_path(root, &path)?).map_err(|e| e.to_string())?;
-            let layout = if path.starts_with("Boards/") {
-                Some(path.trim_end_matches(".md").to_string() + ".board.json")
-            } else {
-                None
-            };
-            let note = Self::read_note(root, &path, layout.as_deref(), &md)?;
-            if !ids.insert(note.id.clone()) {
-                return Err(format!(
-                    "Duplicate note ID in {path}; copies must have unique identities"
-                ));
-            }
-            discovered.push(Entry {
-                id: note.id,
-                path,
-                layout,
-            });
-        }
-        let order: HashMap<_, _> = index
-            .entries
-            .iter()
-            .enumerate()
-            .map(|(i, e)| (e.id.clone(), i))
-            .collect();
-        discovered.sort_by_key(|e| order.get(&e.id).copied().unwrap_or(usize::MAX));
-        index.entries = discovered;
-        Ok(())
-    }
-    fn read_note(root: &Path, path: &str, layout: Option<&str>, md: &str) -> Result<Note, String> {
-        let layout = layout
-            .map(|p| fs::read_to_string(safe_path(root, p)?).map_err(|e| e.to_string()))
-            .transpose()?;
-        if file_format::is_echo_file(md) {
-            file_format::decode(md, layout.as_deref()).map_err(|e| format!("{path}: {e}"))
-        } else {
-            if layout.is_some() {
-                return Err("Whiteboard metadata is missing".into());
-            }
-            let parts: Vec<_> = path.split('/').collect();
-            let book = parts
-                .get(1)
-                .ok_or("A document must be inside a space folder")?;
-            let preferences: BTreeMap<String, String> =
-                match read_optional(&root.join(".echo/settings.json"))? {
-                    Some(bytes) => serde_json::from_slice(&bytes)
-                        .map_err(|e| format!("Invalid settings: {e}"))?,
-                    None => BTreeMap::new(),
-                };
-            let registered = preferences
-                .get("book_order")
-                .is_some_and(|order| order.split(',').any(|key| key == *book));
-            if !crate::library_data::BOOKS.contains(book) && !registered {
-                return Err(format!("Unknown space folder: {book}"));
-            }
-            let id = format!("file-{:016x}", hash(path.as_bytes()));
-            let name = Path::new(path).file_stem().unwrap().to_string_lossy();
-            file_format::import_markdown(md, &id, book, &name)
-        }
-    }
-    fn observe(&self, rel: &str) -> Result<(), String> {
-        let value = fingerprint(&safe_path(&self.root, rel)?)?;
-        self.baseline.borrow_mut().insert(rel.into(), value);
-        Ok(())
-    }
-    fn recover(root: &Path) -> Result<(), String> {
-        let journal = root.join(".echo/transaction.json");
+    fn recover(root: &Path) -> Result<HashSet<String>, String> {
+        let journal = safe_path(root, JOURNAL)?;
         let Some(bytes) = read_optional(&journal)? else {
-            return Ok(());
+            return Ok(HashSet::new());
         };
         let tx: Transaction =
             serde_json::from_slice(&bytes).map_err(|e| format!("Invalid write journal: {e}"))?;
         if tx.version != 1 {
             return Err("Unsupported transaction version".into());
         }
-        // Validate every target first; a changed external file is never overwritten.
+        // Check all targets before replaying any part of an interrupted transaction.
+        let mut remaining = vec![];
         for c in &tx.changes {
             let current = fingerprint(&safe_path(root, &c.path)?)?;
             let after = c.content.as_ref().map(|s| hash(s.as_bytes()));
-            if current != c.before && current != after {
+            if current == after {
+                continue;
+            }
+            if current != c.before {
                 return Err(format!(
                     "External edit conflicts with interrupted save: {}",
                     c.path
                 ));
             }
+            remaining.push(c);
         }
-        for c in &tx.changes {
-            let path = safe_path(root, &c.path)?;
-            match &c.content {
-                Some(s) => {
-                    if fingerprint(&path)? != Some(hash(s.as_bytes())) {
-                        atomic(&path, s.as_bytes())?;
-                    }
-                }
-                None => {
-                    if path.exists() {
-                        fs::remove_file(&path).map_err(|e| e.to_string())?;
-                    }
-                }
-            }
-        }
-        fs::remove_file(journal).map_err(|e| e.to_string())?;
-        // Windows commits each replacement with MOVEFILE_WRITE_THROUGH. It has no
-        // POSIX directory fsync; a surviving journal is replayed idempotently on reopen.
-        #[cfg(target_os = "macos")]
-        fs::File::open(root.join(".echo"))
-            .and_then(|f| f.sync_all())
-            .map_err(|e| e.to_string())?;
-        Ok(())
+        tx.replay(root, &remaining, &bytes)?;
+        // Count already-applied creations too. A crash can happen after the
+        // last rename but before the journal is removed.
+        Ok(tx.changes.into_iter()
+            .filter(|change| change.before.is_none() && change.content.is_some())
+            .map(|change| change.path)
+            .collect())
     }
     fn commit(&self, desired: BTreeMap<String, Option<String>>) -> Result<(), String> {
-        if self.root.join(".echo/transaction.json").exists() {
+        if safe_path(&self.root, JOURNAL)?
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
             return Err("An interrupted save is pending; reopen the library to complete it".into());
         }
         let mut changes = vec![];
+        let mut written = Vec::new();
         for (path, content) in desired {
             let absolute = safe_path(&self.root, &path)?;
-            let current = fingerprint(&absolute)?;
             let expected = self.baseline.borrow().get(&path).copied().unwrap_or(None);
-            if current != expected {
-                return Err(format!(
-                    "File changed outside Echo; reopen the library before saving: {path}"
-                ));
-            }
-            if current != content.as_ref().map(|s| hash(s.as_bytes())) {
+            check_version(&absolute, expected)?;
+            let after = content.as_ref().map(|s| hash(s.as_bytes()));
+            if expected != after {
+                written.push((path.clone(), after));
                 changes.push(Change {
                     path,
-                    before: current,
+                    before: expected,
                     content,
                 });
             }
         }
-        if changes.is_empty() {
-            return Ok(());
+        match changes.as_slice() {
+            [] => return Ok(()),
+            // A single file has one commit point. Sync the replacement in the same
+            // directory and atomically rename it. No other file needs replaying.
+            [Change { path, before, content: Some(body) }] => {
+                atomic(&safe_path(&self.root, path)?, body.as_bytes(), *before)?;
+            }
+            _ => {
+                let tx = Transaction { version: 1, changes };
+                tx.persist(&self.root)?;
+            }
         }
-        let tx = Transaction {
-            version: 1,
-            changes,
-        };
-        atomic(
-            &self.root.join(".echo/transaction.json"),
-            json(&tx)?.as_bytes(),
-        )?;
-        Self::recover(&self.root)?;
-        for c in tx.changes {
-            self.observe(&c.path)?;
-        }
+        // Track exactly what we wrote. A later external edit is not our baseline.
+        self.baseline.borrow_mut().extend(written);
         Ok(())
-    }
-    pub fn load(&self) -> Result<Vec<Note>, String> {
-        self.flush_background()?;
-        let mut notes = vec![];
-        for entry in &self.index.borrow().entries {
-            let md = fs::read_to_string(safe_path(&self.root, &entry.path)?)
-                .map_err(|e| format!("{}: {e}", entry.path))?;
-            let mut note = Self::read_note(&self.root, &entry.path, entry.layout.as_deref(), &md)?;
-            if note.id != entry.id {
-                return Err(format!("Note identity mismatch: {}", entry.path));
-            }
-            relocate_assets(&mut note, false);
-            self.observe(&entry.path)?;
-            if let Some(p) = &entry.layout {
-                self.observe(p)?;
-            }
-            self.logical
-                .borrow_mut()
-                .insert(note.id.clone(), note_hash(&note)?);
-            self.locations
-                .borrow_mut()
-                .insert(note.id.clone(), (note.title.clone(), note.notebook.clone()));
-            notes.push(note);
-        }
-        Ok(notes)
-    }
-    // All notes are already resident. Compare the actual bytes (including the board
-    // sidecar) before reusing one, even when the file size or timestamp did not change.
-    pub fn refresh_note(&self, note: &mut Note) -> Result<(), String> {
-        self.flush_background()?;
-        let changed = {
-            let index = self.index.borrow();
-            let entry = index.entries.iter().find(|entry| entry.id == note.id)
-                .ok_or("Document is not in the file library")?;
-            let baseline = self.baseline.borrow();
-            let mut changed = false;
-            for path in std::iter::once(&entry.path).chain(entry.layout.iter()) {
-                let actual = fingerprint(&safe_path(&self.root, path)?)?;
-                if actual.is_none() || baseline.get(path) != Some(&actual) {
-                    changed = true;
-                    break;
-                }
-            }
-            changed
-        };
-        if changed {
-            *note = self.load_note(&note.id)?;
-        }
-        Ok(())
-    }
-
-    pub fn load_note(&self, id: &str) -> Result<Note, String> {
-        self.flush_background()?;
-        let entry = self
-            .index
-            .borrow()
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .cloned()
-            .ok_or("Document is not in the file library")?;
-        let md =
-            fs::read_to_string(safe_path(&self.root, &entry.path)?).map_err(|e| e.to_string())?;
-        let mut note = Self::read_note(&self.root, &entry.path, entry.layout.as_deref(), &md)?;
-        if note.id != id {
-            return Err("Document identity changed outside Echo".into());
-        }
-        relocate_assets(&mut note, false);
-        self.observe(&entry.path)?;
-        if let Some(p) = &entry.layout {
-            self.observe(p)?;
-        }
-        self.logical
-            .borrow_mut()
-            .insert(note.id.clone(), note_hash(&note)?);
-        self.locations
-            .borrow_mut()
-            .insert(note.id.clone(), (note.title.clone(), note.notebook.clone()));
-        Ok(note)
     }
     fn entry(note: &Note) -> Entry {
         let mode = match note.format {
@@ -639,6 +456,7 @@ impl Store {
     fn plan_note(
         &self,
         note: &Note,
+        logical: u64,
         desired: &mut BTreeMap<String, Option<String>>,
     ) -> Result<Entry, String> {
         let mut entry = Self::entry(note);
@@ -649,29 +467,32 @@ impl Store {
             .iter()
             .find(|e| e.id == note.id)
             .cloned();
-        if self.locations.borrow().get(&note.id)
-            == Some(&(note.title.clone(), note.notebook.clone()))
-        {
-            if let Some(old) = &old {
-                entry = old.clone();
+        if let Some(previous) = &old {
+            let unchanged = self.locations.borrow().get(&note.id)
+                .is_some_and(|(title, book)| *title == note.title && *book == note.notebook);
+            if unchanged || previous.same_files(&self.root, &entry)? {
+                entry = previous.clone();
             }
         }
-        if self.logical.borrow().get(&note.id) == Some(&note_hash(note)?)
+        if self.logical.borrow().get(&note.id) == Some(&logical)
             && old.as_ref().is_some_and(|e| e.path == entry.path)
         {
             return Ok(entry);
         }
-        let mut disk = note.clone();
-        relocate_assets(&mut disk, true);
+        let disk = disk_note(note);
         let (mut md, layout) = file_format::encode(&disk)?;
         if let Some(previous) = &old {
             let source = fs::read_to_string(safe_path(&self.root, &previous.path)?)
                 .map_err(|e| e.to_string())?;
-            md = file_format::preserve_frontmatter(md, &source)?;
+            md = if entry.layout.is_some() {
+                file_format::merge_board_markdown(&md, source)?
+            } else {
+                file_format::preserve_frontmatter(md, &source)?
+            };
         }
         // A codec error must fail before touching any file.
         let read = file_format::decode(&md, layout.as_deref())?;
-        if read != disk {
+        if read != *disk {
             return Err(format!(
                 "Markdown round-trip validation failed for {} at {}",
                 note.title,
@@ -706,16 +527,17 @@ impl Store {
     ) -> Result<(), String> {
         self.flush_background()?;
         let mut desired = BTreeMap::new();
-        let mut ids = HashSet::new();
+        let mut logical = HashMap::with_capacity(notes.len());
         let mut entries = vec![];
         for note in notes {
-            if !ids.insert(&note.id) {
+            let digest = note_hash(note)?;
+            if logical.insert(note.id.clone(), digest).is_some() {
                 return Err("Duplicate note ID".into());
             }
-            entries.push(self.plan_note(note, &mut desired)?);
+            entries.push(self.plan_note(note, digest, &mut desired)?);
         }
         for old in &self.index.borrow().entries {
-            if !ids.contains(&old.id) {
+            if !logical.contains_key(&old.id) {
                 desired.insert(old.path.clone(), None);
                 if let Some(p) = &old.layout {
                     desired.insert(p.clone(), None);
@@ -739,10 +561,7 @@ impl Store {
             .iter()
             .map(|n| (n.id.clone(), (n.title.clone(), n.notebook.clone())))
             .collect();
-        *self.logical.borrow_mut() = notes
-            .iter()
-            .map(|n| Ok((n.id.clone(), note_hash(n)?)))
-            .collect::<Result<_, String>>()?;
+        *self.logical.borrow_mut() = logical;
         Ok(())
     }
     pub fn save_note(&mut self, note: &Note) -> Result<(), String> {
@@ -757,7 +576,8 @@ impl Store {
             return Err(format!("Document {} has not been created", note.id));
         };
         let mut desired = BTreeMap::new();
-        let entry = self.plan_note(note, &mut desired)?;
+        let digest = note_hash(note)?;
+        let entry = self.plan_note(note, digest, &mut desired)?;
         let moved = self.index.borrow().entries[idx].path != entry.path;
         if moved {
             let mut index = self.index.borrow().clone();
@@ -768,25 +588,41 @@ impl Store {
         if moved {
             self.index.borrow_mut().entries[idx] = entry;
         }
-        self.logical
-            .borrow_mut()
-            .insert(note.id.clone(), note_hash(note)?);
+        self.logical.borrow_mut().insert(note.id.clone(), digest);
         self.locations
             .borrow_mut()
             .insert(note.id.clone(), (note.title.clone(), note.notebook.clone()));
         Ok(())
     }
-    fn preferences(&self) -> Result<BTreeMap<String, String>, String> {
-        match read_optional(&self.root.join(".echo/settings.json"))? {
-            None => Ok(BTreeMap::new()),
-            Some(v) => serde_json::from_slice(&v).map_err(|e| format!("Invalid settings: {e}")),
+    /// A previous first launch may have written the artwork but not the notes yet.
+    /// Reuse identical bytes, never overwrite a different file in the library.
+    pub(crate) fn install_example_image(&self, rel: &str, bytes: &[u8]) -> Result<(), String> {
+        let path = safe_path(&self.root, rel)?;
+        match fs::metadata(&path) {
+            Ok(meta) => {
+                if meta.is_file() && meta.len() == bytes.len() as u64
+                    && fs::read(&path).map_err(|e| format!("{rel}: {e}"))? == bytes
+                {
+                    Ok(())
+                } else {
+                    Err(format!("A different file already exists at {rel}"))
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                atomic(&path, bytes, None).map_err(|e| format!("{rel}: {e}"))
+            }
+            Err(e) => Err(format!("{rel}: {e}")),
         }
+    }
+    pub(crate) fn preferences(&self) -> Result<BTreeMap<String, String>, String> {
+        self.wait_for_background()?;
+        let bytes = read_optional(&safe_path(&self.root, ".echo/settings.json")?)?;
+        opening::parse_preferences(bytes.as_deref())
     }
     pub fn set_preference(&self, key: &str, value: &str) -> Result<(), String> {
         self.set_preferences(&[(key, value)])
     }
     pub fn set_preferences(&self, changes: &[(&str, &str)]) -> Result<(), String> {
-        self.flush_background()?;
         let mut prefs = self.preferences()?;
         for (key, value) in changes {
             prefs.insert((*key).into(), (*value).into());
@@ -796,16 +632,12 @@ impl Store {
             Some(json(&prefs)?),
         )]))
     }
+    #[cfg(test)]
     pub fn preference(&self, key: &str) -> Option<String> {
-        self.flush_background()
-            .expect("pending library write must finish before reading preferences");
         self.preferences()
             .expect("library settings must be valid JSON")
             .get(key)
             .cloned()
-    }
-    pub fn selected(&self) -> Option<String> {
-        self.preference("selected")
     }
 }
 pub fn data_root() -> PathBuf {
@@ -829,6 +661,10 @@ pub fn import_library(input: &Path, target: &Path) -> Result<(), String> {
     let input: Import = serde_json::from_slice(&fs::read(input).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     let mut store = Store::open(target.into())?;
+    // A library with a missing index can still have documents and boards.
+    if !store.index.borrow().entries.is_empty() {
+        return Err("Import target already contains notes".into());
+    }
     let selected = input
         .preferences
         .get("selected")
@@ -937,9 +773,10 @@ mod file_tests {
         atomic(
             &temp.0.join(".echo/transaction.json"),
             json(&tx).unwrap().as_bytes(),
+            None,
         )
         .unwrap();
-        atomic(&temp.0.join(&path), modified.as_bytes()).unwrap();
+        atomic(&temp.0.join(&path), modified.as_bytes(), Some(hash(original.as_bytes()))).unwrap();
         drop(store);
         let store = Store::open(temp.0.clone()).unwrap();
         assert_eq!(store.preference("ui_language").as_deref(), Some("en"));
@@ -951,6 +788,92 @@ mod file_tests {
             "Recovered"
         );
     }
+    #[test]
+    fn replacement_rechecks_the_previous_version_and_leaves_no_partial_file() {
+        let temp = Temp::new();
+        fs::create_dir_all(&temp.0).unwrap();
+        let path = temp.0.join("笔记.md");
+        atomic(&path, b"first", None).unwrap();
+        let before = fingerprint(&path).unwrap();
+        fs::write(&path, b"other").unwrap();
+        assert!(atomic(&path, b"local", before).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"other");
+        assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 1);
+        fs::remove_file(&path).unwrap();
+        assert!(atomic(&path, b"local", before).is_err());
+        assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn interrupted_save_checks_later_conflicts_before_replacing_or_deleting_any_file() {
+        let temp = Temp::new();
+        let mut store = Store::open(temp.0.clone()).unwrap();
+        let note = note();
+        store.save(std::slice::from_ref(&note), &note.id).unwrap();
+        let relative = store.index.borrow().entries[0].path.clone();
+        let path = temp.0.join(&relative);
+        let original = fs::read_to_string(&path).unwrap();
+        let settings = temp.0.join(".echo/settings.json");
+        let preferences = fs::read(&settings).unwrap();
+        let obsolete = temp.0.join(".echo/obsolete");
+        fs::write(&obsolete, "old").unwrap();
+        let tx = Transaction {
+            version: 1,
+            changes: vec![
+                Change {
+                    path: relative,
+                    before: Some(hash(original.as_bytes())),
+                    content: Some(original.replace("Body", "Recovered")),
+                },
+                Change {
+                    path: ".echo/obsolete".into(),
+                    before: fingerprint(&obsolete).unwrap(),
+                    content: None,
+                },
+                Change {
+                    path: ".echo/settings.json".into(),
+                    before: Some(hash(&preferences)),
+                    content: Some("{\"ui_language\":\"en\"}".into()),
+                },
+            ],
+        };
+        let journal = temp.0.join(".echo/transaction.json");
+        atomic(&journal, json(&tx).unwrap().as_bytes(), None).unwrap();
+        assert!(store.set_preference("ui_language", "zh").is_err());
+        drop(store);
+        fs::write(&settings, "{}").unwrap();
+        assert!(Store::open(temp.0.clone()).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        assert_eq!(fs::read_to_string(&settings).unwrap(), "{}");
+        assert!(obsolete.exists() && journal.exists());
+        fs::write(&settings, preferences).unwrap();
+        let recovered = Store::open(temp.0.clone()).unwrap();
+        assert_eq!(recovered.preference("ui_language").as_deref(), Some("en"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), original.replace("Body", "Recovered"));
+        assert!(!obsolete.exists() && !journal.exists());
+        drop(recovered);
+        assert!(Store::open(temp.0.clone()).unwrap().load().is_ok());
+    }
+
+    #[test]
+    fn a_partial_staging_file_never_replaces_the_last_completed_document() {
+        let temp = Temp::new();
+        let mut store = Store::open(temp.0.clone()).unwrap();
+        let mut note = note();
+        store.save(std::slice::from_ref(&note), &note.id).unwrap();
+        note.doc.as_mut().unwrap().blocks[0].text = crate::doc_core::RichText::plain("已保存");
+        store.save_note(&note).unwrap();
+        let path = temp.0.join(&store.index.borrow().entries[0].path);
+        let partial = path.with_file_name(".echo-write-interrupted");
+        fs::write(partial, "---\necho: {").unwrap();
+        drop(store);
+        let mut reopened = Store::open(temp.0.clone()).unwrap();
+        assert_eq!(reopened.load().unwrap(), vec![note.clone()]);
+        note.doc.as_mut().unwrap().blocks[0].text = crate::doc_core::RichText::plain("继续编辑");
+        reopened.save_note(&note).unwrap();
+        assert_eq!(reopened.load_note(&note.id).unwrap(), note);
+    }
+
     #[test]
     fn conflicting_external_edits_are_never_overwritten() {
         let temp = Temp::new();
@@ -981,3 +904,7 @@ mod portable_names {
         assert_eq!(super::file_name(" . "), "Untitled");
     }
 }
+
+#[cfg(test)]
+#[path = "write_tests.rs"]
+mod write_tests;

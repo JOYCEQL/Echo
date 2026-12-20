@@ -126,7 +126,7 @@ fn space_item(s: &State, i: usize, item_width: f32) -> El {
         .fill(if drop_target { c(crate::ui::accent(s)).alpha(0.13) } else { rune::Color::TRANSPARENT })
         .hover(if active { rune::Color::TRANSPARENT } else { crate::ui::nav_hover(s) })
         .opacity(if dragging { 0.4 } else { 1. })
-        .child(crate::notebook_icons::space(s.theme()).key(format!("book-icon-{i}")))
+        .child(crate::notebook_icons::sidebar_space(&book, s.theme()).key(format!("book-icon-{i}")))
         .child(label(s.book_name(&book), text::BASE, if active { weight::MEDIUM } else { weight::REGULAR }, ink)
             .key(format!("book-label-{i}")).grow(1.).min_w(0.).truncate())
         .on_drawn_layout_tx(move |s: &mut State, r, tx| {
@@ -462,8 +462,7 @@ pub(crate) fn page_menu_popover(s: &State, w: f32, h: f32) -> Option<El> {
         file_group=file_group.child(crate::overlays::menu_item(s,key,s.tr(title),&DOWNLOAD,true,false)
             .on_press_tx(move |s:&mut State,tx| {
                 s.page_menu=None;
-                s.select_note(&id);
-                if s.document_save_failed || s.current != id {return;}
+                if !s.select_note(&id) { return; }
                 let Some(note)=s.note() else {return};
                 let options=rune::FileDialogOptions{
                     title:s.tr(title).into(),
@@ -548,8 +547,9 @@ pub(crate) fn page_menu_popover(s: &State, w: f32, h: f32) -> Option<El> {
         crate::overlays::menu_item(s, "page-opt-trash", s.tr("移至回收站"), &TRASH_2, true, true)
             .on_press_tx(move |s: &mut State, tx| {
                 s.page_menu = None;
-                s.select_note(&id);
-                s.trash_note();
+                if s.select_note(&id) {
+                    s.trash_note();
+                }
                 tx.instant();
             })
     };

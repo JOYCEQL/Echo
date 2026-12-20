@@ -77,6 +77,9 @@ fn segments(paths: Vec<Path>, style: Stroke, continuous: bool) -> Vec<Path> {
 }
 
 impl Item {
+    /// Minimum painted width in screen points, including a pen tap.
+    pub const MIN_STROKE_WIDTH: f32 = 0.6;
+
     pub fn drawing(&self, z: f32) -> Drawing {
         let [l, t, r, b] = self.bounds();
         let mut d = Drawing {
@@ -86,6 +89,18 @@ impl Item {
             solids: vec![],
         };
         if matches!(self.kind, Text | Picture) {
+            return d;
+        }
+        if self.kind == Pen && self.points.len() == 2 && self.points[0] == self.points[1] {
+            // Touchdown and a tap have no direction. Draw the round nib at
+            // the contact point, without offsetting either stored endpoint.
+            let diameter = (self.width * z).max(Self::MIN_STROKE_WIDTH);
+            d.solids.push(
+                outline(Ellipse, diameter, diameter, true)
+                    .into_iter()
+                    .map(|p| sub(p, [diameter * 0.5; 2]))
+                    .collect(),
+            );
             return d;
         }
         let path = if self.kind.closed() || self.kind == Frame {

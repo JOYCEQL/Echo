@@ -1,5 +1,7 @@
 //! Editable examples for a new library, written through the normal Markdown store.
 mod coast;
+mod actions;
+pub use actions::quick_start;
 use crate::{
     i18n::Language,
     doc_core::{DocBlockKind as K, DocDocument, NoteFormat, RichText, TextMarks},
@@ -8,7 +10,8 @@ use crate::{
     table_data::TableData,
 };
 
-pub const NOTEBOOKS: &str = "Work,Product,Design,Study,Life,Ideas";
+pub use crate::library_data::NOTEBOOKS;
+pub const DOCUMENT_ID: &str = "welcome-document";
 pub const BOARD_ID: &str = "welcome-board";
 const COAST_IMAGE: &str = "images/welcome-coast.jpg";
 const IMAGE: &str = "images/welcome-walk.png";
@@ -42,9 +45,9 @@ fn guide() -> DocDocument {
     let mut doc = DocDocument::empty();
     doc.title = RichText::plain("Welcome to Echo");
     doc.blocks.clear();
-    paragraph(&mut doc, K::Text, "This is your Work space. Documents and whiteboards live on your computer, so you can edit them offline. Try writing a plan on this page, then open Weekend Walk to arrange the same ideas on a whiteboard. Both pages are yours to change.");
+    paragraph(&mut doc, K::Text, "Try editing this page. Echo saves your notes on this computer as you write, even when you’re offline.");
     heading(&mut doc, 2, "Start with a small plan");
-    paragraph(&mut doc, K::Text, "If you had an hour to spare on Saturday, where would you go? Click the sentence below and change the destination. Echo saves as you type.");
+    paragraph(&mut doc, K::Text, "Where would you spend a free Saturday? Change the destination in the sentence below.");
     let mut sentence = doc.new_block(K::Text, "");
     sentence.text.push("On Saturday I’ll stop at ", TextMarks::default());
     sentence.text.push("the bookshop by the river", TextMarks { bold: true, ..Default::default() });
@@ -129,7 +132,7 @@ pub fn notes(language: Language) -> Result<Vec<Note>, String> {
         Language::English => (guide(), "Weekend Walk", "Bookshop · Riverside · Bakery · Sunset"),
         Language::Chinese => (coastal_guide(), "坐慢车去看海", "海边电车 · 海边书店 · 白灯塔 · 日落"),
     };
-    let mut document = note("welcome-document", &doc.title.text, &doc.preview_text(), NoteFormat::Document);
+    let mut document = note(DOCUMENT_ID, &doc.title.text, &doc.preview_text(), NoteFormat::Document);
     document.doc = Some(doc);
     let mut board = note(BOARD_ID, title, preview, NoteFormat::Whiteboard);
     let scene = coast::board(language);
@@ -144,7 +147,7 @@ pub fn initialize(store: &mut Store, language: Language) -> Result<Vec<Note>, St
         Language::English => (IMAGE, include_bytes!("../assets/welcome-walk.png").as_slice()),
         Language::Chinese => (COAST_IMAGE, coast::ART),
     };
-    std::fs::write(store.root.join(image), bytes).map_err(|e| e.to_string())?;
+    store.install_example_image(image, bytes)?;
     store.save_with_preferences(&notes, &notes[0].id, &[("book_order", NOTEBOOKS)])?;
     Ok(notes)
 }

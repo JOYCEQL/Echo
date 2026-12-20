@@ -5,6 +5,7 @@ mod doc_core;
 #[path = "editor/view.rs"]
 mod doc_editor;
 mod doc_mode;
+mod doc_style;
 #[path = "editor/tables.rs"]
 mod doc_tables;
 #[path = "domain/color.rs"]
@@ -48,6 +49,7 @@ mod reader;
 #[path = "persistence/writer.rs"]
 mod save_writer;
 mod settings;
+mod startup;
 #[path = "persistence/store.rs"]
 mod storage;
 #[path = "domain/table.rs"]
@@ -68,6 +70,10 @@ fn setup(s: &mut State, waker: Waker) {
     let cache = ImageCache::new(waker);
     s.page_icons.load(&cache);
     s.cache = Some(cache);
+    #[cfg(target_os = "macos")]
+    if let Ok(executable) = std::env::current_exe() {
+        s.prepare_installation(platform::app_bundle(&executable).is_some_and(platform::needs_installation));
+    }
     update::show_release_note(s);
 }
 pub(crate) fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
@@ -183,23 +189,26 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         s.mode == model::WorkspaceMode::Document && tx.focused().is_none(),
         tx,
     );
-    let mut document_saved = false;
+    let saving_document = s.store.saving_document();
+    let mut save_status_changed = false;
     if let Some(result) = s.store.poll_save() {
         if let Err(error) = result {
-            s.message = Some(format!("{}: {error}", s.tr("保存失败")));
-            s.document_save_failed = true;
+            s.report_save_failure(&error);
             let now = std::time::Instant::now();
             s.pending_document_save.get_or_insert((now, now));
             return true;
+        }
+        if saving_document && s.pending_document_save.is_none() {
+            s.confirm_save();
+            save_status_changed = true;
         }
     }
     if let Some(deadline) = s.document_save_deadline() {
         let now = std::time::Instant::now();
         if now >= deadline && !s.store.saving() {
-            document_saved = s.start_document_save();
             // Report a persistence error immediately; keep the unsaved state for explicit
             // save/close or the next edit, without a busy retry loop.
-            if !document_saved {
+            if !s.start_document_save() {
                 return true;
             }
         } else if now < deadline {
@@ -235,7 +244,7 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         || formulas_ready
         || board_changed
         || images_ready
-        || document_saved
+        || save_status_changed
         || rename_blurred
         || expired_doc_copy
         || expired_outline_flash
@@ -271,10 +280,7 @@ fn main() {
         match platform::claim_library_window() {
             Ok(true) => {}
             Ok(false) => return,
-            Err(error) => {
-                eprintln!("Cannot open the Echo library: {error}");
-                std::process::exit(1);
-            }
+            Err(error) => startup::StartupError::Open(error.to_string()).exit(&storage::data_root()),
         }
     }
     #[cfg(target_os = "windows")]

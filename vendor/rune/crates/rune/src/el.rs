@@ -47,6 +47,7 @@ mod text_spec;
 mod tx;
 pub(crate) mod virtual_list;
 pub(crate) mod virtual_rows;
+pub use virtual_rows::BlockHeights;
 mod visual;
 mod visuals;
 

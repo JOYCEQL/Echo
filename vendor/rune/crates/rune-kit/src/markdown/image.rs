@@ -7,7 +7,19 @@ use rune::{Image, Pixels};
 use super::*;
 
 /// The picture an app has for an image's source.
-pub(super) type ImageWire = Rc<dyn Fn(&str) -> Option<Image>>;
+#[derive(Clone)]
+pub(super) enum ImageWire {
+    Immediate(Rc<dyn Fn(&str) -> Option<Image>>),
+    Block(Rc<dyn Fn(&str, &str, &str, El, Option<ImagePress>) -> El>),
+}
+
+/// One mounted image block. A status row can show progress or an inline
+/// diagnostic without retaining the image in the document template.
+pub enum BlockImage {
+    Picture(Image),
+    Status(Box<El>),
+    Missing,
+}
 /// Wraps a shown image (see [`Markdown::image_frame`]).
 pub(super) type ImagePress = Rc<dyn Fn(El, &ImageFrame<'_>) -> El>;
 
@@ -39,7 +51,25 @@ impl Markdown {
     /// one, the image shows Chromium's broken-image glyph and its alt text, as a web page does
     /// for an `<img>` with no picture. Without this, every image does.
     pub fn images(mut self, f: impl Fn(&str) -> Option<Image> + 'static) -> Self {
-        self.images = Some(Rc::new(f));
+        self.images = Some(ImageWire::Immediate(Rc::new(f)));
+        self
+    }
+
+    /// Look up pictures as their rows mount under `El::virtual_blocks`.
+    /// The stored document only keeps the source and its text representation.
+    pub fn block_images<S: 'static>(mut self, f: impl Fn(&S, &str, &str) -> BlockImage + 'static) -> Self {
+        let lookup = Rc::new(f);
+        self.images = Some(ImageWire::Block(Rc::new(move |src, alt, title, missing, frame| {
+            let lookup = lookup.clone();
+            let (src, alt, title) = (src.to_owned(), alt.to_owned(), title.to_owned());
+            col().w_full().virtual_block_child(move |s: &S| {
+                match lookup(s, &src, &alt) {
+                    BlockImage::Picture(image) => Renderer::picture(&src, &alt, &title, Some(image), &frame, || missing.clone()),
+                    BlockImage::Status(row) => *row,
+                    BlockImage::Missing => missing.clone(),
+                }
+            })
+        })));
         self
     }
 
@@ -54,14 +84,22 @@ impl Markdown {
 
 impl Renderer {
     pub(super) fn image(&self, src: &str, alt: &str, title: &str) -> El {
-        let shown = self.images.as_ref().and_then(|f| f(src)).filter(|i| i.is_ready() && i.error().is_none()).and_then(|i| Some((i.size()?, i)));
-        let Some(([w, _], picture)) = shown else { return self.broken(alt) };
+        match &self.images {
+            Some(ImageWire::Block(build)) => build(src, alt, title, self.broken(alt), self.on_image.clone()),
+            Some(ImageWire::Immediate(f)) => Self::picture(src, alt, title, f(src), &self.on_image, || self.broken(alt)),
+            None => self.broken(alt),
+        }
+    }
+
+    fn picture(src: &str, alt: &str, title: &str, image: Option<Image>, on_image: &Option<ImagePress>, broken: impl FnOnce() -> El) -> El {
+        let shown = image.and_then(|picture| Some((picture.size()?, picture)));
+        let Some(([w, _], picture)) = shown else { return broken() };
         // Its own size in points, as a browser draws an image's pixels at 1x, up to the text's width.
         let mut e = el().role("image").label(if alt.is_empty() { "Image preview" } else { alt }).w_full().max_w(w as f32).pixels(picture.pixels()).radius(4.0).cursor(Cursor::ZoomIn);
         if !title.is_empty() {
             e = e.help(title);
         }
-        match &self.on_image {
+        match on_image {
             Some(frame) => frame(e, &ImageFrame { src, alt, image: &picture }),
             None => e,
         }

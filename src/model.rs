@@ -1,5 +1,6 @@
 use crate::doc_core::NoteFormat;
 use crate::storage::{Store, data_root};
+use crate::startup::StartupError;
 use rune::{Image, ImageCache, TextEdit};
 use std::{
     collections::HashMap,
@@ -104,12 +105,23 @@ pub struct PageMenu {
     pub return_focus: Option<String>,
 }
 
+struct BoardImage {
+    // Hold the allocation while its address is used as the cache key.
+    _source: std::sync::Arc<echo_board::PictureData>,
+    image: Image,
+    loading: bool,
+    visible: bool,
+}
+
 pub struct State {
     pub updater: crate::update::Updater,
     pub editor: crate::editor_sessions::Sessions,
     pub language: crate::i18n::Language,
+    pub show_welcome_actions: bool,
+    pub(crate) welcome_after_install: bool,
     pub pending_document_save: Option<(std::time::Instant, std::time::Instant)>,
     pub document_save_failed: bool,
+    save_alert: Option<String>,
     pending_navigation: Option<std::time::Instant>,
     pub nav_focus: Option<String>,
     pub pane_widths: crate::panes::Widths,
@@ -125,7 +137,7 @@ pub struct State {
     pub board: echo_board::Engine,
     pub board_text: TextEdit,
     pub board_query: TextEdit,
-    board_images: std::cell::RefCell<HashMap<usize, (std::sync::Arc<echo_board::PictureData>, Image)>>,
+    board_images: std::cell::RefCell<HashMap<usize, BoardImage>>,
     pub scroll_pos: std::rc::Rc<std::cell::Cell<rune::ScrollPos>>,
     pub pending_scroll: Option<[f32; 2]>,
 
@@ -195,97 +207,94 @@ impl State {
     }
 
     pub fn new() -> Self {
-        Self::from_root(data_root())
+        let root = data_root();
+        Self::try_from_root(root.clone()).unwrap_or_else(|error| error.exit(&root))
     }
+    #[cfg(test)]
     pub fn from_root(root: PathBuf) -> Self {
-        let mut store = Store::open(root).unwrap_or_else(|e| {
-            eprintln!("Cannot open Echo data: {e}");
-            std::process::exit(1)
-        });
-        let mut notes = store.load().unwrap_or_else(|e| {
-            eprintln!("Cannot read Echo data: {e}");
-            std::process::exit(1)
-        });
-        let language =
-            crate::i18n::Language::from_preference(store.preference("ui_language").as_deref());
-        if notes.is_empty() && store.preference("book_order").is_none() {
-            notes = crate::welcome::initialize(&mut store, language).expect("initialize welcome examples");
+        Self::try_from_root(root).expect("open isolated test library")
+    }
+    pub(crate) fn try_from_root(root: PathBuf) -> Result<Self, StartupError> {
+        let source = crate::storage::LibrarySource::read(root).map_err(StartupError::Open)?;
+        // Validate a single settings snapshot before writing any first-run examples.
+        // In particular, a malformed file is never an indication of an empty library.
+        let mut prefs = source.preferences().map_err(|e| StartupError::Settings(None, e))?;
+        let preference = |key: &str| prefs.get(key).map(String::as_str);
+        let language = crate::i18n::Language::from_preference(preference("ui_language"))
+            .map_err(|e| StartupError::Settings(None, e.into()))?;
+        let invalid = |key: &str, e: serde_json::Error| {
+            StartupError::Settings(Some(language), format!("{key}: {e}"))
+        };
+        let sidebar_material: crate::material::Settings = preference("sidebar_material_light")
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|e| invalid("sidebar_material_light", e))?
+            .unwrap_or_default();
+        if sidebar_material.grain > 100 {
+            return Err(StartupError::Settings(Some(language), "sidebar_material_light.grain must be in 0..=100".into()));
         }
-        let current = store
-            .selected()
-            .filter(|id| notes.iter().any(|n| &n.id == id))
-            .unwrap_or_else(|| notes.first().map(|n| n.id.clone()).unwrap_or_default());
-        let n = notes.iter().find(|n| n.id == current);
-        let mode = n.map_or(WorkspaceMode::Document, |n| {
-            WorkspaceMode::from_format(n.format)
-        });
-        let book = n.map(|n| n.notebook.clone()).unwrap_or_default();
-        let sidebar_material = match store.preference("sidebar_material_light") {
-            None => crate::material::Settings::default(),
-            Some(raw) => {
-                let value: crate::material::Settings = serde_json::from_str(&raw)
-                    .expect("sidebar_material must contain valid saved appearance settings");
-                assert!(
-                    value.grain <= 100,
-                    "saved grain must be in 0..=100"
-                );
-                value
-            }
-        };
-        let sidebar_collapsed = matches!(
-            store.preference("sidebar_collapsed").as_deref(),
-            Some("1" | "true")
+        let pane_widths = preference("pane_widths_light")
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|e| invalid("pane_widths_light", e))?
+            .unwrap_or_default();
+        let doc_outlines = preference("document_outlines")
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|e| invalid("document_outlines", e))?
+            .unwrap_or_default();
+        // An empty index is still an existing library, including after the
+        // last space was deleted and only the settings file went missing.
+        let has_index = source.has_index();
+        let recovered_new_library = source.recovered_new_library;
+        let (mut store, mut notes) = source.load(&prefs).map_err(|e| StartupError::Read(language, e))?;
+        let first_launch = !has_index && notes.is_empty() && !prefs.contains_key("book_order");
+        if first_launch {
+            notes = crate::welcome::initialize(&mut store, language)
+                .map_err(|e| StartupError::Welcome(language, e))?;
+            prefs = store.preferences().map_err(|e| StartupError::Settings(Some(language), e))?;
+        }
+        let preference = |key: &str| prefs.get(key).map(String::as_str);
+        let book_order = crate::library_data::space_order(preference("book_order"), &notes);
+        let (book, current) = crate::library_data::initial_selection(
+            &notes,
+            &book_order,
+            preference("selected"),
+            preference("selected_book"),
         );
-        let mut book_order: Vec<String> = match store.preference("book_order") {
-            Some(raw) => raw
-                .split(',')
-                .map(str::trim)
-                .filter(|key| !key.is_empty() && *key != "回收站")
-                .map(str::to_owned)
-                .collect(),
-            None => Vec::new(),
-        };
-        let mut seen = std::collections::HashSet::new();
-        book_order.retain(|key| seen.insert(key.clone()));
+        // Recovery finished creating the sample pages before the first window
+        // could appear. Show the actions once without installing anything again.
+        let recovered_welcome = recovered_new_library
+            && current == crate::welcome::DOCUMENT_ID
+            && notes.len() == 2
+            && notes.iter().any(|n| n.id == crate::welcome::BOARD_ID);
+        let sidebar_collapsed = matches!(preference("sidebar_collapsed"), Some("1" | "true"));
         let mut tree_expanded = std::collections::HashSet::new();
         if let Some(first) = book_order.first() {
             tree_expanded.insert(format!("book:{first}"));
         }
-        tree_expanded.insert(format!("book:{book}"));
+        if !book.is_empty() {
+            tree_expanded.insert(format!("book:{book}"));
+        }
         for note in &notes {
             if let Some(pid) = &note.parent_id {
                 tree_expanded.insert(pid.clone());
             }
         }
-        let book_names = book_order
+        // Names are independent of membership. A page moved externally can
+        // reveal an existing space on refresh, without a restart.
+        let book_names = prefs
             .iter()
-            .map(String::as_str)
-            .chain(notes.iter().map(|n| n.original_book.as_str()))
-            .chain(std::iter::once("回收站"))
-            .filter_map(|key| {
-                store
-                    .preference(&format!("book-name/{key}"))
-                    .map(|value| (key.to_string(), value))
+            .filter_map(|(field, value)| {
+                let key = field.strip_prefix("book-name/")?;
+                Some((key.to_owned(), value.clone()))
             })
             .collect();
-        let pane_widths = match store.preference("pane_widths_light") {
-            Some(raw) => serde_json::from_str(&raw).expect("stored pane widths must be valid JSON"),
-            None => crate::panes::Widths::default(),
-        };
-        let empty_book = if store.selected().as_deref() == Some("") {
-            store.preference("selected_book")
-        } else {
-            None
-        };
-        let doc_outlines = match store.preference("document_outlines") {
-            Some(raw) => {
-                serde_json::from_str(&raw).expect("saved document outline IDs must be valid JSON")
-            }
-            None => std::collections::BTreeSet::new(),
-        };
         let mut state = Self {
             editor: Default::default(),
             language,
+            show_welcome_actions: first_launch || recovered_welcome,
+            welcome_after_install: preference("welcome_after_install") == Some("1"),
             pane_widths,
             pane_resize: None,
             pane_hover: None,
@@ -293,7 +302,7 @@ impl State {
             renaming: None,
             name_input: TextEdit::new(""),
             book_names,
-            updater: crate::update::Updater::new(store.preference("automatic_updates").as_deref().unwrap_or("true") == "true"),
+            updater: crate::update::Updater::new(matches!(preference("automatic_updates"), None | Some("true"))),
             store,
             notes,
             current,
@@ -333,8 +342,9 @@ impl State {
             clock: 0.,
             pending_document_save: None,
             document_save_failed: false,
+            save_alert: None,
             pending_navigation: None,
-            mode,
+            mode: WorkspaceMode::Document,
             tree_expanded,
             doc_outlines,
             hovered_nav: None,
@@ -346,25 +356,10 @@ impl State {
             just_dragged_nav: false,
             window_waker: None,
         };
-        if state.book.is_empty() && let Some(first) = state.book_order.first() {
-            state.book.clone_from(first);
-        }
         state.ensure_selected_note();
         state.rebuild_editors();
         state.load_active_doc_session(false);
-        if let Some(book) = empty_book {
-            if state.book_order.contains(&book) || (book.is_empty() && state.book_order.is_empty())
-            {
-                state.select_book(&book);
-            }
-        }
-        if state.book_order.is_empty() {
-            state.book.clear();
-            state.current.clear();
-            state.rebuild_editors();
-            state.load_active_doc_session(false);
-        }
-        state
+        Ok(state)
     }
     pub fn active_format(&self) -> crate::doc_core::NoteFormat {
         match self.mode {
@@ -468,9 +463,9 @@ impl State {
             .iter()
             .find(|n| n.id == self.current && n.format == fmt)
         {
-            let doc = n.doc.clone().unwrap_or_default();
-            let id = n.id.clone();
-            self.editor.load_document(&id, doc, focus);
+            let doc = n.doc.as_ref().expect("document note has a document");
+            self.editor.load_document(&n.id, doc, focus, n.pan);
+            self.pending_scroll = Some(self.editor.scroll);
         } else {
             self.editor.clear();
         }
@@ -558,12 +553,14 @@ impl State {
         if insert_at == from_slot {
             return false;
         }
-        let item = self.book_order.remove(from_slot);
-        self.book_order.insert(insert_at, item);
-        let joined = self.book_order.join(",");
-        if let Err(e) = self.store.set_preference("book_order", &joined) {
+        let mut order = self.book_order.clone();
+        let item = order.remove(from_slot);
+        order.insert(insert_at, item);
+        if let Err(e) = self.store.set_preference("book_order", &order.join(",")) {
             self.message = Some(format!("{}: {e}", self.tr("空间排序保存失败")));
+            return false;
         }
+        self.book_order = order;
         true
     }
 
@@ -753,6 +750,7 @@ impl State {
             return false;
         }
         self.finish_edit();
+        if self.document_save_failed { return false; }
         self.remember();
         let Some(note_pos) = self.notes.iter().position(|n| n.id == note_id) else {
             return false;
@@ -803,7 +801,11 @@ impl State {
         }
         let count = trashed_ids.len();
         self.finish_edit();
+        if self.document_save_failed { return 0; }
         self.remember();
+        for id in &trashed_ids {
+            self.editor.forget(id);
+        }
         self.notes
             .retain(|n| !(n.notebook == "回收站" && format.is_none_or(|f| n.format == f)));
         self.ensure_selected_note();
@@ -822,7 +824,9 @@ impl State {
             return;
         }
         self.finish_edit();
+        if self.document_save_failed { return; }
         self.remember();
+        self.editor.forget(id);
         self.notes.retain(|n| n.id != id);
 
         self.ensure_selected_note();
@@ -907,7 +911,26 @@ impl State {
             self.message = Some(format!("{}: {e}", self.tr("侧边栏状态保存失败")));
         }
     }
+    fn capture_document_scroll(&mut self) {
+        if self.mode == WorkspaceMode::Document
+            && self.editor.active.note_id == self.current
+            && self.settings.is_none()
+            && self.reader.is_none()
+            && self.pending_scroll.is_none()
+        {
+            self.editor.scroll = self.scroll_pos.get().offset;
+        }
+    }
+    fn remember_document_scroll(&mut self) {
+        self.capture_document_scroll();
+        if self.mode == WorkspaceMode::Document && self.editor.active.note_id == self.current {
+            let offset = self.editor.scroll;
+            if let Some(note) = self.note_mut() { note.pan = offset; }
+        }
+    }
     fn leave_workspace(&mut self, tx: &mut rune::Tx) {
+        // Scrolling alone does not trigger a save. Capture the last visible frame before leaving.
+        self.remember_document_scroll();
         self.doc_options_open = false;
         self.page_menu = None;
         self.workspace_focus = if self.editor.active.focused {
@@ -951,7 +974,7 @@ impl State {
     }
     fn return_to_workspace(&mut self, tx: &mut rune::Tx) {
         if let Some(n) = self.note() {
-            self.pending_scroll = Some(n.pan);
+            tx.scroll_to_instant(self.scroll_key(), n.pan[0], n.pan[1]);
         }
         let [x, y] = self.list_offset.get();
         tx.scroll_to_instant("notes-scroll", x, y);
@@ -1032,19 +1055,39 @@ impl State {
             })
             .collect()
     }
-    pub fn save(&mut self) {
-        if self.mode == WorkspaceMode::Document && self.settings.is_none() && self.pending_scroll.is_none() {
-            let offset = self.scroll_pos.get().offset;
-            if let Some(n) = self.note_mut() { n.pan = offset; }
+    pub(crate) fn report_save_failure(&mut self, error: &str) {
+        let notice = if let Some(file) = crate::storage::conflict_name(error) {
+            format!("{}\n{file}", self.tr("文件已在外部更改。关闭前，请先复制尚未保存的内容。"))
+        } else {
+            format!("{}: {error}", self.tr("保存失败"))
+        };
+        self.document_save_failed = true;
+        self.save_alert = Some(notice.clone());
+        self.message = Some(notice);
+    }
+    pub(crate) fn confirm_save(&mut self) {
+        self.document_save_failed = false;
+        if let Some(alert) = self.save_alert.take()
+            && self.message.as_ref() == Some(&alert)
+        {
+            self.message = None;
         }
-        let result = self.store.save_with_preferences(&self.notes, &self.current, &[("selected_book", &self.book)]);
+    }
+    pub fn save(&mut self) {
+        self.remember_document_scroll();
+        // Persist space membership with the pages. Moving the last page out
+        // of a space must leave the empty space available on the next open.
+        let result = self.store.save_with_preferences(
+            &self.notes,
+            &self.current,
+            &[("selected_book", &self.book), ("book_order", &self.book_order.join(","))],
+        );
         if let Err(e) = result {
-            self.message = Some(format!("{}: {e}", self.tr("保存失败")));
-            self.document_save_failed = true;
+            self.report_save_failure(&e);
         } else {
             self.pending_document_save = None;
             self.pending_navigation = None;
-            self.document_save_failed = false;
+            self.confirm_save();
         }
     }
     pub fn queue_document_save(&mut self) {
@@ -1071,12 +1114,11 @@ impl State {
         match self.store.save_note(note) {
             Ok(()) => {
                 self.pending_document_save = None;
-                self.document_save_failed = false;
+                self.confirm_save();
                 true
             }
             Err(e) => {
-                self.message = Some(format!("{}: {e}", self.tr("保存失败")));
-                self.document_save_failed = true;
+                self.report_save_failure(&e);
                 false
             }
         }
@@ -1089,8 +1131,7 @@ impl State {
             None
         };
         if let Err(error) = self.store.save_background(change, self.current.clone(), self.book.clone()) {
-            self.document_save_failed = true;
-            self.message = Some(format!("{}: {error}", self.tr("保存失败")));
+            self.report_save_failure(&error);
             return false;
         }
         self.pending_document_save = None;
@@ -1105,7 +1146,9 @@ impl State {
         self.save();
     }
     pub fn rebuild_editors(&mut self) {
-        self.editor.clear();
+        if self.mode != WorkspaceMode::Document {
+            self.editor.clear();
+        }
         self.board = Default::default();
         if self.current == crate::welcome::BOARD_ID
             && let Some(scene) = self.note().and_then(|n| n.board.as_ref())
@@ -1161,6 +1204,7 @@ impl State {
         self.book = book;
         self.notes.insert(0, note);
         self.pending_scroll = Some([0., 0.]);
+        self.rebuild_editors();
         self.load_active_doc_session(true);
         self.editor.active.focus_title_end();
         self.query.clear();
@@ -1228,7 +1272,12 @@ impl State {
     }
     pub fn set_language(&mut self, language: crate::i18n::Language) {
         match self.store.set_preference("ui_language", language.key()) {
-            Ok(()) => self.language = language,
+            Ok(()) => {
+                if self.message.as_deref() == Some(self.tr(crate::startup::INSTALL_HINT)) {
+                    self.message = Some(language.text(crate::startup::INSTALL_HINT).into());
+                }
+                self.language = language;
+            }
             Err(error) => self.message = Some(format!("{}: {error}", self.tr("保存失败"))),
         }
     }
@@ -1245,11 +1294,18 @@ impl State {
         if self.sidebar_collapsed {
             self.toggle_sidebar();
         }
+        self.reveal_page_in_tree(id, tx);
+        tx.animated();
+    }
+    pub(crate) fn reveal_page_in_tree(&mut self, id: &str, tx: &mut rune::Tx) {
         for (ancestor, _) in self.note_breadcrumbs(id).into_iter().rev().skip(1) {
             self.tree_expanded.insert(ancestor);
         }
+        if self.sidebar_collapsed { return; }
+        if let Some(i) = self.book_order.iter().position(|book| book == &self.book) {
+            tx.scroll_into_view(format!("book-{i}"));
+        }
         tx.scroll_into_view(format!("page-row-{id}"));
-        tx.animated();
     }
     pub fn focus_page_rename(&mut self, id: &str, tx: &mut rune::Tx) {
         self.reveal_page(id, tx);
@@ -1257,6 +1313,7 @@ impl State {
     }
     pub fn begin_rename(&mut self, target: RenameTarget) {
         self.finish_edit();
+        if self.document_save_failed { return; }
         let name = match &target {
             RenameTarget::Book(i) => self.book_name(self.book_at(*i)),
             RenameTarget::Note(id) => match self.notes.iter().find(|n| &n.id == id) {
@@ -1327,6 +1384,7 @@ impl State {
         }
     }
     pub fn finish_edit(&mut self) {
+        self.capture_document_scroll();
         self.end_rename(true);
         if self.mode == WorkspaceMode::Document {
             self.editor.active.commit_cell_edit();
@@ -1343,26 +1401,47 @@ impl State {
             self.save();
         } else if self.pending_document_save.is_some() {
             self.save_current_document();
-        } else if let Err(error) = self.store.flush_background() {
-            self.document_save_failed = true;
-            self.message = Some(format!("{}: {error}", self.tr("保存失败")));
+        } else if self.store.saving() {
+            match self.store.flush_background() {
+                Ok(()) => self.confirm_save(),
+                Err(error) => self.report_save_failure(&error),
+            }
         }
     }
     pub fn scroll_key(&self) -> String {
         format!("page-viewport-{}", self.current)
     }
-    pub fn select_note(&mut self, id: &str) {
+    /// Actions on a page must only proceed after that page was successfully opened.
+    pub fn select_note(&mut self, id: &str) -> bool {
         self.finish_edit();
         if self.document_save_failed {
-            return;
+            return false;
         }
-        let Some(existing) = self.notes.iter_mut().find(|n| n.id == id) else { return; };
-        if let Err(error) = self.store.refresh_note(existing) {
-            self.message = Some(format!("{}: {error}", self.tr("无法读取笔记")));
-            return;
+        let Some(existing) = self.notes.iter_mut().find(|n| n.id == id) else { return false };
+        let refreshed = match self.store.refresh_note(existing) {
+            Ok(changed) => changed,
+            Err(error) => {
+                self.message = Some(format!("{}: {error}", self.tr("无法读取笔记")));
+                return false;
+            }
+        };
+        if refreshed {
+            if existing.notebook != "回收站" && !self.book_order.contains(&existing.notebook) {
+                self.book_order.push(existing.notebook.clone());
+            }
+            self.editor.forget(id);
+        } else if self.current == id && self.editor.active.note_id == id
+            && self.mode == WorkspaceMode::Document && self.book == existing.notebook
+        {
+            self.nav_focus = Some(format!("note:{id}"));
+            self.editor.active.focused = true;
+            self.doc_options_open = false;
+            self.page_menu = None;
+            return true;
         }
         self.activate_saved_note(id);
         self.pending_navigation = Some(std::time::Instant::now());
+        true
     }
 
     pub(crate) fn insert_imported_notes(&mut self, mut imported: Vec<Note>, book: &str) -> Result<(), String> {
@@ -1407,8 +1486,7 @@ impl State {
             .map(|n| n.id.clone());
         self.query.clear();
         if let Some(id) = id {
-            self.select_note(&id);
-            if self.document_save_failed || self.current != id {
+            if !self.select_note(&id) {
                 return;
             }
         } else {
@@ -1481,6 +1559,9 @@ impl State {
             return;
         }
         self.finish_edit();
+        if self.document_save_failed {
+            return;
+        }
         self.remember();
         if let Some(n) = self.note_mut() {
             n.original_book = n.notebook.clone();
@@ -1492,6 +1573,7 @@ impl State {
     }
     pub fn undo(&mut self, redo: bool) {
         self.finish_edit();
+        if self.document_save_failed { return; }
         let next = if redo {
             self.redo.pop()
         } else {
@@ -1520,43 +1602,80 @@ impl State {
             rel if rel.starts_with("images/") && Path::new(rel).components().all(|c| matches!(c, std::path::Component::Normal(_))) => rel,
             _ => return None,
         };
-        self.image_preview(&self.store.root.join(rel), column_width)
-    }
-    pub(crate) fn image_preview(&self, path: &Path, column_width: f32) -> Option<Image> {
-        let cache = self.cache.as_ref()?;
-        let pixels = (column_width * self.display_scale.get()).ceil() as u32;
-        let image = cache.file_preview(path, pixels.clamp(1, 8192).next_multiple_of(128));
+        let image = self.image_preview(&self.store.root.join(rel), column_width)?;
         if !image.is_ready() {
             self.pending_images.borrow_mut().entry(image.id()).or_insert_with(|| image.clone());
         }
         Some(image)
     }
-    pub(crate) fn board_image(&self, pic: &std::sync::Arc<echo_board::PictureData>) -> Option<Image> {
+    pub(crate) fn image_preview(&self, path: &Path, column_width: f32) -> Option<Image> {
+        let cache = self.cache.as_ref()?;
+        let pixels = (column_width * self.display_scale.get()).ceil() as u32;
+        Some(cache.file_preview(path, pixels.clamp(1, 8192).next_multiple_of(128)))
+    }
+    #[cfg(test)]
+    fn images_loading(&self) -> bool {
+        !self.pending_images.borrow().is_empty()
+            || self.reader.as_ref().is_some_and(crate::reader::Reader::images_loading)
+            || self.board_images.borrow().values().any(|e| e.loading)
+    }
+    pub(crate) fn board_image(
+        &self,
+        pic: &std::sync::Arc<echo_board::PictureData>,
+    ) -> Option<Image> {
         let cache = self.cache.as_ref()?;
         let mut images = self.board_images.borrow_mut();
-        let (_, image) = images.entry(std::sync::Arc::as_ptr(pic) as usize).or_insert_with(|| {
-            let image = cache.load(pic.bytes().expect("validated picture"));
-            if !image.is_ready() {
-                self.pending_images.borrow_mut().insert(image.id(), image.clone());
-            }
-            (pic.clone(), image)
-        });
-        Some(image.clone())
+        let entry = images
+            .entry(std::sync::Arc::as_ptr(pic) as usize)
+            .or_insert_with(|| {
+                let image = cache.load(pic.bytes().expect("validated picture"));
+                BoardImage {
+                    _source: pic.clone(),
+                    loading: !image.is_ready(),
+                    image,
+                    visible: false,
+                }
+            });
+        entry.visible = true;
+        Some(entry.image.clone())
+    }
+    pub(crate) fn release_hidden_board_images(&self) {
+        self.board_images
+            .borrow_mut()
+            .retain(|_, entry| std::mem::take(&mut entry.visible));
     }
     pub fn poll_images(&mut self) -> bool {
-        let pending = self.pending_images.get_mut();
-        let before = pending.len();
         let mut error = None;
-        pending.retain(|_, image| {
-            if !image.is_ready() { return true; }
-            if let Some(reason) = image.error() { error = Some(reason.to_string()); }
+        let mut changed = false;
+        let mut loading = |image: &Image| {
+            if !image.is_ready() {
+                return true;
+            }
+            changed = true;
+            if let Some(reason) = image.error() {
+                error = Some(reason.to_string());
+            }
             false
-        });
-        let changed = before != pending.len();
+        };
+        self.pending_images
+            .get_mut()
+            .retain(|_, image| loading(image));
+        // A pending decode belongs to the visible picture. Dropping its
+        // entry also releases the last application-owned loading handle.
+        for entry in self
+            .board_images
+            .get_mut()
+            .values_mut()
+            .filter(|e| e.loading)
+        {
+            entry.loading = loading(&entry.image);
+        }
         if let Some(error) = error {
             self.message = Some(format!("{}: {error}", self.tr("图片无法读取")));
         }
-        changed
+        // Reader failures belong to the image row, not the workspace banner.
+        let reader_changed = self.reader.as_mut().is_some_and(crate::reader::Reader::poll_images);
+        changed || reader_changed
     }
 }
 

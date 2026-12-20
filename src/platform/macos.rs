@@ -13,6 +13,26 @@ pub fn app_bundle(executable: &Path) -> Option<&Path> {
         .then_some(app)
 }
 
+/// A translocated app and the copy on our installer cannot be updated in place.
+pub fn needs_installation(app: &Path) -> bool {
+    if app.components().any(|part| part.as_os_str() == "AppTranslocation") {
+        return true;
+    }
+    // The installer places Echo.app beside a link to /Applications at the volume root.
+    app.parent().is_some_and(|root| {
+        root.parent() == Some(Path::new("/Volumes"))
+            && root.join("Applications").read_link().is_ok_and(|p| p == Path::new("/Applications"))
+    })
+}
+
+#[test]
+fn only_temporary_app_bundles_need_installation() {
+    assert!(needs_installation(Path::new("/private/tmp/AppTranslocation/id/d/Echo.app")));
+    assert!(!needs_installation(Path::new("/Applications/Echo.app")));
+    assert!(!needs_installation(Path::new("/Users/example/Applications/Echo.app")));
+    assert!(!needs_installation(Path::new("/Volumes/External/Apps/Echo.app")));
+}
+
 pub fn configure_dock_icon() {
     let executable = std::env::current_exe().expect("running executable path");
     if app_bundle(&executable).is_some_and(|app| app.join("Contents/Resources/Echo.icns").is_file()) {
@@ -20,6 +40,17 @@ pub fn configure_dock_icon() {
     }
     rune::set_app_icon(&include_bytes!("../../packaging/Echo-runtime.png")[..])
         .expect("embedded development Dock icon");
+}
+
+pub fn startup_alert(title: &str, message: &str) {
+    use objc2_app_kit::{NSAlert, NSApplication};
+    use objc2_foundation::NSString;
+    let main = objc2::MainThreadMarker::new().expect("Echo starts on the AppKit thread");
+    let _app = NSApplication::sharedApplication(main);
+    let alert = NSAlert::new(main);
+    alert.setMessageText(&NSString::from_str(title));
+    alert.setInformativeText(&NSString::from_str(message));
+    alert.runModal();
 }
 
 pub fn data_root() -> PathBuf {

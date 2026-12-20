@@ -1,5 +1,6 @@
 //! Derived formula previews. Sources remain in the document; one lazy worker and a
 //! bounded cache serve both hosts. No file, network or browser is used by the renderer.
+use crate::doc_style;
 use rune::{Image, ImageCache, Waker};
 use std::{
     cell::RefCell,
@@ -330,11 +331,11 @@ pub fn block_preview(
     let math = language(lang) == Some(true);
     let theme = s.theme();
     let dark = theme.is_dark();
-    let colors = crate::ui::editor_colors(theme);
-    let ink_hex = crate::ui::theme_ink(theme);
-    let muted_hex = crate::ui::theme_muted(theme);
-    let accent_hex = crate::ui::accent(s);
-    let accent_soft_hex = crate::ui::accent_soft(s);
+    let colors = doc_style::colors(theme);
+    let ink_hex = doc_style::ink(theme);
+    let muted_hex = doc_style::muted(theme);
+    let accent_hex = doc_style::accent(s);
+    let accent_soft_hex = doc_style::soft(s);
     let copied = s
         .editor
         .active

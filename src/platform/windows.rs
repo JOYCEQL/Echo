@@ -15,6 +15,14 @@ pub const CHROME_LEADING: f32 = 16.;
 pub fn wide(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain(Some(0)).collect()
 }
+pub fn startup_alert(title: &str, message: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    let title = wide(OsStr::new(title));
+    let message = wide(OsStr::new(message));
+    // Both UTF-16 strings stay alive throughout the modal call.
+    unsafe { MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR); }
+}
+
 pub fn data_root() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA must be set")).join("Echo")
 }

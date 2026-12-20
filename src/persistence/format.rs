@@ -6,7 +6,7 @@ use crate::library_data::Note;
 use crate::table_data::TableData;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use std::borrow::Cow;
 
 const BLOCK: &str = "<!-- echo-block ";
 #[derive(Serialize, Deserialize)]
@@ -17,10 +17,10 @@ struct Header {
     page_width: PageWidth,
 }
 #[derive(Serialize, Deserialize)]
-struct BlockMeta {
+struct BlockMeta<T> {
     depth: usize,
     prefix: String,
-    block: Value,
+    block: T,
 }
 pub fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -28,6 +28,7 @@ pub fn escape(s: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
+#[cfg(test)]
 fn json_comment<T: Serialize>(prefix: &str, value: &T) -> Result<String, String> {
     // Literal comment delimiters in a title, URL or colour cannot end the metadata.
     let json = serde_json::to_string(value)
@@ -37,6 +38,40 @@ fn json_comment<T: Serialize>(prefix: &str, value: &T) -> Result<String, String>
         .replace('-', "\\u002d");
     Ok(format!("{prefix}{json} -->\n"))
 }
+// Keep the v1 JSON field order, including the empty body and children, without
+// allocating an intermediate JSON object for every block and every empty field.
+#[derive(Serialize)]
+struct Presentation<'a> {
+    align: DocAlign,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bg: Option<&'a str>,
+    children: &'static [DocBlock],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folded: Option<bool>,
+    id: u64,
+    kind: serde_json::Value,
+    text: &'a serde_json::Value,
+}
+
+fn write_comment(out: &mut String, meta: &BlockMeta<Presentation<'_>>) -> Result<(), String> {
+    let json = serde_json::to_string(meta).map_err(|e| e.to_string())?;
+    out.push_str(BLOCK);
+    let mut start = 0;
+    for (offset, ch) in json.match_indices(['<', '>', '-']) {
+        out.push_str(&json[start..offset]);
+        out.push_str(match ch {
+            "<" => "\\u003c",
+            ">" => "\\u003e",
+            "-" => "\\u002d",
+            _ => unreachable!(),
+        });
+        start = offset + 1;
+    }
+    out.push_str(&json[start..]);
+    out.push_str(" -->\n");
+    Ok(())
+}
+
 fn inline_html<'a>(events: impl Iterator<Item = Event<'a>>) -> String {
     let mut html = String::new();
     // The HTML renderer appends a formatting newline after HardBreak. Keep only
@@ -54,7 +89,7 @@ fn options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_MATH
 }
 fn inline_text(s: &str) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(s.len());
     for (index, c) in s.char_indices() {
         match c {
             '\n' => out.push_str("<br />"),
@@ -73,11 +108,80 @@ fn inline_text(s: &str) -> String {
     }
     out
 }
+fn literal_char(c: char) -> bool {
+    !c.is_ascii_punctuation()
+        && !c.is_ascii_control()
+        && !matches!(c, '\u{feff}' | '\u{fffe}' | '\u{ffff}')
+}
+
+// A single line without Markdown punctuation, escaping or significant whitespace
+// represents exactly the same text in the document and in Markdown.
+fn literal_line(text: &str) -> bool {
+    !text.is_empty() && text.trim().len() == text.len() && text.chars().all(literal_char)
+}
+
+// The writer escapes every ASCII punctuation mark. A single line containing
+// only text and these exact escapes has no Markdown structure or HTML tags.
+fn plain_markdown(source: &str) -> Option<RichText> {
+    if source.is_empty() || source.trim().len() != source.len() {
+        return None;
+    }
+    let mut text = String::new();
+    let mut start = 0;
+    let mut chars = source.char_indices();
+    while let Some((at, c)) = chars.next() {
+        let escaped = match c {
+            '\\' => {
+                let (_, next) = chars.next()?;
+                if !next.is_ascii_punctuation() {
+                    return None;
+                }
+                next
+            }
+            '&' => {
+                let (entity, value) = match chars.as_str().as_bytes().first() {
+                    Some(b'a') => ("amp;", '&'),
+                    Some(b'l') => ("lt;", '<'),
+                    Some(b'g') => ("gt;", '>'),
+                    _ => return None,
+                };
+                if !chars.as_str().starts_with(entity) {
+                    return None;
+                }
+                chars.nth(entity.len() - 1)?;
+                value
+            }
+            c if literal_char(c) => continue,
+            _ => return None,
+        };
+        if start == 0 {
+            text.reserve(source.len());
+        }
+        text.push_str(&source[start..at]);
+        text.push(escaped);
+        start = source.len() - chars.as_str().len();
+    }
+    text.push_str(&source[start..]);
+    Some(RichText::plain(text))
+}
+
 pub fn rich_markdown(rich: &RichText) -> String {
+    if let [run] = rich.runs.as_slice()
+        && run.len == rich.text.len()
+        && run.marks == TextMarks::default()
+    {
+        if literal_line(&rich.text) {
+            return rich.text.clone();
+        }
+        return inline_math_markdown(&rich.text);
+    }
     rich_markup(rich.clone(), inline_math_markdown)
 }
 
 fn inline_math_markdown(source: &str) -> String {
+    if !source.contains('$') {
+        return inline_text(source);
+    }
     let mut out = String::new();
     let mut end = 0;
     for (range, _) in crate::rich_render::inline_ranges(source) {
@@ -139,6 +243,9 @@ fn rich_markup(mut rich: RichText, encode_text: fn(&str) -> String) -> String {
     result
 }
 fn rich_from_md(source: &str) -> Result<RichText, String> {
+    if let Some(text) = plain_markdown(source) {
+        return Ok(text);
+    }
     rich_from_events(Parser::new_ext(source, options()))
 }
 fn rich_from_events<'a>(events: impl Iterator<Item = Event<'a>>) -> Result<RichText, String> {
@@ -272,29 +379,31 @@ fn read_table(source: &str) -> Result<TableData, String> {
     Ok(table)
 }
 fn block_body(b: &DocBlock) -> String {
-    let text = rich_markdown(&b.text);
+    let text = || rich_markdown(&b.text);
     match &b.kind {
         DocBlockKind::Text => {
+            let text = text();
             if text.is_empty() {
                 "<!-- echo-empty -->".into()
             } else {
                 text
             }
         }
-        DocBlockKind::Heading { level } => format!("{} {text}", "#".repeat(*level as usize)),
-        DocBlockKind::Bullet => format!("- {text}"),
-        DocBlockKind::Ordered { start } => format!("{}. {text}", start.unwrap_or(1)),
-        DocBlockKind::Todo { done } => format!("- [{}] {text}", if *done { "x" } else { " " }),
-        DocBlockKind::Quote => format!("> {text}"),
+        DocBlockKind::Heading { level } => format!("{} {}", "#".repeat(*level as usize), text()),
+        DocBlockKind::Bullet => format!("- {}", text()),
+        DocBlockKind::Ordered { start } => format!("{}. {}", start.unwrap_or(1), text()),
+        DocBlockKind::Todo { done } => format!("- [{}] {}", if *done { "x" } else { " " }, text()),
+        DocBlockKind::Quote => format!("> {}", text()),
         DocBlockKind::Callout { palette, .. } => format!(
-            "> [!{}]\n> {text}",
+            "> [!{}]\n> {}",
             match palette.as_str() {
                 "blue" => "NOTE",
                 "green" => "TIP",
                 "red" => "CAUTION",
                 "purple" => "IMPORTANT",
                 _ => "WARNING",
-            }
+            },
+            text()
         ),
         DocBlockKind::Code { lang, .. } => {
             code_md(if lang == "Plain Text" { "" } else { lang }, &b.text.text)
@@ -312,27 +421,41 @@ fn write_blocks(
     prefix: &str,
     out: &mut String,
 ) -> Result<(), String> {
+    let empty_text = serde_json::to_value(RichText::default()).map_err(|e| e.to_string())?;
     for b in blocks {
-        let mut meta = serde_json::to_value(b).map_err(|e| e.to_string())?;
-        meta["text"] = serde_json::json!({"text":"","runs":[]});
-        meta["children"] = serde_json::json!([]);
-        if let DocBlockKind::Table(_) = &b.kind {
-            meta["kind"]["Table"]["rows"] = serde_json::json!([]);
-        }
-        // Caption and URL remain in Markdown, not duplicated in block metadata.
-        if let DocBlockKind::Image { .. } = &b.kind {
-            meta["kind"]["Image"]["src"] = Value::String(String::new());
-            meta["kind"]["Image"]["caption"] = Value::String(String::new());
-        }
+        // Serialize only this block's presentation. Serializing its descendants
+        // at every level would repeatedly copy the entire remaining subtree.
+        let kind = match &b.kind {
+            DocBlockKind::Image { width, .. } => DocBlockKind::Image {
+                src: String::new(),
+                width: *width,
+                caption: String::new(),
+            },
+            DocBlockKind::Table(table) => DocBlockKind::Table(TableData {
+                rows: vec![],
+                widths: table.widths.clone(),
+                align: table.align.clone(),
+            }),
+            other => other.clone(),
+        };
+        let meta = Presentation {
+            align: b.align,
+            bg: b.bg.as_deref(),
+            children: &[],
+            folded: b.folded.then_some(true),
+            id: b.id,
+            kind: serde_json::to_value(kind).map_err(|e| e.to_string())?,
+            text: &empty_text,
+        };
         out.push_str(prefix);
-        out.push_str(&json_comment(
-            BLOCK,
+        write_comment(
+            out,
             &BlockMeta {
                 depth,
                 prefix: prefix.into(),
                 block: meta,
             },
-        )?);
+        )?;
         out.push('\n');
         for line in block_body(b).split('\n') {
             out.push_str(prefix);
@@ -340,6 +463,9 @@ fn write_blocks(
             out.push('\n');
         }
         out.push('\n');
+        if b.children.is_empty() {
+            continue;
+        }
         let child_prefix = match b.kind {
             DocBlockKind::Quote | DocBlockKind::Callout { .. } => format!("{prefix}> "),
             _ => format!("{prefix}    "),
@@ -351,9 +477,22 @@ fn write_blocks(
 
 /// Keep page metadata separate from the document body or board scene.
 pub fn encode(note: &Note) -> Result<(String, Option<String>), String> {
-    let mut meta = note.clone();
-    meta.board = None;
-    meta.doc = None;
+    // Do not deep-copy every paragraph or pen stroke just to clear it.
+    let meta = Note {
+        id: note.id.clone(),
+        notebook: note.notebook.clone(),
+        original_book: note.original_book.clone(),
+        parent_id: note.parent_id.clone(),
+        title: note.title.clone(),
+        preview: note.preview.clone(),
+        stamp: note.stamp.clone(),
+        updated: note.updated,
+        board: None,
+        pan: note.pan,
+        editor_version: note.editor_version,
+        format: note.format,
+        doc: None,
+    };
     let doc = note.doc.as_ref();
     let header = Header {
         version: 1,
@@ -420,15 +559,18 @@ fn read_image(s: &str) -> Result<(String, String), String> {
     }
     Ok((src.ok_or("Expected a Markdown image")?, caption))
 }
-fn normalize_block_source(source: &str, meta: &BlockMeta) -> Result<String, String> {
-    let source = source
-        .trim_matches('\n')
+fn normalize_block_source<'a>(source: &'a str, prefix: &str) -> Result<Cow<'a, str>, String> {
+    let source = source.trim_matches('\n');
+    if prefix.is_empty() && !source.contains('\r') {
+        return Ok(Cow::Borrowed(source));
+    }
+    let mut source = source
         .lines()
         .map(|line| {
             if line.is_empty() {
                 Ok("")
             } else {
-                line.strip_prefix(&meta.prefix).ok_or_else(|| {
+                line.strip_prefix(prefix).ok_or_else(|| {
                     "Block indentation changed; keep the Echo metadata line with its block"
                         .to_string()
                 })
@@ -436,23 +578,56 @@ fn normalize_block_source(source: &str, meta: &BlockMeta) -> Result<String, Stri
         })
         .collect::<Result<Vec<_>, _>>()?
         .join("\n");
-    Ok(source.trim_end_matches('\n').to_string())
+    source.truncate(source.trim_end_matches('\n').len());
+    Ok(Cow::Owned(source))
 }
-fn primary_end(source: &str) -> usize {
+// Inspect the first Markdown block once. Its range separates appended
+// paragraphs, and its tag identifies edits that changed the kind of a block.
+fn primary_block(source: &str) -> (usize, &'static str) {
     for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
-        if matches!(event, Event::Start(_) | Event::Rule | Event::Html(_)) {
-            return range.end;
-        }
+        let kind = match event {
+            Event::Start(Tag::Heading { .. }) => "heading",
+            Event::Start(Tag::CodeBlock(_)) => "code",
+            Event::Start(Tag::Table(_)) => "table",
+            Event::Rule => "divider",
+            Event::Start(Tag::List(start)) => {
+                let item = source[..range.end].trim_end_matches('\n');
+                // Echo emits one item per annotated block. A list expanded in
+                // another editor needs the ordinary list parser for all rows.
+                if item.contains('\n') {
+                    "list"
+                } else if let Some(content) = item.strip_prefix("- ") {
+                    if content.starts_with("[ ] ")
+                        || content.starts_with("[x] ")
+                        || content.starts_with("[X] ")
+                    {
+                        "todo"
+                    } else {
+                        "bullet"
+                    }
+                } else if start.is_some()
+                    && item
+                        .trim_start_matches(|c: char| c.is_ascii_digit())
+                        .starts_with(". ")
+                {
+                    "ordered"
+                } else {
+                    "list"
+                }
+            }
+            Event::Start(Tag::BlockQuote(_)) if source.starts_with("> [!") => "callout",
+            Event::Start(Tag::BlockQuote(_)) => "quote",
+            Event::Start(Tag::Paragraph) if source.trim_start().starts_with("![") => "image",
+            Event::Start(_) | Event::Html(_) => "text",
+            _ => continue,
+        };
+        return (range.end, kind);
     }
-    source.len()
+    (source.len(), "text")
 }
-fn decode_block(source: &str, meta: &BlockMeta) -> Result<DocBlock, String> {
-    let mut b: DocBlock = serde_json::from_value(meta.block.clone()).map_err(|e| e.to_string())?;
-    let normalized = normalize_block_source(source, meta)?;
-    let source = &normalized[..primary_end(&normalized)];
+
+fn decode_block(source: &str, actual: &str, b: &mut DocBlock) -> Result<bool, String> {
     let source = source.trim_end_matches('\n');
-    // Markdown syntax, not the saved presentation metadata, determines edits
-    // made in another editor (for example changing a paragraph into a heading).
     let expected = match b.kind {
         DocBlockKind::Text => "text",
         DocBlockKind::Heading { .. } => "heading",
@@ -466,44 +641,8 @@ fn decode_block(source: &str, meta: &BlockMeta) -> Result<DocBlock, String> {
         DocBlockKind::Image { .. } => "image",
         DocBlockKind::Table(_) => "table",
     };
-    let actual = Parser::new_ext(source, options())
-        .find_map(|event| match event {
-            Event::Start(Tag::Heading { .. }) => Some("heading"),
-            Event::Start(Tag::CodeBlock(_)) => Some("code"),
-            Event::Start(Tag::Table(_)) => Some("table"),
-            Event::Rule => Some("divider"),
-            Event::Start(Tag::List(start)) => Some(if source.starts_with("- [") {
-                "todo"
-            } else if start.is_some() {
-                "ordered"
-            } else {
-                "bullet"
-            }),
-            Event::Start(Tag::BlockQuote(_)) => Some(if source.starts_with("> [!") {
-                "callout"
-            } else {
-                "quote"
-            }),
-            Event::Start(Tag::Paragraph) => Some(if source.trim_start().starts_with("![") {
-                "image"
-            } else {
-                "text"
-            }),
-            _ => None,
-        })
-        .unwrap_or("text");
     if actual != expected {
-        let mut next = b.id + 1;
-        let mut parsed = parse_standard(source, &mut next)?;
-        if parsed.len() != 1 {
-            return Err("Changed block must have one Markdown block; insert additional paragraphs after a blank line".into());
-        }
-        let mut changed = parsed.remove(0);
-        changed.id = b.id;
-        changed.align = b.align;
-        changed.bg = b.bg;
-        changed.folded = b.folded;
-        return Ok(changed);
+        return Ok(false);
     }
     match &mut b.kind {
         DocBlockKind::Code { lang, .. } => {
@@ -577,25 +716,22 @@ fn decode_block(source: &str, meta: &BlockMeta) -> Result<DocBlock, String> {
             b.text = rich_from_md(text)?;
         }
     }
-    Ok(b)
+    Ok(true)
 }
 fn sections<'a>(source: &'a str, marker: &str) -> Result<Vec<(&'a str, &'a str)>, String> {
     // Use the Markdown parser's code ranges, so literal metadata examples inside
     // fenced code never become document boundaries.
-    let code: Vec<_> = Parser::new_ext(source, options())
-        .into_offset_iter()
-        .filter_map(|(e, r)| {
-            if matches!(
-                e,
-                Event::Start(Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(_)))
-            ) {
-                Some(r)
-            } else {
-                None
+    let mut code = Vec::new();
+    if source.contains("```") || source.contains("~~~") {
+        for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
+            if matches!(event, Event::Start(Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Fenced(_)))) {
+                code.push(range);
             }
-        })
-        .collect();
-    let mut offsets = vec![];
+        }
+    }
+    let mut fences = code.into_iter().peekable();
+    let mut parts = Vec::new();
+    let mut pending = None;
     let mut pos = 0;
     for line in source.split_inclusive('\n') {
         let clean = line.trim_start_matches([' ', '>']);
@@ -605,23 +741,22 @@ fn sections<'a>(source: &'a str, marker: &str) -> Result<Vec<(&'a str, &'a str)>
         {
             // Nested indented blocks are generated with metadata. Only fenced code
             // suppresses a marker; indentation is the block tree's presentation.
-            let in_fence = code.iter().any(|r| r.contains(&pos));
-            if !in_fence {
-                offsets.push((pos, pos + line.len(), json));
+            while fences.peek().is_some_and(|r| r.end <= pos) {
+                fences.next();
+            }
+            if !fences.peek().is_some_and(|r| r.contains(&pos)) {
+                if let Some((previous, start)) = pending {
+                    parts.push((previous, &source[start..pos]));
+                }
+                pending = Some((json, pos + line.len()));
             }
         }
         pos += line.len();
     }
-    Ok(offsets
-        .iter()
-        .enumerate()
-        .map(|(i, (_, start, json))| {
-            (
-                *json,
-                &source[*start..offsets.get(i + 1).map_or(source.len(), |x| x.0)],
-            )
-        })
-        .collect())
+    if let Some((json, start)) = pending {
+        parts.push((json, &source[start..]));
+    }
+    Ok(parts)
 }
 fn append_at(blocks: &mut Vec<DocBlock>, depth: usize, block: DocBlock) -> Result<(), String> {
     if depth == 0 {
@@ -631,23 +766,31 @@ fn append_at(blocks: &mut Vec<DocBlock>, depth: usize, block: DocBlock) -> Resul
     let parent = blocks.last_mut().ok_or("Invalid block hierarchy")?;
     append_at(&mut parent.children, depth - 1, block)
 }
-pub fn decode(md: &str, layout: Option<&str>) -> Result<Note, String> {
-    let (frontmatter, body) = frontmatter(md)?;
+fn read_header(frontmatter: &str) -> Result<Header, String> {
     let json = frontmatter
         .lines()
         .find_map(|line| line.strip_prefix("echo: "))
         .ok_or("Missing Echo frontmatter")?;
-    let body = body.trim_start_matches('\n');
     let h: Header = serde_json::from_str(json).map_err(|e| e.to_string())?;
     if h.version != 1 {
         return Err(format!("Unsupported library file version {}", h.version));
     }
-    let mut note = h.note;
-    let (title, body) = body
+    Ok(h)
+}
+
+fn page_title(body: &str) -> Result<(&str, &str), String> {
+    body.trim_start_matches('\n')
         .strip_prefix("# ")
         .ok_or("Missing page title")?
         .split_once('\n')
-        .ok_or("Missing title newline")?;
+        .ok_or_else(|| "Missing title newline".to_owned())
+}
+
+pub fn decode(md: &str, layout: Option<&str>) -> Result<Note, String> {
+    let (metadata, body) = frontmatter(md)?;
+    let h = read_header(metadata)?;
+    let mut note = h.note;
+    let (title, body) = page_title(body)?;
     let title = rich_from_md(title)?;
     match note.format {
         NoteFormat::Document => {
@@ -905,6 +1048,45 @@ fn frontmatter(md: &str) -> Result<(&str, &str), String> {
         Ok(("", md))
     }
 }
+/// The board editor owns the Echo field and the heading, never the notes a
+/// user may have added below it. A camera-only change belongs in the scene.
+pub fn merge_board_markdown(encoded: &str, previous: String) -> Result<String, String> {
+    let (old, body) = frontmatter(&previous)?;
+    let (metadata, _) = frontmatter(encoded)?;
+    let mut stored = read_header(old)?.note;
+    let updated = read_header(metadata)?.note;
+    let (title, tail) = page_title(body)?;
+    stored.title = rich_from_md(title)?.text;
+    if stored == updated {
+        return Ok(previous);
+    }
+    // Preserve the position of the Echo field, other YAML and blank lines.
+    let mut merged = String::with_capacity(previous.len());
+    merged.push_str("---\n");
+    let mut replaced = false;
+    for line in old.split('\n') {
+        if !replaced && line.starts_with("echo: ") {
+            merged.push_str(metadata);
+            replaced = true;
+        } else {
+            merged.push_str(line);
+        }
+        merged.push('\n');
+    }
+    merged.push_str("---\n");
+    if stored.title == updated.title {
+        merged.push_str(body);
+    } else {
+        let leading = body.len() - body.trim_start_matches('\n').len();
+        merged.push_str(&body[..leading]);
+        merged.push_str("# ");
+        merged.push_str(&inline_text(&updated.title));
+        merged.push('\n');
+        merged.push_str(tail);
+    }
+    Ok(merged)
+}
+
 pub fn preserve_frontmatter(encoded: String, previous: &str) -> Result<String, String> {
     let (old, _) = frontmatter(previous)?;
     let extra = old
@@ -981,6 +1163,52 @@ mod tests {
             doc: Some(doc),
         }
     }
+    #[test]
+    fn literal_paragraphs_match_markdown_parsing_and_keep_the_same_block_comments() {
+        let mut doc = DocDocument::empty();
+        doc.blocks.clear();
+        for text in ["中文，Hello  123。", "e\u{301} 与 👩‍🚀", "عبارة عربية", "段落\u{a0}内容", "第二行"] {
+            assert!(literal_line(text));
+            let rich = RichText::plain(text);
+            assert_eq!(rich_from_events(Parser::new_ext(text, options())).unwrap(), rich);
+            assert_eq!(rich_from_md(text).unwrap(), rich);
+            assert_eq!(rich_markup(rich.clone(), inline_math_markdown), rich_markdown(&rich));
+            let mut block = doc.new_block(DocBlockKind::Text, text);
+            block.align = DocAlign::Center;
+            block.folded = true;
+            block.children.push(doc.new_block(DocBlockKind::Text, "子段落"));
+            let mut original = serde_json::to_value(&block).unwrap();
+            original["text"] = serde_json::json!({"text":"","runs":[]});
+            original["children"] = serde_json::json!([]);
+            let expected = json_comment(BLOCK, &BlockMeta { depth: 0, prefix: String::new(), block: original }).unwrap();
+            let mut encoded = String::new();
+            write_blocks(std::slice::from_ref(&block), 0, "", &mut encoded).unwrap();
+            assert!(encoded.starts_with(&expected));
+            doc.blocks.push(block);
+        }
+        let original = note(doc);
+        let (md, _) = encode(&original).unwrap();
+        assert_eq!(decode(&md, None).unwrap(), original);
+        for text in ["", "  leading", "trailing ", "a\tb", "a\nb", "一\r\n二", "<b>X</b>",
+                     "# Heading", "a &amp; b", "**强调**", "$x$", "1. item", "\u{feff}BOM", "x\0y"] {
+            assert!(!literal_line(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn annotated_paragraph_edits_preserve_structure_and_metadata_examples_inside_tilde_fences() {
+        let mut doc = DocDocument::empty();
+        doc.blocks[0].text = RichText::plain("原文");
+        let (md, _) = encode(&note(doc)).unwrap();
+        let edited = md.replace("原文", "第一段\r\n\r\n第二段\r\n\r\n~~~txt\n<!-- echo-block {} -->\n~~~");
+        let blocks = decode(&edited, None).unwrap().doc.unwrap().blocks;
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0].text.text, "第一段");
+        assert_eq!(blocks[1].text.text, "第二段");
+        assert!(matches!(blocks[2].kind, DocBlockKind::Code { .. }));
+        assert!(blocks[2].text.text.contains("<!-- echo-block {} -->"));
+    }
+
     #[test]
     fn markdown_preserves_all_document_content_and_presentation() {
         let mut d = DocDocument::empty();
@@ -1170,19 +1398,14 @@ pub fn read_document_body(body: &str, doc: &mut DocDocument) -> Result<(), Strin
                 doc.blocks = parse_standard(leading, &mut doc.next_id)?;
             }
         }
-        for (json, source) in parts {
-            let meta: BlockMeta = serde_json::from_str(json).map_err(|e| e.to_string())?;
-            let block = decode_block(source, &meta)?;
-            doc.next_id = doc.next_id.max(block.id + 1);
-            append_at(&mut doc.blocks, meta.depth, block)?;
-            let normalized = normalize_block_source(source, &meta)?;
-            let tail = &normalized[primary_end(&normalized)..];
-            if !tail.trim().is_empty() {
-                for extra in parse_standard(tail, &mut doc.next_id)? {
-                    append_at(&mut doc.blocks, meta.depth, extra)?;
-                }
-            }
-        }
+        annotated::read(&parts, doc)?;
     }
     Ok(())
 }
+
+#[path = "annotated.rs"]
+mod annotated;
+
+#[cfg(test)]
+#[path = "format_tests.rs"]
+mod format_tests;

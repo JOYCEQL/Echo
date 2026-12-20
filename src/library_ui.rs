@@ -3,12 +3,10 @@ use std::cell::RefCell;
 use crate::{doc_core::NoteFormat, model::{State, WorkspaceMode}, icons::*, tokens::{control, radius, text, weight}, ui::{c, font, label, theme_ink, theme_muted, editor_colors}};
 use rune::{El, Key, ScrollSpec, TextEdit, Tx, col, el, row, text_input};
 
-#[derive(Default)]
-struct SearchResults {
-    query: Option<String>,
-    ids: Vec<String>,
-    selected: usize,
-}
+#[path = "library/search.rs"]
+mod search;
+use search::SearchResults;
+
 #[derive(Clone)]
 pub struct NewPage { pub book: String, pub parent: Option<String>, pub book_select_open: bool }
 pub struct Dialogs {
@@ -31,41 +29,43 @@ pub fn open_search(s: &mut State, tx: &mut Tx) {
     *s.library_dialogs.search.borrow_mut() = SearchResults::default();
     s.search_open = true;
     tx.focus("search-field", false);
+    tx.scroll_to_y("search-results", 0.);
     tx.animated();
 }
 fn close_search(s: &mut State) {
     s.search_open = false;
     s.query.clear();
     s.query.focused = false;
+    *s.library_dialogs.search.borrow_mut() = SearchResults::default();
 }
+#[cfg(test)]
 pub fn search_ids(s: &State) -> Vec<String> {
-    let query = s.query.text.trim().to_lowercase();
     let mut cache = s.library_dialogs.search.borrow_mut();
-    if cache.query.as_deref() != Some(query.as_str()) {
-        let mut matches: Vec<_> = s.notes.iter().filter(|n| n.notebook != "回收站" &&
-            (query.is_empty() || n.title.to_lowercase().contains(&query) || n.preview.to_lowercase().contains(&query)
-                || n.board.as_ref().is_some_and(|scene| scene.items.iter().any(|item| item.text.to_lowercase().contains(&query)))
-                || n.doc.as_ref().is_some_and(|d| d.to_plain_text().to_lowercase().contains(&query)))).collect();
-        matches.sort_by(|a,b| b.title.to_lowercase().contains(&query).cmp(&a.title.to_lowercase().contains(&query))
-            .then_with(|| b.updated.cmp(&a.updated)).then_with(|| a.id.cmp(&b.id)));
-        cache.ids = matches.iter().map(|n| n.id.clone()).collect();
-        cache.query = Some(query);
-        cache.selected = 0;
-    }
-    cache.ids.clone()
+    cache.update(s);
+    cache.rows.iter().map(|&i| s.notes[i].id.clone()).collect()
 }
 fn open_result(s: &mut State, id: &str, tx: &mut Tx) {
-    s.select_note(id);
-    if s.current != id || s.document_save_failed { return; }
-    for (ancestor, _) in s.note_breadcrumbs(id) { s.tree_expanded.insert(ancestor); }
+    if !s.select_note(id) {
+        if !s.document_save_failed {
+            s.library_dialogs.search.borrow_mut().open_error = s.message.take();
+        }
+        tx.focus("search-field", false);
+        tx.instant();
+        return;
+    }
+    s.reveal_page_in_tree(id, tx);
     close_search(s);
     tx.blur();
     tx.animated();
 }
 fn open_selected(s: &mut State, tx: &mut Tx) {
-    let ids = search_ids(s);
-    let index = s.library_dialogs.search.borrow().selected;
-    if let Some(id) = ids.get(index) { open_result(s, id, tx); }
+    if s.query.is_composing() { return; }
+    let id = {
+        let mut cache = s.library_dialogs.search.borrow_mut();
+        cache.update(s);
+        cache.rows.get(cache.selected).map(|&i| s.notes[i].id.clone())
+    };
+    if let Some(id) = id { open_result(s, &id, tx); }
 }
 pub fn open_new_page(s: &mut State, book: &str, parent: Option<String>, tx: &mut Tx) {
     s.finish_edit();
@@ -295,70 +295,100 @@ fn dismiss_search(s: &mut State, tx: &mut Tx) {
 fn search_key(s: &State, value: &str) -> El {
     crate::ui::keycap(s, value, true)
 }
+const SEARCH_ROW_HEIGHT: f32 = 56.;
 fn search_panel(s: &State, w: f32, h: f32, layers: &mut Vec<El>) {
     let theme = s.theme();
     let ink = theme_ink(theme);
     let muted = theme_muted(theme);
     let colors = editor_colors(theme);
-    let ids = search_ids(s);
-    let selected = s.library_dialogs.search.borrow().selected;
+    let (rows, selected, version) = {
+        let mut cache = s.library_dialogs.search.borrow_mut();
+        cache.update(s);
+        (cache.rows.clone(), cache.selected, cache.version)
+    };
+    let count = rows.len();
     let width = (w - 48.).min(560.);
     // Whole rows, with a stable viewport while typing; no clipped half-row at rest.
-    let result_height = ((h - 240.) / 56.).floor().clamp(2., 6.) * 56.;
+    let page_size = ((h - 240.) / SEARCH_ROW_HEIGHT).floor().clamp(2., 6.) as usize;
+    let result_height = page_size as f32 * SEARCH_ROW_HEIGHT;
     let height = 64. + 1. + 32. + result_height + 8. + 1. + 38.;
     let top = ((h - height) * 0.34).max(48.);
-    let input = text_input(&s.query, font(text::LG, weight::REGULAR).lh(24.)).key("search-field")
+    let mut input = text_input(&s.query, font(text::LG, weight::REGULAR).lh(24.)).key("search-field")
         .single_line().autofocus().grow(1.).min_w(0.).color(c(ink))
         .label(s.tr("搜索笔记"))
         .caret(c(crate::ui::accent(s)), c(crate::ui::accent_soft(s)))
         .placeholder(s.tr("搜索标题或正文…"), c(muted))
-        .on_edit(|s: &mut State| &mut s.query).on_submit(open_selected)
-        .on_input_key(|s: &mut State, e, tx| {
-            if s.query.is_composing() || !matches!(e.key, Key::Up | Key::Down) { return false; }
-            let ids = search_ids(s);
-            if !ids.is_empty() {
-                let mut cache = s.library_dialogs.search.borrow_mut();
-                cache.selected = if e.key == Key::Down { (cache.selected + 1).min(ids.len()-1) }
-                    else { cache.selected.saturating_sub(1) };
-                tx.scroll_into_view(format!("search-result-{}", ids[cache.selected]));
+        .on_edit(|s: &mut State| &mut s.query)
+        .on_input_change(|s: &mut State, tx| {
+            let mut cache = s.library_dialogs.search.borrow_mut();
+            cache.selected = 0;
+            cache.open_error = None;
+            tx.scroll_to_y("search-results", 0.);
+        })
+        .on_submit(open_selected)
+        .on_input_key(move |s: &mut State, e, tx| {
+            if s.query.is_composing() { return false; }
+            let (up, step) = match e.key {
+                Key::Up => (true, 1),
+                Key::Down => (false, 1),
+                Key::PageUp => (true, page_size),
+                Key::PageDown => (false, page_size),
+                _ => return false,
+            };
+            let mut cache = s.library_dialogs.search.borrow_mut();
+            cache.update(s);
+            cache.open_error = None;
+            if !cache.rows.is_empty() {
+                cache.selected = if up { cache.selected.saturating_sub(step) }
+                    else { (cache.selected + step).min(cache.rows.len()-1) };
+                let note = &s.notes[cache.rows[cache.selected]];
+                tx.scroll_into_view(format!("search-result-{}", note.id));
             }
             tx.instant(); true
         });
+    if let Some(&index) = rows.get(selected) {
+        input = input.active_descendant(format!("search-result-{}", s.notes[index].id));
+    }
     let header = row().w_full().h(64.).px(20.).gap(12.).center_y()
         .child(ico(&SEARCH, control::ICON_LG).color(c(muted))).child(input)
         .child(crate::overlays::close_button(s, "search-close", dismiss_search));
     let mut results = col().key("search-results").w_full().h(result_height).px(8.)
         .scroll(ScrollSpec { stick_bottom: false });
-    for (i, id) in ids.iter().enumerate() {
-        let note = s.notes.iter().find(|n| n.id == *id).expect("search result belongs to library");
-        let target = id.clone();
-        let mut path = vec![s.book_name(&note.notebook).to_owned()];
-        path.extend(s.note_breadcrumbs(id).into_iter().filter(|(ancestor, _)| ancestor != id).map(|(_, title)| title));
-        let format = if note.format == crate::doc_core::NoteFormat::Document { s.tr("结构化文档") } else { s.tr("白板") };
-        results = results.child(row().key(format!("search-result-{id}")).w_full().h(56.).px(12.).gap(12.).center_y().radius(radius::MD)
-            .fill(if i == selected { crate::ui::navigation_selection(theme) } else { rune::Color::TRANSPARENT })
-            .hover(c(ink).alpha(0.045)).role("button").focusable(true).label(&note.title)
-            .cursor(rune::Cursor::Pointer)
-            .child(el().size(28., 28.).center()
-                .child(crate::notebook_icons::page_icon(note.format, control::ICON_LG, muted)))
-            .child(col().grow(1.).min_w(0.).gap(2.)
-                .child(label(&note.title, text::MD, weight::MEDIUM, ink).truncate())
-                .child(label(path.join(" / "), text::SM, weight::REGULAR, muted).truncate()))
-            .child(label(format, text::XS, weight::REGULAR, muted))
-            .on_press_tx(move |s: &mut State, tx| open_result(s, &target, tx)));
-    }
-    if ids.is_empty() {
+    if count != 0 {
+        let list = col().key("search-rows").role("listbox").label(s.tr("搜索结果")).w_full();
+        let keys = rows.clone();
+        let build = move |s: &State, i: usize| {
+            search_row(s, &s.notes[rows[i]], i == selected).position_in_set(i + 1, count)
+        };
+        // Rune's virtual window holds the viewport plus two on each side. If the
+        // whole list fits in that window, lay it out in a single pass.
+        results = results.child(if count <= page_size * 5 {
+            list.children((0..count).map(|i| build(s, i)))
+        } else {
+            list.growth(rune::GrowthSpec { spring: rune::Spring::NONE, ..Default::default() })
+                .virtual_rows(count, SEARCH_ROW_HEIGHT,
+                    move |s: &State, i| format!("search-result-{}", s.notes[keys[i]].id).into(),
+                    build)
+                .virtual_rows_version(version)
+        });
+    } else {
         results = results.child(col().w_full().h(result_height).gap(8.).center()
             .child(el().size(40., 40.).radius(radius::XL).fill(c(colors.inset)).center().child(ico(&SEARCH, control::ICON_LG).color(c(muted))))
             .child(label(s.tr("未找到匹配的文档"), text::MD, weight::MEDIUM, ink))
             .child(label(s.tr("尝试搜索其他关键词或标题"), text::SM, weight::REGULAR, muted)));
     }
-    let footer = row().w_full().h(38.).px(20.).gap(6.).center_y()
-        .child(search_key(s, "↑↓")).child(label(s.tr("选择"), text::XS, weight::REGULAR, muted))
-        .child(el().w(8.))
-        .child(search_key(s, "↵")).child(label(s.tr("打开"), text::XS, weight::REGULAR, muted))
-        .child(el().grow(1.))
-        .child(label(s.tr("所有空间"), text::XS, weight::REGULAR, muted));
+    let footer = row().w_full().h(38.).px(20.).gap(6.).center_y();
+    let footer = if let Some(error) = &s.library_dialogs.search.borrow().open_error {
+        let message = s.tr("无法打开此页面。请检查文件后重试。");
+        footer.key("search-open-error").role("alert").label(message).help(error)
+            .child(label(message, text::SM, weight::REGULAR, theme.choose(0xa94740, 0xffa49b)).truncate())
+    } else {
+        footer.child(search_key(s, "↑↓")).child(label(s.tr("选择"), text::XS, weight::REGULAR, muted))
+            .child(el().w(8.))
+            .child(search_key(s, "↵")).child(label(s.tr("打开"), text::XS, weight::REGULAR, muted))
+            .child(el().grow(1.))
+            .child(label(s.tr("所有空间"), text::XS, weight::REGULAR, muted))
+    };
     let rule = || el().w_full().h(1.).fill(c(colors.border).alpha(0.7));
     let panel = crate::overlays::surface(s, col().key("library-search-dialog").role("dialog").label(s.tr("搜索笔记"))
         .absolute((w-width)/2., top).size(width, height), radius::DIALOG)
@@ -367,10 +397,34 @@ fn search_panel(s: &State, w: f32, h: f32, layers: &mut Vec<El>) {
         .child(header).child(rule())
         .child(row().w_full().h(32.).px(20.).center_y()
             .child(label(s.tr(if s.query.text.trim().is_empty() { "最近编辑" } else { "搜索结果" }), text::XS, weight::MEDIUM, muted))
-            .child(el().grow(1.)).child(label(ids.len().to_string(), text::XS, weight::REGULAR, muted)))
+            .child(el().grow(1.)).child(label(count.to_string(), text::XS, weight::REGULAR, muted)))
         .child(results).child(el().h(8.)).child(rule()).child(footer);
     layers.push(el().key("library-search-scrim").absolute(0.,0.).size(w,h)
         .fill(c(0x15151a).alpha(if theme.is_dark() { 0.44 } else { 0.22 }))
         .transition(crate::overlays::transition(0.)).inert().a11y_hidden());
     layers.push(panel);
+}
+
+fn search_row(s: &State, note: &crate::model::Note, selected: bool) -> El {
+    let theme = s.theme();
+    let ink = theme_ink(theme);
+    let muted = theme_muted(theme);
+    let id = &note.id;
+    let target = id.clone();
+    let mut path = vec![s.book_name(&note.notebook).to_owned()];
+    path.extend(s.note_breadcrumbs(id).into_iter().filter(|(ancestor, _)| ancestor != id).map(|(_, title)| title));
+    let format = if note.format == crate::doc_core::NoteFormat::Document { s.tr("结构化文档") } else { s.tr("白板") };
+    let path = path.join(" / ");
+    row().key(format!("search-result-{id}")).w_full().h(SEARCH_ROW_HEIGHT).px(12.).gap(12.).center_y().radius(radius::MD)
+        .fill(if selected { crate::ui::navigation_selection(theme) } else { rune::Color::TRANSPARENT })
+        .hover(c(ink).alpha(0.045)).role("option").focus_selected(selected).label(&note.title)
+        .description(format!("{format} · {path}"))
+        .cursor(rune::Cursor::Pointer)
+        .child(el().size(28., 28.).center()
+            .child(crate::notebook_icons::page_icon(note.format, control::ICON_LG, muted)))
+        .child(col().grow(1.).min_w(0.).gap(2.)
+            .child(label(&note.title, text::MD, weight::MEDIUM, ink).truncate())
+            .child(label(path, text::SM, weight::REGULAR, muted).truncate()))
+        .child(label(format, text::XS, weight::REGULAR, muted))
+        .on_press_tx(move |s: &mut State, tx| open_result(s, &target, tx))
 }

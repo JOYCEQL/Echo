@@ -56,10 +56,7 @@ pub fn installed_app() -> Result<PathBuf, String> {
     let app = crate::platform::app_bundle(&executable)
         .filter(|_| executable.file_name().is_some_and(|name| name == "Echo"))
         .ok_or("Updates require an installed Echo.app")?;
-    if app
-        .components()
-        .any(|part| part.as_os_str() == "AppTranslocation")
-    {
+    if crate::platform::needs_installation(app) {
         return Err("Move Echo to Applications before updating".into());
     }
     if plist(app, "CFBundleIdentifier")? != "local.echo.macos" {

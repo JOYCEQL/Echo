@@ -1,8 +1,65 @@
 //! Persisted library data; independent of the application and Rune.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 pub const BOOKS: [&str; 7] = ["工作", "产品", "设计", "学习", "生活", "灵感", "回收站"];
+pub const NOTEBOOKS: &str = "Work,Product,Design,Study,Life,Ideas";
+
+pub fn configured_spaces(order: Option<&str>) -> impl Iterator<Item = &str> {
+    order
+        .into_iter()
+        .flat_map(|s| s.split(','))
+        .map(str::trim)
+        .filter(|key| !key.is_empty() && *key != "回收站")
+}
+
+/// Settings record the user's ordering and empty spaces. Active pages also
+/// establish membership, even if only part of a library has been copied.
+pub fn space_order(saved: Option<&str>, pages: &[Note]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let active = pages
+        .iter()
+        .map(|page| page.notebook.as_str())
+        .filter(|key| *key != "回收站");
+    configured_spaces(saved)
+        .chain(active)
+        .filter(|key| seen.insert(*key))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Select once, before creating an editor. An empty selection is how Echo
+/// records an intentional visit to an empty space.
+pub fn initial_selection(
+    pages: &[Note],
+    spaces: &[String],
+    selected: Option<&str>,
+    selected_book: Option<&str>,
+) -> (String, String) {
+    if selected == Some("")
+        && let Some(book) = spaces.iter().find(|s| Some(s.as_str()) == selected_book)
+    {
+        return (book.clone(), String::new());
+    }
+    // Within each priority, keep the library's page order. A page may have
+    // moved since the selection was saved, so its current space wins.
+    let page = pages
+        .iter()
+        .filter(|page| page.notebook != "回收站")
+        .min_by_key(|page| {
+            (
+                Some(page.id.as_str()) != selected,
+                Some(page.notebook.as_str()) != selected_book,
+            )
+        });
+    match (page, spaces.first()) {
+        (Some(page), _) => (page.notebook.clone(), page.id.clone()),
+        (None, Some(book)) => (book.clone(), String::new()),
+        (None, None) => (String::new(), String::new()),
+    }
+}
+
 /// Built-in keys from older libraries keep their names on disk.
 pub fn english_space_name(key: &str) -> &str {
     match key {

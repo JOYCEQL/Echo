@@ -1,6 +1,13 @@
 //! Canvas navigation. World-space artwork stays put when the viewport hits an edge.
 use super::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardChange {
+    None,
+    Camera,
+    Content,
+}
+
 fn content_bounds(scene: &Scene) -> Option<Bounds> {
     scene.items.iter().map(Item::extent).reduce(|a, b| {
         [
@@ -78,6 +85,66 @@ impl PanDrag {
 }
 
 impl Engine {
+    pub fn camera(&self, scene: &Scene) -> Camera {
+        match self.preview_camera {
+            Some(camera) => camera,
+            None => scene.camera(),
+        }
+    }
+
+    /// Recompute from the saved view, never from the previous window's
+    /// clamped coordinates. Re-expanding the window restores the original pan.
+    pub fn preview_layout(&mut self, scene: &Scene, size: Point) -> bool {
+        let Some(next) = self.layout_camera(scene, size) else {
+            return false;
+        };
+        let changed = next != self.camera(scene);
+        self.preview_camera = (self.auto_fit || next != scene.camera()).then_some(next);
+        changed
+    }
+
+    pub fn reveal_caret(&mut self, scene: &Scene, delta: Point) {
+        let mut camera = self.camera(scene);
+        camera.pan = add(camera.pan, delta);
+        self.preview_camera = Some(camera);
+    }
+
+    /// Hit testing, drawing and text editing use exactly the projection that
+    /// was painted. Commit it on an edit or a deliberate camera move only.
+    pub fn input(
+        &mut self,
+        scene: &mut Scene,
+        event: impl FnOnce(&mut Self, &mut Scene),
+    ) -> BoardChange {
+        let saved = scene.camera();
+        if let Some(camera) = self.preview_camera.take() {
+            camera.apply(scene);
+        }
+        let mut start = scene.camera();
+        if let Some(Gesture {
+            action: Action::Pan(pan),
+            ..
+        }) = &self.drag
+        {
+            start.pan = pan.origin;
+        }
+        event(self, scene);
+        if self.take_change(false) {
+            self.auto_fit = false;
+            return BoardChange::Content;
+        }
+        let next = scene.camera();
+        if !self.busy() && next != start {
+            self.auto_fit = false;
+            return BoardChange::Camera;
+        }
+        // Keep an uncommitted pan outside the note until pointer-up. Escape
+        // returns to the gesture's origin, including an auto-fitted view.
+        saved.apply(scene);
+        self.preview_camera = (self.auto_fit || next != saved).then_some(next);
+        BoardChange::None
+    }
+
     pub fn pan_by(&self, scene: &mut Scene, delta: Point) {
         scene.pan = add(scene.pan, delta);
         self.constrain_pan(scene);
@@ -105,31 +172,53 @@ impl Engine {
 
     pub fn request_fit(&mut self) {
         self.auto_fit = true;
+        self.preview_camera = None;
     }
-    pub fn layout(&mut self, scene: &mut Scene, size: Point) -> bool {
+
+    fn layout_camera(&mut self, scene: &Scene, size: Point) -> Option<Camera> {
         let size = size.map(|v| v.max(0.));
-        let resized = size != self.viewport;
+        let resized = self.viewport != size;
         self.viewport = size;
-        if size[0] > 0. && size[1] > 0. && std::mem::take(&mut self.auto_fit) {
-            self.fit(scene);
-            true
-        } else {
-            resized && !self.busy() && self.constrain_pan(scene)
+        if size.contains(&0.) || self.busy() {
+            return None;
         }
+        if self.auto_fit {
+            return (resized || self.preview_camera.is_none()).then(|| self.fitted_camera(scene));
+        }
+        resized.then(|| Camera {
+            zoom: scene.zoom,
+            pan: PanLimits::new(scene, size).clamp(scene.pan),
+        })
     }
+
+    /// For standalone consumers that keep the view in the scene itself.
+    pub fn layout(&mut self, scene: &mut Scene, size: Point) -> bool {
+        let Some(next) = self.layout_camera(scene, size) else {
+            return false;
+        };
+        let changed = self.auto_fit || next != scene.camera();
+        self.preview_camera = None;
+        self.auto_fit = false;
+        next.apply(scene);
+        changed
+    }
+
     pub fn fit(&self, scene: &mut Scene) {
+        self.fitted_camera(scene).apply(scene);
+    }
+
+    fn fitted_camera(&self, scene: &Scene) -> Camera {
         let Some([l, t, r, b]) = content_bounds(scene) else {
-            scene.pan = [0.; 2];
-            scene.zoom = 1.;
-            return;
+            return Camera {
+                pan: [0.; 2],
+                zoom: 1.,
+            };
         };
         let [w, h] = self.viewport;
-        scene.zoom = ((w - 90.) / (r - l).max(1.))
+        let zoom = ((w - 90.) / (r - l).max(1.))
             .min((h - 226.) / (b - t).max(1.))
             .clamp(0.15, 2.);
-        scene.pan = sub(
-            [w / 2., h / 2. + 25.],
-            scale([l + r, t + b], scene.zoom / 2.),
-        );
+        let pan = sub([w / 2., h / 2. + 25.], scale([l + r, t + b], zoom / 2.));
+        Camera { pan, zoom }
     }
 }

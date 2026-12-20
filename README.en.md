@@ -42,8 +42,8 @@
 
 | Platform | Requirements | Installation |
 | --- | --- | --- |
-| macOS | macOS 13 or later | Download the DMG for [Apple Silicon](https://echo-downloads.magicv.art/latest/Echo-macos-arm64.dmg) or [Intel](https://echo-downloads.magicv.art/latest/Echo-macos-x86_64.dmg). Open it and drag `Echo.app` into Applications. |
-| Windows | Windows 10 version 1809 or later, or Windows 11, on x64 with a DX12 or Vulkan graphics driver | Download and run the [Windows installer](https://echo-downloads.magicv.art/latest/Echo-windows-x64-setup.exe). |
+| macOS | macOS 13 or later | Download the DMG for [Apple Silicon](https://echo-downloads.magicv.art/latest/Echo-macos-arm64.dmg) or [Intel](https://echo-downloads.magicv.art/latest/Echo-macos-x86_64.dmg). Drag `Echo.app` into Applications. Once the copy finishes, eject the disk image and open Echo from Applications. |
+| Windows | Windows 10 version 1809 or later, or Windows 11, on x64 with a DX12 or Vulkan graphics driver | Run the [Windows installer](https://echo-downloads.magicv.art/latest/Echo-windows-x64-setup.exe). Select **Open Echo** on the last screen. You can open it later from the Start menu. |
 
 Release builds check for updates automatically. When an update is available, click the download button in the sidebar and restart Echo after verification. Use **Settings → Software updates** to check manually or turn off routine checks.
 
@@ -85,11 +85,15 @@ Leave Gatekeeper, SmartScreen, and antivirus protection enabled. Echo uses Minis
 
 ## Quick start
 
-Echo starts in English. Choose **Settings → Appearance → Language** to switch between English and Simplified Chinese. Existing page titles and content stay in their original language. The screenshots show the examples in this source tree. Your installed release may include different examples.
+On the first launch with a new library, click **Start writing** under **Welcome to Echo**. Type a title and press Enter to start the body of your note. Echo saves it on your computer as you write. Choose **Try whiteboard** to explore the sample route instead.
+
+In the current source build, these shortcuts appear when you open a new library. If you opened Echo from the Mac disk image, quit the app, drag Echo.app to Applications, and open it from there. The shortcuts will still be available if you left the welcome page open without dismissing them.
+
+Click **简体中文** on the welcome page to switch languages, or use **Settings → Appearance → Language** in an existing library or an earlier release. Page titles and content stay in their original language. The examples in your installed release may differ from the screenshots.
 
 1. **Edit a plan.** In a new library, open **Welcome to Echo** in the **Work** space. Change the plan for Saturday. On a new line, type `[]` followed by a space to add a packing task.
 2. **Rearrange the route.** Open **Weekend Walk**. Press `V` and drag a stop, then double-click its label to rename it. Press `H` to pan and pinch on a trackpad to zoom. Click **Fit drawing** in the lower-right corner to see the whole route.
-3. **Start your own page.** Click **New page**, or press `⌘ N` on macOS or `Ctrl + N` on Windows. Choose **Document** or **Whiteboard**.
+3. **Start your own page.** Click **+** in the upper right to create a page, or press `⌘ N` on macOS or `Ctrl + N` on Windows. Choose **Document** or **Whiteboard**.
 
 ## Files and backups
 

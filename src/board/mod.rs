@@ -31,14 +31,16 @@ fn update(s: &mut State, edit: impl FnOnce(&mut Engine, &mut Scene)) {
     let Some(scene) = note.board.as_mut() else {
         return;
     };
-    let view = (scene.pan, scene.zoom);
-    edit(&mut s.board, scene);
-    if s.board.take_change(view != (scene.pan, scene.zoom)) {
-        note.updated = crate::model::now();
-        note.stamp = "刚刚".into();
-        note.preview = scene.preview();
-        s.queue_document_save();
+    match s.board.input(scene, edit) {
+        BoardChange::None => return,
+        BoardChange::Camera => {}
+        BoardChange::Content => {
+            note.updated = crate::model::now();
+            note.stamp = "刚刚".into();
+            note.preview = scene.preview();
+        }
     }
+    s.queue_document_save();
 }
 fn finish_text(s: &mut State) {
     if s.board.editing().is_some() {
@@ -54,7 +56,7 @@ fn focus_text(s: &mut State, pointer: Option<Point>, tx: &mut Tx) {
         let item = &scene.items[id];
         let mut edit = TextEdit::new(&item.text);
         if let Some(p) = pointer {
-            edit.set_caret(view::caret_at(scene, item, p));
+            edit.set_caret(view::caret_at(s.board.camera(scene), item, p));
         }
         s.board_text = edit;
         tx.focus("board-text", false);

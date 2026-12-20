@@ -284,7 +284,13 @@ pub fn release_note(s: &State) -> Option<&'static str> {
 
 pub fn show_release_note(s: &mut State) {
     let current = env!("CARGO_PKG_VERSION");
-    let previous = s.store.preference("last_started_version");
+    let previous = match s.store.preferences() {
+        Ok(mut preferences) => preferences.remove("last_started_version"),
+        Err(error) => {
+            s.message = Some(format!("{}: {error}", s.tr("无法读取设置")));
+            return;
+        }
+    };
     if previous.as_deref() == Some(current) { return; }
     if let Err(error) = s.store.set_preference("last_started_version", current) {
         eprintln!("Could not record app version: {error}");

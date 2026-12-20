@@ -27,18 +27,18 @@ impl Layout {
         }
     }
 
-    fn origin(&self, scene: &Scene, item: &Item) -> Point {
+    fn origin(&self, camera: Camera, item: &Item) -> Point {
         let [l, t, r, b] = item.bounds();
-        let [x, y] = scene.screen([l, t]);
+        let [x, y] = camera.screen([l, t]);
         match item.kind {
             Text => [x, y],
-            Frame => [x + 4., y - item.font * scene.zoom * 1.5],
-            _ => sub(scene.screen(center([l, t, r, b])), scale(self.size, 0.5)),
+            Frame => [x + 4., y - item.font * camera.zoom * 1.5],
+            _ => sub(camera.screen(center([l, t, r, b])), scale(self.size, 0.5)),
         }
     }
 
-    fn local(&self, scene: &Scene, item: &Item, screen: Point) -> Point {
-        let offset = sub(screen, self.origin(scene, item));
+    fn local(&self, camera: Camera, item: &Item, screen: Point) -> Point {
+        let offset = sub(screen, self.origin(camera, item));
         rotate(offset, scale(self.size, 0.5), -item.angle)
     }
 }
@@ -47,9 +47,9 @@ pub(in crate::board) fn text_size(item: &Item) -> Point {
     Layout::new(item, &item.text, 1.).size
 }
 
-pub(in crate::board) fn caret_at(scene: &Scene, item: &Item, screen: Point) -> usize {
-    let layout = Layout::new(item, &item.text, scene.zoom);
-    let [x, y] = layout.local(scene, item, screen);
+pub(in crate::board) fn caret_at(camera: Camera, item: &Item, screen: Point) -> usize {
+    let layout = Layout::new(item, &item.text, camera.zoom);
+    let [x, y] = layout.local(camera, item, screen);
     doc_text::hit_test(
         &item.text,
         &[],
@@ -78,14 +78,18 @@ pub(in crate::board) fn text_target(scene: &Scene, screen: Point, bind: bool) ->
     }
     let layout = Layout::new(item, &item.text, scene.zoom);
     let [w, h] = layout.size;
-    contains([0., 0., w, h], layout.local(scene, item, screen), 2.).then_some(id)
+    contains(
+        [0., 0., w, h],
+        layout.local(scene.camera(), item, screen),
+        2.,
+    )
+    .then_some(id)
 }
 
-pub(super) fn field(s: &State, scene: &Scene, id: usize, w: f32, h: f32) -> El {
-    let item = &scene.items[id];
+pub(super) fn field(s: &State, camera: Camera, item: &Item, id: usize, w: f32, h: f32) -> El {
     let (display, composing) = s.board_text.display();
-    let layout = Layout::new(item, &display, scene.zoom);
-    let [x, y] = layout.origin(scene, item);
+    let layout = Layout::new(item, &display, camera.zoom);
+    let [x, y] = layout.origin(camera, item);
     let [width, height] = layout.size;
     let color = accent(s);
     let mut field = text_input(&s.board_text, layout.style)
@@ -142,8 +146,14 @@ pub(super) fn field(s: &State, scene: &Scene, id: usize, w: f32, h: f32) -> El {
     ];
     if delta[0].abs() > 0.5 || delta[1].abs() > 0.5 {
         field = field.on_layout_tx(move |s: &mut State, _, tx| {
-            if s.board.editing() == Some(id) {
-                update(s, |_, scene| scene.pan = add(scene.pan, delta));
+            if s.board.editing() == Some(id)
+                && let Some(scene) = s
+                    .notes
+                    .iter()
+                    .find(|n| n.id == s.current)
+                    .and_then(|n| n.board.as_ref())
+            {
+                s.board.reveal_caret(scene, delta);
                 tx.instant();
             }
         });

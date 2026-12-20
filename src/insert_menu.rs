@@ -1,4 +1,5 @@
 //! One command vocabulary and one presentation for both editing models.
+use crate::doc_style;
 use crate::{
     icons::*,
     model::State,
@@ -226,17 +227,18 @@ pub fn render(
                     .radius(radius::SM)
                     .center()
                     .fill(if selected == idx {
-                        c(crate::ui::accent_soft(s))
+                        c(doc_style::soft(s))
                     } else {
-                        c(crate::ui::editor_colors(theme).inset)
+                        c(doc_style::colors(theme).inset)
                     })
-                    .hover(c(crate::ui::accent_soft(s)))
+                    .border(1., if selected == idx { c(doc_style::primary(s)) } else { rune::Color::TRANSPARENT })
+                    .hover(c(doc_style::soft(s)))
                     .role("button")
                     .label(s.tr(cmd.label))
                     .help(s.tr(cmd.label))
                     .cursor(Cursor::Pointer)
                     .on_press_tx(move |s: &mut State, tx| choose(s, cid, tx))
-                    .child(paper_icon(cmd.icon, 26., category_tint(cmd.icon), theme)),
+                    .child(ico(cmd.icon, 20.).color(c(if selected == idx { doc_style::accent(s) } else { doc_style::ink(theme) }))),
             );
         }
         list = list.child(grid);
@@ -253,28 +255,28 @@ pub fn render(
                 .radius(radius::SM)
                 .center_y()
                 .fill(if selected == idx {
-                    c(crate::ui::accent_soft(s))
+                    c(doc_style::soft(s))
                 } else {
                     rune::Color::TRANSPARENT
                 })
-                .hover(c(crate::ui::editor_colors(theme).inset))
+                .hover(c(doc_style::soft(s)))
                 .cursor(Cursor::Pointer)
                 .role("button")
                 .label(s.tr(cmd.label))
                 .on_press_tx(move |s: &mut State, tx| choose(s, cid, tx))
-                .child(paper_icon(cmd.icon, 22., category_tint(cmd.icon), theme))
-                .child(label(s.tr(cmd.label), text::BASE, if selected == idx { weight::MEDIUM } else { weight::REGULAR }, if selected == idx { crate::ui::accent(s) } else { crate::ui::theme_ink(theme) }).grow(1.))
-                .child(label(cmd.hint, text::XS, weight::REGULAR, crate::ui::theme_subtle(theme))),
+                .child(ico(cmd.icon, control::ICON_MD).color(c(if selected == idx { doc_style::accent(s) } else { doc_style::muted(theme) })))
+                .child(label(s.tr(cmd.label), text::BASE, if selected == idx { weight::MEDIUM } else { weight::REGULAR }, if selected == idx { doc_style::accent(s) } else { doc_style::ink(theme) }).grow(1.))
+                .child(label(cmd.hint, text::XS, weight::REGULAR, doc_style::subtle(theme))),
         );
     }
     if cmds.is_empty() {
         list = list.child(
-            label(s.tr("没有匹配的模块"), text::BASE, weight::REGULAR, crate::ui::theme_muted(theme))
+            label(s.tr("没有匹配的模块"), text::BASE, weight::REGULAR, doc_style::muted(theme))
                 .key("doc-slash-empty")
                 .padding(control::MENU_ITEM_PX),
         );
     }
-    crate::overlays::popover_surface(s, col()
+    doc_style::popover(s, col()
         .key(key)
         // The menu belongs to the active editor: pointer-down must not blur it
         // and remove the menu before pointer-up dispatches the chosen command.
@@ -286,8 +288,7 @@ pub fn render(
         .w(247.)
         .max_h(height).min_h(0.)
         .padding(control::MENU_PADDING)
-        .gap(4.)
-        , radius::XL)
+        .gap(4.))
         // A caret-anchored menu must not travel into place after it appears.
         .transition(crate::overlays::fade_transition())
         .child(
@@ -299,7 +300,7 @@ pub fn render(
                 },
                 text::XS,
                 weight::MEDIUM,
-                crate::ui::theme_muted(theme),
+                doc_style::muted(theme),
             )
             .h(16.)
             .px(control::MENU_ITEM_PX),

@@ -1,4 +1,5 @@
 //! Rune text and clipboard adapters for the structured document model.
+use crate::doc_style;
 use crate::doc_core::*;
 use crate::editor_palette::{bg_color_hex, text_color_hex};
 impl From<DocAlign> for rune::Align {
@@ -33,8 +34,8 @@ impl RichText {
                 sp = sp
                     .mono()
                     .size((base_size * 0.9).max(12.0))
-                    .color(crate::ui::c(accent))
-                    .bg(crate::ui::c(crate::ui::editor_colors(theme).inset), 2.5);
+                    .color(crate::ui::c(doc_style::ink(theme)))
+                    .bg(crate::ui::c(doc_style::colors(theme).inset), 2.5);
                 has_any = true;
             }
             if let Some(hex) = m
@@ -54,7 +55,7 @@ impl RichText {
                     .link
                     .as_ref()
                     .map(|_| crate::ui::c(accent))
-                    .unwrap_or_else(|| crate::ui::c(crate::ui::theme_ink(theme)));
+                    .unwrap_or_else(|| crate::ui::c(doc_style::ink(theme)));
                 if m.link.is_some() {
                     sp = sp.color(ucolor);
                 }

@@ -324,6 +324,7 @@ impl<S: 'static> Measurement<'_, S> {
         v.pad_bottom = padding(el_pad.bottom);
         v.set_gap(crate::el::virtual_list::gap_y(&el.style));
         let source = el.cold.virtual_rows.as_ref();
+        v.block_heights = source.and_then(|rows| rows.heights.clone());
         let state = playground_host::handler_states_ref(self.state, self.playground);
         if source.is_some() {
             assert!(el.children.is_empty(), "`.virtual_rows(..)` at {path:?} builds its own rows; it takes no children");

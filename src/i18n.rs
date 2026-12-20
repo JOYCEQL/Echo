@@ -7,9 +7,12 @@ pub(crate) use platform_text;
 pub enum Language { Chinese, #[default] English }
 impl Language {
     pub fn key(self) -> &'static str { match self { Self::Chinese => "zh-CN", Self::English => "en" } }
-    pub fn from_preference(value: Option<&str>) -> Self {
-        match value { Some("zh-CN") => Self::Chinese, None | Some("en") => Self::English,
-            Some(value) => panic!("unsupported saved UI language: {value}"), }
+    pub fn from_preference(value: Option<&str>) -> Result<Self, &'static str> {
+        match value {
+            Some("zh-CN") => Ok(Self::Chinese),
+            None | Some("en") => Ok(Self::English),
+            Some(_) => Err("Unsupported ui_language. Expected en or zh-CN."),
+        }
     }
     pub fn text(self, key: &str) -> &'static str {
         let (zh, en) = match key {
@@ -25,6 +28,11 @@ impl Language {
         "请输入 LaTeX 公式" => ("请输入 LaTeX 公式", "Enter a LaTeX formula…"),
         "预览支持 Mermaid 常用语法，部分扩展语法可能不完整" => ("预览支持 Mermaid 常用语法，部分扩展语法可能不完整", "Preview supports common Mermaid syntax; some extensions may be incomplete"),
         "需要更新 Echo" => ("需要更新 Echo", "Echo needs an update"),
+        "请退出 Echo，将 Echo.app 拖到「应用程序」，再从那里打开，即可使用应用内更新。" => (
+            "请退出 Echo，将 Echo.app 拖到「应用程序」，再从那里打开，即可使用应用内更新。",
+            "To use in-app updates, quit Echo, drag Echo.app to Applications, then open it from there.",
+        ),
+        "无法读取设置" => ("无法读取设置", "Couldn’t read settings"),
         "软件更新" => ("软件更新", "Software updates"),
         "此版本暂不支持应用内更新" => ("此版本暂不支持应用内更新", "In-app updates are not available in this build"),
         "检查是否有新版本可用" => ("检查是否有新版本可用", "Check for a new version"),
@@ -166,6 +174,14 @@ impl Language {
         "选择" => ("选择", "Select"),
         "打开" => ("打开", "Open"),
         "关闭" => ("关闭", "Close"),
+        "开始写作" => ("开始写作", "Start writing"),
+        "按 Enter 写正文，笔记自动保存到本机。" => (
+            "按 Enter 写正文，笔记自动保存到本机。",
+            "Press Enter to write. Echo saves locally.",
+        ),
+        "试试白板" => ("试试白板", "Try whiteboard"),
+        "关闭新手引导" => ("关闭新手引导", "Dismiss quick start"),
+        "新建空白文档，自动保存在本机" => ("新建空白文档，自动保存在本机", "Create a blank document. Changes save automatically on this device."),
         "搜索笔记" => ("搜索笔记", "Search notes"),
         "收起 / 展开侧边栏" => ("收起 / 展开侧边栏", "Hide / show sidebar"),
         "打开设置" => ("打开设置", "Open settings"),
@@ -202,6 +218,7 @@ impl Language {
         "下移页面" => ("下移页面", "Move page down"),
         "文档保存为 Markdown，白板与设置单独保存为 JSON。" => ("文档保存为 Markdown，白板与设置单独保存为 JSON。", "Documents are stored as Markdown. Whiteboards and settings are saved as JSON."),
         "无法读取笔记" => ("无法读取笔记", "Could not read note"),
+        "无法打开此页面。请检查文件后重试。" => ("无法打开此页面。请检查文件后重试。", "Could not open this page. Check the file and try again."),
         "临时阅读" => ("临时阅读", "Read only"),
         "上一个文件" => ("上一个文件", "Previous file"),
         "下一个文件" => ("下一个文件", "Next file"),
@@ -246,6 +263,7 @@ impl Language {
         "连续写作，组织段落与大纲" => ("连续写作，组织段落与大纲", "Write with paragraphs and an outline"),
         "手绘图形、箭头与文字" => ("手绘图形、箭头与文字", "Sketch shapes, arrows and text"),
         "保存失败" => ("保存失败", "Could not save"),
+        "文件已在外部更改。关闭前，请先复制尚未保存的内容。" => ("文件已在外部更改。关闭前，请先复制尚未保存的内容。", "This file changed outside Echo. Copy your unsaved changes before closing."),
         "无标题文档" => ("无标题文档", "Untitled document"),
         "未命名文档" => ("未命名文档", "Untitled document"),
         "未命名页面" => ("未命名页面", "Untitled page"),
@@ -393,6 +411,7 @@ impl Language {
         "无法打开文件选择" => ("无法打开文件选择", "Could not open file picker"),
         "无法打开图片" => ("无法打开图片", "Could not open image"),
         "无法保存分栏宽度" => ("无法保存分栏宽度", "Could not save pane widths"),
+        "正在加载图片" => ("正在加载图片", "Loading image"),
         "图片无法读取" => ("图片无法读取", "Could not read image"),
         "空间排序保存失败" => ("空间排序保存失败", "Could not save space order"),
         "侧边栏状态保存失败" => ("侧边栏状态保存失败", "Could not save sidebar state"),

@@ -4,7 +4,7 @@
 //! what Safari and AppKit fall back with), which names the font that covers it; a family's
 //! files come from CoreText's descriptors for the family name.
 
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf};
 
 use objc2_core_foundation::{CFDictionary, CFRange, CFRetained, CFString, CFType, CFURL, CFURLPathStyle};
 use objc2_core_text::{CTFont, CTFontDescriptor, CTFontManagerCreateFontDescriptorsFromURL, CTFontUIFontType, kCTFontFamilyNameAttribute, kCTFontURLAttribute};
@@ -65,6 +65,9 @@ fn family_paths(name: &str) -> Vec<PathBuf> {
 pub(super) fn fallback_family_files(chars: &[char], locale: Option<&str>) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     let mut families: Vec<String> = Vec::new();
+    // The first public face depends only on the file. Keep this local to the
+    // request so a later change to installed fonts is visible on the next one.
+    let mut public_faces = HashMap::new();
     // SAFETY: CoreText fonts made for the lookup and read for their names and files only.
     unsafe {
         let Some(base) = CTFont::new_ui_font_for_language(CTFontUIFontType::System, 0.0, None) else { return out };
@@ -74,6 +77,12 @@ pub(super) fn fallback_family_files(chars: &[char], locale: Option<&str>) -> Vec
             let text = CFString::from_str(ch.encode_utf8(&mut [0; 4]));
             let range = CFRange { location: 0, length: text.length() };
             let font = CTFont::for_string_with_language(&base, &text, range, language.as_deref());
+            // Core Text returns the UI font itself for characters it already covers.
+            // Its family is hidden. Avoid enumerating every face of the system
+            // font file just to discover that there is no other font to load.
+            if font == base {
+                continue;
+            }
             let family = font.family_name().to_string();
             // PingFang (CoreText's Chinese fallback) draws with `hvgl` outlines, which no
             // outline reader here can draw: Chinese takes Hiragino Sans GB, or Heiti TC for
@@ -92,7 +101,11 @@ pub(super) fn fallback_family_files(chars: &[char], locale: Option<&str>) -> Vec
             // A hidden family (`.Hiragino Kaku Gothic Interface`, CoreText's Japanese fallback)
             // matches no descriptors, so its weights would never load: take the family of its
             // file's first public face instead (Hiragino Sans, W0-W9).
-            let family = if family.starts_with('.') { public_family(&font).unwrap_or(family) } else { family };
+            let family = if family.starts_with('.') {
+                public_family(&font, &mut public_faces).unwrap_or(family)
+            } else {
+                family
+            };
             // The system font itself: it had the character, nothing to add.
             if family == base_name || families.contains(&family) { continue; }
             if let Some(path) = path_of(font.attribute(kCTFontURLAttribute))
@@ -110,16 +123,59 @@ pub(super) fn fallback_family_files(chars: &[char], locale: Option<&str>) -> Vec
 }
 
 /// The family of the first face in `font`'s file whose family isn't hidden (`.`-prefixed).
-fn public_family(font: &CTFont) -> Option<String> {
+fn public_family(
+    font: &CTFont,
+    public_faces: &mut HashMap<CFRetained<CFURL>, Option<String>>,
+) -> Option<String> {
     // SAFETY: CoreText's descriptors for the file, read for their family names only.
     unsafe {
         let url = font.attribute(kCTFontURLAttribute)?.downcast::<CFURL>().ok()?;
+        if let Some(name) = public_faces.get(&url) {
+            return name.clone();
+        }
+        #[cfg(test)]
+        DESCRIPTOR_SCANS.set(DESCRIPTOR_SCANS.get() + 1);
         let faces = CTFontManagerCreateFontDescriptorsFromURL(&url)?;
         // An array of font descriptors, as CoreText documents it.
         let faces: CFRetained<objc2_core_foundation::CFArray<CTFontDescriptor>> = CFRetained::cast_unchecked(faces);
-        (0..faces.len()).filter_map(|i| faces.get(i)).find_map(|d| {
+        let family = (0..faces.len()).filter_map(|i| faces.get(i)).find_map(|d| {
             let name = d.attribute(kCTFontFamilyNameAttribute)?.downcast::<CFString>().ok()?.to_string();
             (!name.starts_with('.')).then_some(name)
-        })
+        });
+        public_faces.insert(url, family.clone());
+        family
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static DESCRIPTOR_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn system_punctuation_needs_no_descriptor_scan() {
+    DESCRIPTOR_SCANS.set(0);
+    let files = fallback_family_files(&['’', '…', '—', '•', 'é'], Some("en"));
+    assert!(files.is_empty());
+    assert_eq!(DESCRIPTOR_SCANS.get(), 0);
+}
+
+#[test]
+fn punctuation_does_not_change_the_other_families_of_a_mixed_line() {
+    let scripts = ['中', 'あ', '한', '💡'];
+    let families = fallback_family_files(&scripts, Some("en"));
+    assert!(!families.is_empty());
+    let mixed = ['é', '中', '’', 'あ', '…', '한', '•', '💡', '—'];
+    assert_eq!(fallback_family_files(&mixed, Some("en")), families);
+}
+
+#[test]
+fn repeated_kana_share_their_descriptor_scan_in_a_single_request() {
+    DESCRIPTOR_SCANS.set(0);
+    let first = fallback_family_files(&['あ'], Some("ja"));
+    let scans = DESCRIPTOR_SCANS.get();
+    DESCRIPTOR_SCANS.set(0);
+    let repeated = fallback_family_files(&['あ', 'あ', 'あ'], Some("ja"));
+    assert_eq!(repeated, first);
+    assert_eq!(DESCRIPTOR_SCANS.get(), scans);
 }

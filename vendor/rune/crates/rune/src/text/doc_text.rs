@@ -82,12 +82,49 @@ pub fn hit_test(
     x: f32,
     y: f32,
 ) -> usize {
+    hit_test_at(text, spans, &[], style, max_width, align, [x, y], HitTarget::Caret)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitTarget {
+    /// Nearest insertion point, used when placing or dragging the caret.
+    Caret,
+    /// A character inside the touched glyph, used when selecting a word.
+    Character,
+}
+
+/// Hit-test the painted layout, including inline image boxes.
+#[allow(clippy::too_many_arguments)]
+pub fn hit_test_at(
+    text: &str,
+    spans: &[Span],
+    images: &[crate::InlineImage],
+    style: TextStyle,
+    max_width: Option<f32>,
+    align: Align,
+    [x, y]: [f32; 2],
+    target: HitTarget,
+) -> usize {
     if text.is_empty() {
         return 0;
     }
     with_text(|t| {
-        let l = t.layout_rich_with(text, spans, style, 1.0, max_width, options_for(align));
-        clamp_char_boundary(text, cursor::cursor_from_point(&l, x, y).index())
+        let layout = if images.is_empty() {
+            t.layout_rich_with(text, spans, style, 1.0, max_width, options_for(align))
+        } else {
+            let pills: Vec<_> = images.iter().filter_map(|i| i.pill(text)).collect();
+            t.layout_blocks(text, spans, &[], &pills, style, 1., max_width, match align {
+                Align::Start => Alignment::Start, Align::Center => Alignment::Center, Align::End => Alignment::End,
+            })
+        };
+        let cursor = cursor::cursor_from_point(&layout, x, y);
+        // Upstream means the touched glyph ends at the caret, including in RTL runs.
+        let byte = if target == HitTarget::Character && cursor.affinity() == Affinity::Upstream {
+            cursor.index().saturating_sub(1)
+        } else {
+            cursor.index()
+        };
+        clamp_char_boundary(text, byte)
     })
 }
 
@@ -245,11 +282,5 @@ mod tests {
 /// Hit test the same image-aware layout painted by `El::inline_images`.
 pub fn hit_test_images(text: &str, spans: &[Span], images: &[crate::InlineImage], style: TextStyle,
     max_width: Option<f32>, align: Align, x: f32, y: f32) -> usize {
-    with_text(|t| {
-        let pills: Vec<_> = images.iter().filter_map(|i| i.pill(text)).collect();
-        let l = t.layout_blocks(text, spans, &[], &pills, style, 1., max_width, match align {
-            Align::Start => Alignment::Start, Align::Center => Alignment::Center, Align::End => Alignment::End,
-        });
-        clamp_char_boundary(text, cursor::cursor_from_point(&l, x, y).index())
-    })
+    hit_test_at(text, spans, images, style, max_width, align, [x, y], HitTarget::Caret)
 }

@@ -42,8 +42,8 @@
 
 | 平台 | 系统要求 | 安装方式 |
 | --- | --- | --- |
-| macOS | macOS 13 或更高版本 | 按芯片下载 [Apple Silicon 版](https://echo-downloads.magicv.art/latest/Echo-macos-arm64.dmg) 或 [Intel 版](https://echo-downloads.magicv.art/latest/Echo-macos-x86_64.dmg)，打开 DMG，将 `Echo.app` 拖入「应用程序」。 |
-| Windows | Windows 10 1809 或更高版本、Windows 11，x64，显卡驱动支持 DX12 或 Vulkan | 下载并运行 [Windows 安装程序](https://echo-downloads.magicv.art/latest/Echo-windows-x64-setup.exe)。 |
+| macOS | macOS 13 或更高版本 | 按芯片下载 [Apple Silicon 版](https://echo-downloads.magicv.art/latest/Echo-macos-arm64.dmg) 或 [Intel 版](https://echo-downloads.magicv.art/latest/Echo-macos-x86_64.dmg)。打开 DMG，将 `Echo.app` 拖入「应用程序」。复制完成后推出磁盘映像，从「应用程序」打开 Echo。 |
+| Windows | Windows 10 1809 或更高版本、Windows 11，x64，显卡驱动支持 DX12 或 Vulkan | 运行 [Windows 安装程序](https://echo-downloads.magicv.art/latest/Echo-windows-x64-setup.exe)。安装完成后勾选 **Open Echo**，以后可从开始菜单打开。 |
 
 发行版默认自动检查更新。点击侧栏的下载按钮，等校验完成后重启即可升级。在「设置 → 软件更新」中可以手动检查更新，或关闭常规自动检查。
 
@@ -85,11 +85,15 @@ open "/Applications/Echo.app"
 
 ## 快速上手
 
-首次启动默认使用英文。在 **Settings → Appearance → Language** 选择 **简体中文** 即可切换界面。切换语言会保留已有页面的标题和内容。上图展示的是当前源码中的中文示例，已发布版本的示例可能有所不同。
+新版首次启动会打开《Welcome to Echo》。点击标题下的 **简体中文**，再点 **开始写作**，就能在空白文档中输入标题。按 Enter 写正文，Echo 会自动保存到本机。选择 **试试白板** 可以直接打开示例路线图。
+
+这组按钮会在新资料库首次启动时出现。如果在 Mac 上先从磁盘映像打开了 Echo，请退出应用，把 Echo.app 拖到「应用程序」，再从那里打开。只要还停在欢迎页且没有关闭引导，安装后仍可以直接开始写作。
+
+已有资料库和旧版可以在 **Settings → Appearance → Language** 切换语言。切换只影响界面，已有页面的标题和内容保持原样。截图中的中文示例可能与已发布版本不同。
 
 1. **试写一段行程。** 在新资料库的 **Work** 空间打开《Welcome to Echo》，改写周六的计划。在空行输入 `[]` 后按空格，添加一项出门前的待办。
 2. **调整路线。** 打开《Weekend Walk》白板，按 `V` 选择并拖动一个站点，双击文字改名。按 `H` 拖动画面，捏合触控板缩放。点击右下角的「适应内容」即可看完整张图。
-3. **新建自己的页面。** 点击「新建页面」，或在 macOS 按 `⌘ N`、Windows 按 `Ctrl + N`，选择「结构化文档」或「白板」。
+3. **新建自己的页面。** 点击右上角的「+」新建页面，或在 macOS 按 `⌘ N`、Windows 按 `Ctrl + N`，选择「结构化文档」或「白板」。
 
 ## 文件与备份
 

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use unicode_segmentation::GraphemeCursor;
 
 pub const TITLE_ID: u64 = 0;
 
@@ -93,6 +94,19 @@ impl RichText {
 
     pub fn len(&self) -> usize {
         self.text.len()
+    }
+
+    // Inserting a joiner or removing a separator can fuse the neighbours into a single glyph.
+    fn caret_after(&self, offset: usize) -> usize {
+        if offset == 0 || offset == self.len() {
+            return offset;
+        }
+        let mut cursor = GraphemeCursor::new(offset, self.len(), true);
+        if cursor.is_boundary(&self.text, 0).expect("complete paragraph supplied") {
+            offset
+        } else {
+            grapheme_edge(&self.text, offset, true)
+        }
     }
 
     pub fn normalize(&mut self) {
@@ -204,6 +218,21 @@ impl RichText {
         next.runs.extend(tail.runs);
         next.normalize();
         *self = next;
+    }
+
+    /// Shrink intersecting formatting runs in place, including a grapheme spanning multiple runs.
+    fn erase(&mut self, range: std::ops::Range<usize>) {
+        self.text.replace_range(range.clone(), "");
+        let mut start = 0;
+        for run in &mut self.runs {
+            let end = start + run.len;
+            run.len -= end.min(range.end).saturating_sub(start.max(range.start));
+            if end >= range.end {
+                break;
+            }
+            start = end;
+        }
+        self.normalize();
     }
 
     pub fn insert_plain(&mut self, offset: usize, s: &str, marks: TextMarks) {
@@ -520,76 +549,85 @@ impl DocDocument {
         out
     }
 
+    /// Search visits the same lines as plain-text copying, stopping at the first hit.
+    pub fn any_plain_line(&self, mut matches: impl FnMut(&str) -> bool) -> bool {
+        matches(&self.title.text)
+            || visit_plain_lines(&self.blocks, 0, &mut |_, text| matches(text))
+    }
+
+    #[cfg(test)]
     pub fn to_plain_text(&self) -> String {
         let mut parts = Vec::new();
         if !self.title.is_empty() {
             parts.push(self.title.text.clone());
         }
-        blocks_to_plain(&self.blocks, 0, &mut parts);
+        collect_plain_lines(&self.blocks, &mut parts);
         parts.join("\n")
     }
 }
 
 pub fn block_plain_text(block: &DocBlock) -> String {
     let mut parts = Vec::new();
-    blocks_to_plain(std::slice::from_ref(block), 0, &mut parts);
+    collect_plain_lines(std::slice::from_ref(block), &mut parts);
     parts.join("\n")
 }
 
-fn blocks_to_plain(list: &[DocBlock], depth: usize, out: &mut Vec<String>) {
-    let indent = "  ".repeat(depth);
-    for (idx, b) in list.iter().enumerate() {
-        match &b.kind {
-            DocBlockKind::Divider => out.push(format!("{indent}---")),
+fn collect_plain_lines(list: &[DocBlock], out: &mut Vec<String>) {
+    visit_plain_lines(list, 0, &mut |depth, text| {
+        out.push(format!("{}{text}", "  ".repeat(depth)));
+        false
+    });
+}
+
+fn visit_plain_lines(
+    list: &[DocBlock],
+    depth: usize,
+    visit: &mut impl FnMut(usize, &str) -> bool,
+) -> bool {
+    let mut number = 0u32;
+    for b in list {
+        if !matches!(b.kind, DocBlockKind::Ordered { .. }) {
+            number = 0;
+        }
+        let text = &b.text.text;
+        let found = match &b.kind {
+            DocBlockKind::Divider => visit(depth, "---"),
             DocBlockKind::Image { caption, src, .. } => {
                 let label = if caption.is_empty() { src } else { caption };
-                out.push(format!("{indent}[图片: {label}]"));
+                visit(depth, &format!("[图片: {label}]"))
             }
-            DocBlockKind::Table(t) => {
-                for row in &t.rows {
-                    let line: Vec<String> = row.iter().map(|c| c.clone()).collect();
-                    out.push(format!("{indent}| {} |", line.join(" | ")));
-                }
-            }
+            DocBlockKind::Table(t) => t.rows.iter()
+                .any(|row| visit(depth, &format!("| {} |", row.join(" | ")))),
             DocBlockKind::Quote | DocBlockKind::Callout { .. } => {
-                blocks_to_plain(&b.children, depth, out);
+                // Imported containers can hold their own text in addition to children.
+                !text.is_empty() && visit(depth, text)
             }
             DocBlockKind::Todo { done } => {
                 let mark = if *done { "[x]" } else { "[ ]" };
-                out.push(format!("{indent}{mark} {}", b.text.text));
-                blocks_to_plain(&b.children, depth + 1, out);
+                visit(depth, &format!("{mark} {text}"))
             }
-            DocBlockKind::Bullet => {
-                out.push(format!("{indent}• {}", b.text.text));
-                blocks_to_plain(&b.children, depth + 1, out);
+            DocBlockKind::Bullet => visit(depth, &format!("• {text}")),
+            DocBlockKind::Ordered { start } => {
+                number = start.unwrap_or_else(|| number.saturating_add(1));
+                visit(depth, &format!("{number}. {text}"))
             }
-            DocBlockKind::Ordered { .. } => {
-                let n = ordered_number(list, idx);
-                out.push(format!("{indent}{n}. {}", b.text.text));
-                blocks_to_plain(&b.children, depth + 1, out);
-            }
-            _ => {
-                out.push(format!("{indent}{}", b.text.text));
-                blocks_to_plain(&b.children, depth + 1, out);
+            _ => visit(depth, text),
+        };
+        if found {
+            return true;
+        }
+        if !b.children.is_empty() {
+            let child_depth = if matches!(b.kind, DocBlockKind::Quote | DocBlockKind::Callout { .. }) {
+                depth
+            } else {
+                depth + 1
+            };
+            if visit_plain_lines(&b.children, child_depth, visit) {
+                return true;
             }
         }
     }
-}
-
-pub fn ordered_number(siblings: &[DocBlock], idx: usize) -> u32 {
-    let mut seq = 1u32;
-    let mut run_start = idx;
-    while run_start > 0 && matches!(siblings[run_start - 1].kind, DocBlockKind::Ordered { .. }) {
-        run_start -= 1;
-    }
-    for (i, b) in siblings[run_start..=idx].iter().enumerate() {
-        if let DocBlockKind::Ordered { start: Some(s) } = b.kind {
-            seq = s;
-        } else if i > 0 {
-            seq += 1;
-        }
-    }
-    seq
+    false
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -679,8 +717,16 @@ impl DocSnapshot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UndoKind {
     Typing,
+    Backspace,
     Delete,
     Other,
+}
+
+#[derive(Clone, Debug)]
+struct EditRun {
+    kind: UndoKind,
+    end: DocPos,
+    at: std::time::Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -703,9 +749,8 @@ pub struct DocCore {
     pub dirty: bool,
     undo: Vec<DocSnapshot>,
     redo: Vec<DocSnapshot>,
-    last_edit: Option<UndoKind>,
+    last_edit: Option<EditRun>,
     transaction_depth: usize,
-    last_edit_at: std::time::Instant,
 }
 
 pub enum EditScope {
@@ -747,7 +792,6 @@ impl DocCore {
             redo: Vec::new(),
             last_edit: None,
             transaction_depth: 0,
-            last_edit_at: std::time::Instant::now(),
         }
     }
 
@@ -906,13 +950,12 @@ impl DocCore {
         if self.transaction_depth > 0 {
             return;
         }
-        let now = std::time::Instant::now();
-        let coalesce = matches!(kind, UndoKind::Typing | UndoKind::Delete)
-            && self.last_edit == Some(kind)
-            && now.duration_since(self.last_edit_at).as_millis() < 600
-            && !self.undo.is_empty();
-        self.last_edit = Some(kind);
-        self.last_edit_at = now;
+        // Keyboard navigation, pointer selection and IME replacement all arrive here.
+        // A run can continue only at the exact caret left by the previous edit.
+        let coalesce = self.last_edit.take().is_some_and(|run| {
+            run.kind == kind && self.sel == DocSel::caret(run.end)
+                && !self.in_block_mode() && run.at.elapsed().as_millis() < 600
+        });
         self.redo.clear();
         self.dirty = true;
         if coalesce {
@@ -927,6 +970,12 @@ impl DocCore {
 
     pub fn break_coalescing(&mut self) {
         self.last_edit = None;
+    }
+
+    fn record_run(&mut self, kind: UndoKind) {
+        if self.transaction_depth == 0 {
+            self.last_edit = Some(EditRun { kind, end: self.sel.head, at: std::time::Instant::now() });
+        }
     }
 
     pub fn with_undo(&mut self, f: impl FnOnce(&mut Self)) {
@@ -1094,7 +1143,7 @@ impl DocCore {
         }
         if s.block == e.block {
             if let Some(t) = self.text_mut(s.block) {
-                t.replace(s.offset..e.offset, &RichText::default());
+                t.erase(s.offset..e.offset);
             } else {
                 return self.delete_atomic(s.block);
             }
@@ -1226,50 +1275,89 @@ impl DocCore {
         self.doc.ensure_non_empty();
     }
 
-    pub fn delete_selection(&mut self) {
-        if !self.sel.is_collapsed() || self.in_block_mode() {
-            self.checkpoint(UndoKind::Delete);
-            self.delete_selection_inner();
+    pub fn delete_selection(&mut self) -> EditScope {
+        self.delete_to(None)
+    }
+
+    /// Word and line deletion each form one undo step, including the original caret.
+    pub fn delete_to(&mut self, edge: Option<usize>) -> EditScope {
+        self.erase_to(edge, UndoKind::Other)
+    }
+
+    fn erase_to(&mut self, edge: Option<usize>, kind: UndoKind) -> EditScope {
+        let mut range = self.sel;
+        if range.is_collapsed() && !self.in_block_mode() {
+            let Some(edge) = edge else { return EditScope::Document };
+            if range.head.offset == edge {
+                return EditScope::Document;
+            }
+            range.head.offset = edge;
         }
+        let local = self.local_text_target();
+        self.checkpoint(kind);
+        self.sel = range;
+        let pos = self.delete_selection_inner();
+        if pos.offset > 0 && let Some(text) = self.text_of(pos.block) {
+            self.sel = DocSel::caret(DocPos::new(pos.block, text.caret_after(pos.offset)));
+        }
+        self.pending_marks = None;
+        if kind != UndoKind::Other {
+            self.record_run(kind);
+        }
+        if local == Some(pos.block) { EditScope::Text(pos.block) } else { EditScope::Document }
+    }
+
+    pub fn delete_word(&mut self, forward: bool) -> EditScope {
+        let head = self.sel.head;
+        let edge = self.text_of(head.block).map(|t| {
+            if forward {
+                next_word(&t.text, head.offset)
+            } else {
+                prev_word(&t.text, head.offset)
+            }
+        });
+        self.delete_to(edge)
     }
 
     pub fn insert_text(&mut self, s: &str) {
         self.insert_for_sync(s);
     }
 
-    // A replacement within a single text unit changes only that unit's rich text.
-    // Cross-block edits, block transforms and pending mutations need a full sync.
+    // A local sync requires a clean mirror and a single, unchanged text block.
+    fn local_text_target(&self) -> Option<u64> {
+        (!self.dirty && !self.in_block_mode() && self.sel.anchor.block == self.sel.head.block)
+            .then_some(self.sel.head.block)
+    }
+
     pub fn insert_for_sync(&mut self, s: &str) -> EditScope {
-        let local = !self.dirty && self.block_sel.is_none()
-            && self.sel.anchor.block == self.sel.head.block
-            && self.text_of(self.sel.head.block).is_some();
+        let local = self.local_text_target();
         self.checkpoint(UndoKind::Typing);
         let mut p = self.delete_selection_inner();
-        if self.text_of(p.block).is_none() {
+        // Resolve the insertion site once. Each block lookup walks the document tree.
+        let pending = self.pending_marks.take();
+        let (text, formatted) = if p.block == TITLE_ID {
+            (&mut self.doc.title, false)
+        } else if let Some(b) = self.block_mut(p.block).filter(|b| b.kind.has_text()) {
+            (&mut b.text, !matches!(b.kind, DocBlockKind::Code { .. }))
+        } else {
             let nb = self.doc.new_block(DocBlockKind::Text, "");
             let nid = nb.id;
             self.insert_after(p.block, nb);
             p = DocPos::new(nid, 0);
-        }
-        let marks = match self.pending_marks.take() {
-            Some(m) => m,
-            None => self
-                .text_of(p.block)
-                .map(|t| t.marks_at(p.offset))
-                .unwrap_or_default(),
+            (self.text_mut(nid).expect("inserted paragraph"), true)
         };
-        let marks = if self.is_code(p.block) || p.block == TITLE_ID {
-            TextMarks::default()
+        let marks = if formatted {
+            pending.unwrap_or_else(|| text.marks_at(p.offset))
         } else {
-            marks
+            TextMarks::default()
         };
-        if let Some(t) = self.text_mut(p.block) {
-            t.insert_plain(p.offset, s, marks);
+        text.insert_plain(p.offset, s, marks);
+        self.sel = DocSel::caret(DocPos::new(p.block, text.caret_after(p.offset + s.len())));
+        let transformed = formatted && self.try_markdown_shortcut(s);
+        if !transformed {
+            self.record_run(UndoKind::Typing);
         }
-        self.sel = DocSel::caret(DocPos::new(p.block, p.offset + s.len()));
-        let transformed = p.block != TITLE_ID && !self.is_code(p.block)
-            && self.try_markdown_shortcut(s);
-        if local && !transformed {
+        if local == Some(p.block) && !transformed {
             EditScope::Text(p.block)
         } else {
             EditScope::Document
@@ -1337,9 +1425,7 @@ impl DocCore {
                 self.pending_marks = Some(TextMarks::default());
                 return true;
             }
-        }
-        let prefix = &self.text_of(p.block).expect("text block").text[..p.offset];
-        if let Some((replace, content, url)) = crate::input_rules::link(prefix) {
+        } else if let Some((replace, content, url)) = crate::input_rules::link(prefix) {
             let url = url.to_owned();
             self.checkpoint(UndoKind::Other);
             if let Some(text) = self.text_mut(p.block) {
@@ -1557,26 +1643,21 @@ impl DocCore {
         self.sel = DocSel::caret(DocPos::new(p.block, p.offset + 1));
     }
 
-    pub fn backspace(&mut self) {
+    pub fn backspace(&mut self) -> EditScope {
         if !self.sel.is_collapsed() || self.in_block_mode() {
-            self.checkpoint(UndoKind::Delete);
-            self.delete_selection_inner();
-            return;
+            return self.delete_selection();
         }
         let p = self.sel.head;
-        if p.offset > 0 {
-            self.checkpoint(UndoKind::Delete);
-            if let Some(t) = self.text_mut(p.block) {
-                let start = prev_char(&t.text, p.offset);
-                t.replace(start..p.offset, &RichText::default());
-                self.sel = DocSel::caret(DocPos::new(p.block, start));
-            }
-            return;
+        if p.offset > 0 && let Some(t) = self.text_of(p.block) {
+            let start = grapheme_edge(&t.text, p.offset, false);
+            return self.erase_to(Some(start), UndoKind::Backspace);
         }
-        if p.block == TITLE_ID {
-            return;
-        }
-        let Some(block) = self.block(p.block).cloned() else {
+        self.backspace_at_start(p);
+        EditScope::Document
+    }
+
+    fn backspace_at_start(&mut self, p: DocPos) {
+        let Some(block) = self.block(p.block) else {
             return;
         };
         if !block.kind.has_text() {
@@ -1584,36 +1665,24 @@ impl DocCore {
             self.delete_atomic(p.block);
             return;
         }
-        self.checkpoint(UndoKind::Other);
-        self.break_coalescing();
-        match block.kind {
-            DocBlockKind::Text => {}
-            DocBlockKind::Code { .. } => {
-                if block.text.is_empty()
-                    && let Some(b) = self.block_mut(p.block)
-                {
-                    b.kind = DocBlockKind::Text;
-                }
-                return;
-            }
-            _ => {
-                // Non-plain text block at offset 0 first degrades to paragraph.
-                if let Some(b) = self.block_mut(p.block) {
-                    b.kind = DocBlockKind::Text;
-                }
-                return;
-            }
-        }
-        if self.parent_of(p.block).is_some_and(|pa| pa.kind.can_nest()) {
-            self.outdent_one(p.block);
+        if matches!(block.kind, DocBlockKind::Code { .. }) && !block.text.is_empty() {
             return;
         }
-        if let Some(parent) = self.parent_of(p.block).cloned()
-            && parent.kind.is_container()
-            && parent.children.first().map(|c| c.id) == Some(p.block)
-        {
-            if let Some(b) = self.remove_subtree(p.block) {
-                self.insert_before(parent.id, b);
+        if !matches!(block.kind, DocBlockKind::Text) {
+            self.checkpoint(UndoKind::Other);
+            self.block_mut(p.block).expect("current block").kind = DocBlockKind::Text;
+            return;
+        }
+        if let Some(parent) = self.parent_of(p.block) {
+            if parent.kind.can_nest() {
+                self.outdent_one(p.block);
+                return;
+            }
+            if parent.kind.is_container() && parent.children.first().map(|c| c.id) == Some(p.block) {
+                let parent_id = parent.id;
+                self.checkpoint(UndoKind::Other);
+                let child = self.remove_subtree(p.block).expect("first child of container");
+                self.insert_before(parent_id, child);
                 self.normalize();
                 return;
             }
@@ -1630,14 +1699,16 @@ impl DocCore {
             return;
         }
         if self.include_title && i <= 1 {
-            // Right below TITLE_ID: move caret to end of title if current is empty (and has sibling below)
+            // Moving into the title alone must not consume an undo step.
             if self.len_of(id) == 0 && us.len() > 2 {
+                self.checkpoint(UndoKind::Other);
                 self.remove_lift(id);
                 self.normalize();
             }
-            self.sel = DocSel::caret(DocPos::new(TITLE_ID, self.doc.title.len()));
+            self.set_head(DocPos::new(TITLE_ID, self.doc.title.len()), false);
             return;
         }
+        self.checkpoint(UndoKind::Other);
         let prev = us[i - 1];
         if !prev.text {
             // Preceding block is atomic (Divider/Image/Table): remove it if empty, or focus it
@@ -1650,16 +1721,16 @@ impl DocCore {
             }
             return;
         }
-        let join_at = self.len_of(prev.id);
         let tail = self.text_of(id).cloned().unwrap_or_default();
         let tail = if self.is_code(prev.id) {
             RichText::plain(tail.text)
         } else {
             tail
         };
-        if let Some(pt) = self.text_mut(prev.id) {
-            pt.replace(join_at..join_at, &tail);
-        }
+        let pt = self.text_mut(prev.id).expect("previous text unit");
+        let join_at = pt.len();
+        pt.replace(join_at..join_at, &tail);
+        let caret = pt.caret_after(join_at);
         let kids = self
             .block_mut(id)
             .map(|b| std::mem::take(&mut b.children))
@@ -1673,23 +1744,24 @@ impl DocCore {
             self.insert_all_after(prev.id, kids);
         }
         self.normalize();
-        self.sel = DocSel::caret(DocPos::new(prev.id, join_at));
+        self.sel = DocSel::caret(DocPos::new(prev.id, caret));
     }
 
-    pub fn delete_forward(&mut self) {
+    pub fn delete_forward(&mut self) -> EditScope {
         if !self.sel.is_collapsed() || self.in_block_mode() {
-            self.checkpoint(UndoKind::Delete);
-            self.delete_selection_inner();
-            return;
+            return self.delete_selection();
         }
         let p = self.sel.head;
-        let len = self.len_of(p.block);
-        if p.offset < len {
-            self.checkpoint(UndoKind::Delete);
-            if let Some(t) = self.text_mut(p.block) {
-                let end = next_char(&t.text, p.offset);
-                t.replace(p.offset..end, &RichText::default());
-            }
+        if let Some(t) = self.text_of(p.block) && p.offset < t.len() {
+            let end = grapheme_edge(&t.text, p.offset, true);
+            return self.erase_to(Some(end), UndoKind::Delete);
+        }
+        self.delete_at_end(p);
+        EditScope::Document
+    }
+
+    fn delete_at_end(&mut self, p: DocPos) {
+        if p.block == TITLE_ID {
             return;
         }
         let us = self.units();
@@ -1699,13 +1771,12 @@ impl DocCore {
         let Some(next) = us.get(i + 1) else {
             return;
         };
-        self.checkpoint(UndoKind::Other);
         if !next.text {
+            self.checkpoint(UndoKind::Other);
             self.delete_atomic(next.id);
             self.sel = DocSel::caret(p);
-        } else if p.block != TITLE_ID {
+        } else {
             self.merge_into_previous(next.id);
-            self.sel = DocSel::caret(p);
         }
     }
 
@@ -1743,46 +1814,43 @@ impl DocCore {
         self.clear_block_sel();
         if !extend && !self.sel.is_collapsed() {
             let (a, b) = self.ordered();
-            self.sel = DocSel::caret(if right { b } else { a });
+            self.set_head(if right { b } else { a }, false);
             return;
         }
         let h = self.sel.head;
-        let us = self.units();
-        let Some(i) = us.iter().position(|u| u.id == h.block) else {
+        if let Some(text) = self.text_of(h.block)
+            && (if right { h.offset < text.len() } else { h.offset > 0 })
+        {
+            let offset = match (word, right) {
+                (true, true) => next_word(&text.text, h.offset),
+                (true, false) => prev_word(&text.text, h.offset),
+                (false, _) => grapheme_edge(&text.text, h.offset, right),
+            };
+            self.set_head(DocPos::new(h.block, offset), extend);
             return;
-        };
-        if us[i].text {
-            let text = self.text_of(h.block).map(|t| t.text.as_str()).unwrap_or("");
-            if right && h.offset < text.len() {
-                let o = if word {
-                    next_word(text, h.offset)
-                } else {
-                    next_char(text, h.offset)
-                };
-                self.set_head(DocPos::new(h.block, o), extend);
-                return;
-            }
-            if !right && h.offset > 0 {
-                let o = if word {
-                    prev_word(text, h.offset)
-                } else {
-                    prev_char(text, h.offset)
-                };
-                self.set_head(DocPos::new(h.block, o), extend);
-                return;
-            }
         }
-        if right {
-            if let Some(n) = us.get(i + 1) {
-                self.set_head(DocPos::new(n.id, 0), extend);
+        // Only crossing a block boundary needs the visible order, including folds.
+        let mut previous = None;
+        let mut destination = None;
+        self.visit_units(|unit| {
+            if right && previous == Some(h.block) {
+                destination = Some(unit.id);
+                return false;
             }
-        } else if i > 0 {
-            let prev = us[i - 1].id;
-            self.set_head(DocPos::new(prev, self.len_of(prev)), extend);
+            if !right && unit.id == h.block {
+                destination = previous;
+                return false;
+            }
+            previous = Some(unit.id);
+            true
+        });
+        if let Some(id) = destination {
+            self.set_head(DocPos::new(id, if right { 0 } else { self.len_of(id) }), extend);
         }
     }
 
     pub fn set_head(&mut self, p: DocPos, extend: bool) {
+        self.break_coalescing();
         self.clear_block_sel();
         if extend {
             self.sel.head = p;
@@ -2190,70 +2258,73 @@ impl DocCore {
         };
         if let Some(t) = self.text_mut(p.block) {
             t.insert_plain(p.offset, &clean, marks);
+            let end = t.caret_after(p.offset + clean.len());
+            self.set_head(DocPos::new(p.block, end), false);
+        } else {
+            let block = self.doc.new_block(DocBlockKind::Text, clean);
+            let end = DocPos::new(block.id, block.text.len());
+            self.insert_after(p.block, block);
+            self.set_head(end, false);
         }
-        self.sel = DocSel::caret(DocPos::new(p.block, p.offset + clean.len()));
     }
 
     /// Insert decoded content as a single undoable edit. IDs are allocated by the caller
     /// from this document before insertion; UI and clipboard types never enter the core.
-    pub fn paste_blocks(&mut self, blocks: Vec<DocBlock>) {
+    pub fn paste_blocks(&mut self, mut blocks: Vec<DocBlock>) {
         if blocks.is_empty() {
             return;
         }
         self.checkpoint(UndoKind::Other);
-        self.break_coalescing();
         let p = self.delete_selection_inner();
-        self.paste_parsed(p, blocks);
-    }
-
-    fn paste_parsed(&mut self, p: DocPos, mut parsed: Vec<DocBlock>) {
-        if parsed.is_empty() {
-            return;
-        }
-        let tail = self
-            .text_mut(p.block)
-            .map(|t| t.split_off(p.offset))
-            .unwrap_or_default();
-        let first = parsed.remove(0);
-        if matches!(first.kind, DocBlockKind::Text) && first.children.is_empty() {
-            if let Some(t) = self.text_mut(p.block) {
-                let at = t.len();
-                t.replace(at..at, &first.text);
-            }
-            if parsed.is_empty() {
-                if let Some(t) = self.text_mut(p.block) {
-                    let end_at = t.len();
-                    t.replace(end_at..end_at, &tail);
-                    self.sel = DocSel::caret(DocPos::new(p.block, end_at));
-                }
+        let paragraph = |b: &DocBlock| matches!(b.kind, DocBlockKind::Text) && b.children.is_empty();
+        let starts_inline = paragraph(&blocks[0]);
+        let mut tail = RichText::default();
+        if let Some(text) = self.text_mut(p.block) {
+            if starts_inline && blocks.len() == 1 {
+                text.replace(p.offset..p.offset, &blocks[0].text);
+                let end = text.caret_after(p.offset + blocks[0].text.len());
+                self.set_head(DocPos::new(p.block, end), false);
                 return;
             }
-            let last_id = parsed.last().unwrap().id;
-            self.insert_all_after(p.block, parsed);
-            let append_at = self.len_of(last_id);
-            if !tail.is_empty()
-                && let Some(lt) = self.text_mut(last_id)
-            {
-                lt.replace(append_at..append_at, &tail);
+            tail = text.split_off(p.offset);
+            if starts_inline {
+                text.replace(p.offset..p.offset, &blocks.remove(0).text);
             }
-            self.sel = DocSel::caret(DocPos::new(last_id, append_at));
-        } else {
-            parsed.insert(0, first);
-            let mut anchor = p.block;
-            let mut last_id = anchor;
-            for b in parsed {
-                last_id = b.id;
-                self.insert_after(anchor, b);
-                anchor = last_id;
-            }
-            let append_at = self.len_of(last_id);
-            if !tail.is_empty()
-                && let Some(lt) = self.text_mut(last_id)
-            {
-                lt.replace(append_at..append_at, &tail);
-            }
-            self.sel = DocSel::caret(DocPos::new(last_id, append_at));
         }
+
+        // Resolve the insertion site once, even for thousands of pasted paragraphs.
+        let (parent, range) = if p.block == TITLE_ID {
+            (None, 0..0)
+        } else {
+            let (parent, siblings, i) = self.siblings(p.block).expect("paste target is in the document");
+            let replace = !starts_inline && p.offset == 0 && paragraph(&siblings[i]);
+            (parent, if replace { i..i + 1 } else { i + 1..i + 1 })
+        };
+
+        // Only a normal final paragraph may absorb text that followed the caret.
+        // Keep the suffix out of code, headings, tables and other structured blocks.
+        let last = blocks.last_mut().expect("the single inline paragraph was handled above");
+        let end = DocPos::new(last.id, last.text.len());
+        let caret = if paragraph(last) {
+            if !tail.is_empty() {
+                last.text.replace(end.offset..end.offset, &tail);
+            }
+            DocPos::new(last.id, last.text.caret_after(end.offset))
+        } else if !tail.is_empty() || !last.kind.has_text() || !last.children.is_empty() {
+            let mut next = self.doc.new_block(DocBlockKind::Text, "");
+            next.text = tail;
+            if let Some(original) = self.block(p.block) {
+                next.align = original.align;
+                next.bg = original.bg.clone();
+            }
+            let pos = DocPos::new(next.id, 0);
+            blocks.push(next);
+            pos
+        } else {
+            end
+        };
+        self.siblings_mut(parent).splice(range, blocks);
+        self.set_head(caret, false);
     }
 
     fn insert_after(&mut self, id: u64, b: DocBlock) {
@@ -2461,6 +2532,17 @@ fn clamp_boundary(s: &str, mut byte: usize) -> usize {
     byte
 }
 
+/// The caller has checked that there is text in the requested direction.
+fn grapheme_edge(s: &str, offset: usize, forward: bool) -> usize {
+    let mut cursor = GraphemeCursor::new(offset, s.len(), true);
+    let edge = if forward {
+        cursor.next_boundary(s, 0)
+    } else {
+        cursor.prev_boundary(s, 0)
+    };
+    edge.expect("complete paragraph supplied").expect("adjacent grapheme")
+}
+
 fn prev_char(s: &str, offset: usize) -> usize {
     s[..offset.min(s.len())]
         .char_indices()
@@ -2477,94 +2559,38 @@ fn next_char(s: &str, offset: usize) -> usize {
 }
 
 fn prev_word(s: &str, offset: usize) -> usize {
-    let mut i = prev_char(s, offset);
-    while i > 0 {
-        let p = prev_char(s, i);
-        let ch = s[p..i].chars().next().unwrap_or(' ');
-        if ch.is_whitespace() || is_word_punct(ch) {
-            break;
-        }
-        i = p;
-    }
-    i
+    let before = s[..offset].trim_end_matches([' ', '\t']);
+    if before.is_empty() { return 0; }
+    word_at(s, prev_char(s, before.len())).start
 }
 
 fn next_word(s: &str, offset: usize) -> usize {
-    let mut i = next_char(s, offset);
-    while i < s.len() {
-        let n = next_char(s, i);
-        let ch = s[i..n].chars().next().unwrap_or(' ');
-        if ch.is_whitespace() || is_word_punct(ch) {
-            break;
-        }
-        i = n;
-    }
-    i
+    let after = s[offset..].trim_start_matches([' ', '\t']);
+    if after.is_empty() { return s.len(); }
+    word_at(s, s.len() - after.len()).end
 }
 
 pub fn clamp_utf8(s: &str, offset: usize) -> usize {
     clamp_boundary(s, offset)
 }
 
+/// Use the same dictionary as the text engine. A run of Han characters can contain many words.
 pub fn word_at(s: &str, offset: usize) -> std::ops::Range<usize> {
-    let at = clamp_boundary(s, offset);
-    if s.is_empty() {
-        return 0..0;
+    if s.is_empty() { return 0..0; }
+    let at = clamp_boundary(s, offset.min(s.len() - 1));
+    // Start at a word boundary near the hit. Keep whitespace runs and CRLF
+    // together and leave punctuation inside numbers and contractions to ICU.
+    let base = s[..next_char(s, at)]
+        .rfind([' ', '\t', '\n', '。', '！', '？', '、', '　'])
+        .map_or(0, |i| s[..i].trim_end_matches(char::is_whitespace).len());
+    let words = icu_segmenter::WordSegmenter::new_dictionary(Default::default());
+    let mut start = base;
+    for boundary in words.segment_str(&s[base..]) {
+        let end = base + boundary;
+        if end > at { return start..end; }
+        start = end;
     }
-    let mut start = at;
-    while start > 0 {
-        let p = prev_char(s, start);
-        let ch = s[p..start].chars().next().unwrap();
-        if ch.is_whitespace() || is_word_punct(ch) {
-            break;
-        }
-        start = p;
-    }
-    let mut end = at;
-    while end < s.len() {
-        let n = next_char(s, end);
-        let ch = s[end..n].chars().next().unwrap();
-        if ch.is_whitespace() || is_word_punct(ch) {
-            break;
-        }
-        end = n;
-    }
-    if start == end && at < s.len() {
-        at..next_char(s, at)
-    } else {
-        start..end
-    }
-}
-
-fn is_word_punct(c: char) -> bool {
-    matches!(
-        c,
-        ',' | '.'
-            | ';'
-            | ':'
-            | '!'
-            | '?'
-            | '('
-            | ')'
-            | '['
-            | ']'
-            | '{'
-            | '}'
-            | '/'
-            | '，'
-            | '。'
-            | '；'
-            | '：'
-            | '！'
-            | '？'
-            | '、'
-            | '（'
-            | '）'
-            | '【'
-            | '】'
-            | '《'
-            | '》'
-    )
+    unreachable!("the final word boundary is the end of the text")
 }
 
 fn flip_mark(m: &mut TextMarks, mark: DocMark) {
@@ -2675,6 +2701,313 @@ pub fn seed_documents() -> Vec<(String, Option<usize>, DocDocument)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edits_that_join_graphemes_leave_the_caret_after_the_whole_glyph() {
+        for paste in [false, true] {
+            let mut doc = DocDocument::empty();
+            let row = doc.blocks[0].id;
+            doc.blocks[0].text = RichText::plain("👩💻乙");
+            let mut core = DocCore::new(doc);
+            core.set_head(DocPos::new(row, "👩".len()), false);
+            if paste { core.paste_text("\u{200d}"); } else { core.insert_text("\u{200d}"); }
+            assert_eq!(core.sel.head.offset, "👩‍💻".len());
+            core.backspace();
+            assert_eq!(core.doc.blocks[0].text.text, "乙");
+        }
+        let mut doc = DocDocument::empty();
+        let row = doc.blocks[0].id;
+        doc.blocks[0].text = RichText::plain("🇨-🇳");
+        let mut core = DocCore::new(doc);
+        core.set_head(DocPos::new(row, "🇨".len()), false);
+        core.delete_forward();
+        assert_eq!(core.sel.head.offset, "🇨🇳".len());
+        core.backspace();
+        assert!(core.doc.blocks[0].text.is_empty());
+    }
+
+    #[test]
+    fn erase_matches_rich_replacement_across_mark_boundaries() {
+        let mut text = RichText::plain("甲👩‍💻e\u{301}乙末");
+        text.update_marks("甲".len().."甲👩".len(), |m| m.bold = true);
+        text.update_marks("甲👩".len().."甲👩‍💻e".len(), |m| m.italic = true);
+        text.update_marks("甲👩‍💻e".len().."甲👩‍💻e\u{301}乙".len(), |m| m.bold = true);
+        let boundaries = text.text.char_indices().map(|(i, _)| i)
+            .chain([text.len()]).collect::<Vec<_>>();
+        for &start in &boundaries {
+            for &end in boundaries.iter().filter(|&&end| end >= start) {
+                let mut expected = text.clone();
+                let mut actual = text.clone();
+                expected.replace(start..end, &RichText::default());
+                actual.erase(start..end);
+                assert_eq!(actual, expected, "{start}..{end}");
+            }
+        }
+    }
+
+    #[test]
+    fn deletion_sync_copies_only_local_edits_and_preserves_structural_changes() {
+        let mut doc = DocDocument::empty();
+        let first = doc.blocks[0].id;
+        doc.blocks[0].text = RichText::plain("首段👩‍💻");
+        let second = doc.new_block(DocBlockKind::Text, "第二段");
+        let last = second.id;
+        doc.blocks.push(second);
+        let mut mirror = Some(doc.clone());
+        let mut core = DocCore::new(doc);
+        core.set_head(DocPos::new(first, core.len_of(first)), false);
+        let edit = core.backspace();
+        assert!(matches!(edit, EditScope::Text(id) if id == first));
+        core.sync_document(&mut mirror, edit);
+        assert_eq!(mirror.as_ref(), Some(&core.doc));
+        core.dirty = false;
+        core.set_head(DocPos::new(last, "第二".len()), true);
+        let edit = core.delete_forward();
+        assert!(matches!(edit, EditScope::Document));
+        core.sync_document(&mut mirror, edit);
+        assert_eq!(mirror.as_ref(), Some(&core.doc));
+        assert_eq!(core.doc.blocks[0].text.text, "首段段");
+        assert!(core.undo());
+        core.set_head(DocPos::new(last, 0), false);
+        let edit = core.delete_forward();
+        assert!(matches!(edit, EditScope::Document), "an unsynced undo changed more than this block");
+        core.sync_document(&mut mirror, edit);
+        assert_eq!(mirror.as_ref(), Some(&core.doc));
+        assert_eq!(core.doc.blocks[1].text.text, "二段");
+    }
+
+    #[test]
+    fn horizontal_motion_crosses_only_visible_rows_and_nested_text() {
+        let mut doc = DocDocument::empty();
+        let mut header = doc.new_block(DocBlockKind::Heading { level: 1 }, "折叠");
+        header.folded = true;
+        let first = header.id;
+        let hidden = doc.new_block(DocBlockKind::Text, "隐藏");
+        let header2 = doc.new_block(DocBlockKind::Heading { level: 1 }, "下一章");
+        let second = header2.id;
+        let divider = doc.new_block(DocBlockKind::Divider, "");
+        let rule = divider.id;
+        let child = doc.new_block(DocBlockKind::Text, "引用");
+        let nested = child.id;
+        let quote = doc.new_container(DocBlockKind::Quote, child);
+        doc.blocks = vec![header, hidden, header2, divider, quote];
+        let mut core = DocCore::new(doc);
+        let start = DocPos::new(first, "折叠".len());
+        core.set_head(start, false);
+        core.move_h(true, false, true);
+        assert_eq!(core.sel, DocSel { anchor: start, head: DocPos::new(second, 0) });
+        core.move_h(false, false, false);
+        assert_eq!(core.sel, DocSel::caret(start));
+        core.set_head(DocPos::new(second, "下一章".len()), false);
+        for id in [rule, nested] {
+            core.move_h(true, false, false);
+            assert_eq!(core.sel.head, DocPos::new(id, 0));
+        }
+        core.move_h(false, false, false);
+        assert_eq!(core.sel.head, DocPos::new(rule, 0));
+        core.move_h(false, false, false);
+        assert_eq!(core.sel.head, DocPos::new(second, "下一章".len()));
+    }
+
+    #[test]
+    fn delete_at_title_end_cannot_remove_the_first_body_block() {
+        let mut doc = DocDocument::empty();
+        doc.title = RichText::plain("标题");
+        doc.blocks[0].kind = DocBlockKind::Divider;
+        let mut core = DocCore::new(doc.clone());
+        core.set_head(DocPos::new(TITLE_ID, doc.title.len()), false);
+        core.delete_forward();
+        assert_eq!(core.doc, doc);
+        assert!(!core.can_undo());
+    }
+
+    #[test]
+    fn backspace_does_not_record_a_caret_jump_or_double_record_an_outdent() {
+        let mut doc = DocDocument::empty();
+        doc.title = RichText::plain("标题");
+        doc.blocks[0].text = RichText::plain("正文");
+        let row = doc.blocks[0].id;
+        let child = doc.new_block(DocBlockKind::Text, "子段落");
+        let nested = child.id;
+        doc.blocks[0].children.push(child);
+        let mut core = DocCore::new(doc.clone());
+        core.set_head(DocPos::new(row, 0), false);
+        core.backspace();
+        assert_eq!(core.sel.head, DocPos::new(TITLE_ID, doc.title.len()));
+        assert!(!core.can_undo());
+        core.set_head(DocPos::new(nested, 0), false);
+        core.backspace();
+        assert_eq!(core.doc.blocks.len(), 2);
+        assert!(core.undo());
+        assert_eq!(core.doc, doc);
+        assert!(!core.can_undo());
+    }
+
+    #[test]
+    fn backspace_at_start_of_nonempty_code_does_not_consume_undo() {
+        let mut doc = DocDocument::empty();
+        doc.blocks[0].kind = DocBlockKind::Code { lang: "rust".into(), wrap: true };
+        doc.blocks[0].text = RichText::plain("let a = 1;");
+        let mut core = DocCore::new(doc.clone());
+        core.set_head(DocPos::new(doc.blocks[0].id, 0), false);
+        core.backspace();
+        assert_eq!(core.doc, doc);
+        assert!(!core.can_undo());
+    }
+
+    #[test]
+    fn forward_delete_and_backspace_form_separate_undo_runs() {
+        let mut doc = DocDocument::empty();
+        let row = doc.blocks[0].id;
+        doc.blocks[0].text = RichText::plain("甲a👨‍👩‍👧‍👦e\u{301}🇨🇳乙");
+        let mut core = DocCore::new(doc);
+        let caret = DocPos::new(row, "甲a".len());
+        core.set_head(caret, false);
+        for remaining in ["甲ae\u{301}🇨🇳乙", "甲a🇨🇳乙", "甲a乙"] {
+            core.delete_forward();
+            assert_eq!(core.sel.head, caret);
+            assert_eq!(core.doc.blocks[0].text.text, remaining);
+        }
+        core.backspace();
+        assert_eq!(core.doc.blocks[0].text.text, "甲乙");
+        assert!(core.undo());
+        assert_eq!(core.doc.blocks[0].text.text, "甲a乙");
+        assert!(core.undo());
+        assert_eq!(core.doc.blocks[0].text.text, "甲a👨‍👩‍👧‍👦e\u{301}🇨🇳乙");
+    }
+
+    #[test]
+    fn structured_paste_at_paragraph_start_stays_nested_without_a_blank_prefix() {
+        let mut doc = DocDocument::empty();
+        let mut body = doc.new_block(DocBlockKind::Text, "原文");
+        body.align = DocAlign::Center;
+        let id = body.id;
+        let mut quote = doc.new_container(DocBlockKind::Quote, body);
+        quote.children.push(doc.new_block(DocBlockKind::Text, "下一段"));
+        doc.blocks = vec![quote];
+        let mut core = DocCore::new(doc.clone());
+        core.set_head(DocPos::new(id, 0), false);
+        let heading = core.doc.new_block(DocBlockKind::Heading { level: 2 }, "粘贴的标题");
+        let rule = core.doc.new_block(DocBlockKind::Divider, "");
+        core.paste_blocks(vec![heading, rule]);
+        assert_eq!(core.doc.blocks.len(), 1);
+        let children = &core.doc.blocks[0].children;
+        assert_eq!(children.len(), 4);
+        assert_eq!(children[0].text.text, "粘贴的标题");
+        assert!(matches!(children[1].kind, DocBlockKind::Divider));
+        assert_eq!(children[2].text.text, "原文");
+        assert_eq!(children[2].align, DocAlign::Center);
+        assert_eq!(core.sel.head, DocPos::new(children[2].id, 0));
+        assert_eq!(children[3].text.text, "下一段");
+        assert!(core.undo());
+        assert_eq!(core.doc.blocks, doc.blocks);
+        assert_eq!(core.sel.head, DocPos::new(id, 0));
+    }
+
+    #[test]
+    fn pasting_at_a_divider_inserts_editable_text_after_it() {
+        for rich in [false, true] {
+            let mut doc = DocDocument::empty();
+            doc.blocks[0].kind = DocBlockKind::Divider;
+            let row = doc.blocks[0].id;
+            let mut core = DocCore::new(doc);
+            core.set_head(DocPos::new(row, 0), false);
+            if rich {
+                let mut b = core.doc.new_block(DocBlockKind::Text, "光标");
+                b.text.update_marks(0..b.text.len(), |m| m.bold = true);
+                core.paste_blocks(vec![b]);
+            } else {
+                core.paste_text("光标");
+            }
+            assert_eq!(core.doc.blocks.len(), 2);
+            let body = &core.doc.blocks[1];
+            assert_eq!(body.text.text, "光标");
+            assert_eq!(body.text.marks_at(3).bold, rich);
+            assert_eq!(core.sel.head, DocPos::new(body.id, "光标".len()));
+            assert!(core.undo());
+            assert_eq!(core.doc.blocks.len(), 1);
+            assert_eq!(core.sel.head, DocPos::new(row, 0));
+        }
+    }
+
+    #[test]
+    fn deletion_without_line_geometry_only_operates_on_explicit_selections() {
+        let mut doc = DocDocument::empty();
+        let row = doc.blocks[0].id;
+        doc.blocks[0].text = RichText::plain("保留正文");
+        let mut core = DocCore::new(doc);
+        core.set_head(DocPos::new(row, "保留正文".len()), false);
+        core.delete_to(None);
+        assert!(!core.can_undo());
+        assert_eq!(core.doc.blocks[0].text.text, "保留正文");
+        core.set_head(DocPos::new(row, "保留".len()), true);
+        core.delete_to(None);
+        assert_eq!(core.doc.blocks[0].text.text, "保留");
+    }
+
+    #[test]
+    fn word_hits_match_full_paragraph_segmentation() {
+        let words = icu_segmenter::WordSegmenter::new_dictionary(Default::default());
+        for s in [
+            "大家好。今天去公园散步！明天呢？慢跑、骑车，走路。",
+            "  A.B.C.   echo's  \tapp  \r\n ５，０００.５元。",
+            "✏️ 写作 👩‍💻  e\u{301}cole ！  hello 　世界　 ",
+        ] {
+            let mut start = 0;
+            for end in words.segment_str(s) {
+                for offset in start..end {
+                    assert_eq!(word_at(s, offset), start..end, "byte {offset} in {s:?}");
+                }
+                start = end;
+            }
+        }
+    }
+
+    #[test]
+    fn word_motion_keeps_chinese_words_and_joined_emoji_intact() {
+        let s = "今天去公园散步，写作 👩‍💻";
+        assert_eq!(&s[word_at(s, "今天去公".len())], "公园");
+        assert_eq!(&s[prev_word(s, "今天去公园".len()).."今天去公园".len()], "公园");
+        assert_eq!(next_word(s, "今天去".len()), "今天去公园".len());
+        // Dictionary versions can split compounds differently, but never select the whole sentence.
+        assert!(word_at("今天去图书馆", "今天去图".len()).start >= "今天去".len());
+        assert_eq!(&s[prev_word(s, s.len())..], "👩‍💻");
+        assert_eq!(prev_word("one   two", 6), 0);
+        assert_eq!(next_word("one   two", 3), 9);
+        assert_eq!(prev_word("one\ntwo", 4), 3);
+        assert_eq!(next_word("one\ntwo", 3), 4);
+        assert_eq!(word_at("", 0), 0..0);
+    }
+
+    #[test]
+    fn typing_sync_tracks_the_edited_unit_and_structural_changes() {
+        let mut doc = DocDocument::empty();
+        let child = doc.new_block(DocBlockKind::Text, "书桌");
+        let id = child.id;
+        let quote = doc.new_container(DocBlockKind::Quote, child);
+        let divider = doc.new_block(DocBlockKind::Divider, "");
+        let divider_id = divider.id;
+        doc.blocks.extend([quote, divider]);
+        let mut mirror = Some(doc.clone());
+        let mut core = DocCore::new(doc);
+        core.sel = DocSel {
+            anchor: DocPos::new(id, "书桌".len()),
+            head: DocPos::new(id, "书".len()),
+        };
+        let edit = core.insert_for_sync("架");
+        assert!(matches!(edit, EditScope::Text(block) if block == id));
+        core.sync_document(&mut mirror, edit);
+        assert_eq!(core.text_of(id).unwrap().text, "书架");
+        assert_eq!(mirror.as_ref(), Some(&core.doc));
+
+        core.dirty = false;
+        core.sel = DocSel::caret(DocPos::new(divider_id, 0));
+        let edit = core.insert_for_sync("新段落");
+        assert!(matches!(edit, EditScope::Document));
+        core.sync_document(&mut mirror, edit);
+        assert_eq!(core.doc.blocks.last().unwrap().text.text, "新段落");
+        assert_eq!(mirror.as_ref(), Some(&core.doc));
+    }
 
     #[test]
     fn enter_splits_paragraph_without_losing_selection_continuity() {

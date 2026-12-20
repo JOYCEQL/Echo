@@ -77,35 +77,49 @@ pub(super) fn mirror(items: &mut [Item], ids: &[usize], axis: usize) {
         items[i].angle = -items[i].angle;
     }
 }
-pub(super) fn magnet(
-    items: &[Item],
-    ids: &[usize],
-    delta: &mut Point,
-    zoom: f32,
-) -> [Option<f32>; 2] {
-    let mut line = [None; 2];
-    let moving = region(items, ids);
-    let mut adjust = [0.; 2];
-    let mut best = [6. / zoom; 2];
-    for (i, item) in items.iter().enumerate() {
-        if ids.contains(&i) {
-            continue;
+pub(super) struct Guides {
+    moving: Bounds,
+    others: Vec<Bounds>,
+}
+
+impl Guides {
+    pub fn new(items: &[Item], ids: &[usize]) -> Self {
+        // Selection indices are in paint order. Walk them once alongside
+        // the scene, keeping the same target order for equal distances.
+        debug_assert!(ids.windows(2).all(|w| w[0] < w[1]));
+        let mut selected = ids.iter().copied().peekable();
+        let mut others = Vec::with_capacity(items.len() - ids.len());
+        for (i, item) in items.iter().enumerate() {
+            if selected.next_if_eq(&i).is_none() {
+                others.push(item.extent());
+            }
         }
-        let other = item.extent();
-        for a in 0..2 {
-            let marks = |r: Bounds| [r[a], center(r)[a], r[a + 2]];
-            for src in marks(moving) {
-                for target in marks(other) {
-                    let d = target - src - delta[a];
-                    if d.abs() < best[a] {
-                        best[a] = d.abs();
-                        line[a] = Some(target);
-                        adjust[a] = d;
+        Self {
+            moving: region(items, ids),
+            others,
+        }
+    }
+
+    pub fn align(&self, delta: &mut Point, zoom: f32) -> [Option<f32>; 2] {
+        let mut line = [None; 2];
+        let mut adjust = [0.; 2];
+        let mut best = [6. / zoom; 2];
+        for &other in &self.others {
+            for a in 0..2 {
+                let marks = |r: Bounds| [r[a], center(r)[a], r[a + 2]];
+                for src in marks(self.moving) {
+                    for target in marks(other) {
+                        let d = target - src - delta[a];
+                        if d.abs() < best[a] {
+                            best[a] = d.abs();
+                            line[a] = Some(target);
+                            adjust[a] = d;
+                        }
                     }
                 }
             }
         }
+        *delta = add(*delta, adjust);
+        line
     }
-    *delta = add(*delta, adjust);
-    line
 }

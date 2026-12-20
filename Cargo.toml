@@ -25,6 +25,8 @@ percent-encoding = "2"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 # Enable dictionary segmentation for Chinese text, including word selection.
 parley = { version = "0.12", default-features = false, features = ["std", "complex-scripts"] }
+icu_segmenter = { version = "2.4", default-features = false, features = ["compiled_data"] }
+unicode-segmentation = "1.13"
 roxmltree = "0.21"
 minisign-verify = "0.3"
 tempfile = "3"
@@ -37,6 +39,7 @@ sha2 = "0.10"
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.9.4"
 objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAlert", "NSApplication", "NSResponder"] }
 libc = "0.2"
 objc2-foundation = { version = "0.3.2", features = ["NSString"] }
 

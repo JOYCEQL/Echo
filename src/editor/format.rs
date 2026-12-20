@@ -1,4 +1,5 @@
 //! Formatting controls for document text.
+use crate::doc_style;
 use crate::{
     doc_core::{DocAlign, DocBlockKind, DocMark},
     doc_editor::DocPopover,
@@ -107,33 +108,28 @@ fn button(s: &State, key: &str, title: &str, icon: &'static Icon, on: bool) -> E
         .help(title)
         .focusable(true)
         .fill(if on {
-            c(crate::ui::accent_soft(s))
+            c(doc_style::soft(s))
         } else {
             rune::Color::TRANSPARENT
         })
-        .hover(c(crate::ui::editor_colors(s.theme()).inset))
-        .press(c(crate::ui::accent_soft(s)))
+        .hover(c(doc_style::soft(s)))
+        .press(c(doc_style::soft(s)))
         .child(ico(icon, control::ICON_MD).color(c(if on {
-            crate::ui::accent(s)
+            doc_style::accent(s)
         } else {
-            crate::ui::theme_ink(s.theme())
+            doc_style::ink(s.theme())
         })))
 }
 pub fn toolbar(s: &State, position: [f32; 2]) -> El {
-    let kind = s
-        .editor
-        .active
-        .core
-        .block(s.editor.active.core.sel.head.block)
-        .map(|b| b.kind.clone());
-    let name = match kind {
+    let block = s.editor.active.core.block(s.editor.active.core.sel.head.block);
+    let name = match block.map(|b| &b.kind) {
         Some(DocBlockKind::Heading { level: 1 }) => "H1",
         Some(DocBlockKind::Heading { level: 2 }) => "H2",
         Some(DocBlockKind::Heading { level: 3 }) => "H3",
         _ => s.tr("正文"),
     };
 
-    let mut bar = crate::overlays::popover_surface(
+    let mut bar = doc_style::popover(
         s,
         row()
             .key("doc-sel-toolbar")
@@ -145,7 +141,6 @@ pub fn toolbar(s: &State, position: [f32; 2]) -> El {
             .gap(control::BAR_GAP)
             .center_y()
             .keeps_text_selection(),
-        radius::LG,
     )
     .child(
         row()
@@ -158,15 +153,15 @@ pub fn toolbar(s: &State, position: [f32; 2]) -> El {
             .role("button")
             .label(s.tr("文本类型"))
             .focusable(true)
-            .hover(c(crate::ui::editor_colors(s.theme()).inset))
-            .child(label(name, text::BASE, weight::MEDIUM, crate::ui::theme_ink(s.theme())))
-            .child(ico(&CHEVRON_DOWN, control::ICON_XS).color(c(crate::ui::theme_muted(s.theme()))))
+            .hover(c(doc_style::soft(s)))
+            .child(label(name, text::BASE, weight::MEDIUM, doc_style::ink(s.theme())))
+            .child(ico(&CHEVRON_DOWN, control::ICON_XS).color(c(doc_style::muted(s.theme()))))
             .on_press_tx(move |s: &mut State, tx| open(s, Menu::Type, tx)),
     )
     .child(
         el().size(1., 16.)
             .mx(3.)
-            .fill(c(crate::ui::editor_colors(s.theme()).border)),
+            .fill(c(doc_style::colors(s.theme()).border)),
     );
     for (key, mark, icon, title) in [
         ("tb-bold", DocMark::Bold, &BOLD, "加粗 ⌘B"),
@@ -187,11 +182,15 @@ pub fn toolbar(s: &State, position: [f32; 2]) -> El {
     bar = bar.child(
         el().size(1., 16.)
             .mx(3.)
-            .fill(c(crate::ui::editor_colors(s.theme()).border)),
+            .fill(c(doc_style::colors(s.theme()).border)),
     );
     for (key, title, icon, menu) in [
         ("tb-color", "文字与高亮颜色", &TYPE, Menu::Color),
-        ("tb-align", "段落对齐", &ALIGN_LEFT, Menu::Align),
+        ("tb-align", "段落对齐", match block.map(|b| b.align) {
+            Some(DocAlign::Center) => &ALIGN_CENTER,
+            Some(DocAlign::Right) => &ALIGN_RIGHT,
+            _ => &ALIGN_LEFT,
+        }, Menu::Align),
         ("tb-link", "链接 ⌘K", &LINK, Menu::Link),
         ("tb-more", "更多操作", &MORE_HORIZONTAL, Menu::More),
     ] {
@@ -206,22 +205,23 @@ pub fn toolbar(s: &State, position: [f32; 2]) -> El {
                 .label(s.tr(title))
                 .help(s.tr(title))
                 .focusable(true)
-                .hover(c(crate::ui::editor_colors(s.theme()).inset))
+                .hover(c(doc_style::soft(s)))
                 .child(
                     col()
                         .gap(0.)
                         .center()
                         .offset(0., 1.)
-                        .child(label("A", text::BASE, weight::SEMIBOLD, crate::ui::theme_ink(s.theme())))
+                        .child(label("A", text::BASE, weight::SEMIBOLD, doc_style::ink(s.theme())))
                         .child(
                             el().size(13., 2.)
                                 .offset(0., -2.)
                                 .radius(1.)
-                                .fill(c(crate::ui::accent(s))),
+                                .fill(c(doc_style::accent(s))),
                         ),
                 )
         } else {
-            button(s, key, s.tr(title), icon, false)
+            let on = menu == Menu::Align && block.is_some_and(|b| b.align != DocAlign::Left);
+            button(s, key, s.tr(title), icon, on)
         };
         bar = bar.child(control.on_press_tx(move |s: &mut State, tx| open(s, menu, tx)));
     }
@@ -238,19 +238,19 @@ fn link_action_button(
     icon: &'static Icon,
     primary: bool,
 ) -> El {
-    let theme = s.theme();
-    let colors = crate::ui::editor_colors(theme);
-    let fill = if primary {
-        crate::ui::theme_ink(theme)
+    let (button, ink) = if primary {
+        (doc_style::primary_button(s), 0xffffff)
     } else {
-        colors.inset
+        let fill = c(doc_style::colors(s.theme()).inset);
+        let ink = doc_style::ink(s.theme());
+        let button = row()
+            .fill(fill)
+            .hover(fill.mix(c(ink), 0.08))
+            .press(fill.mix(c(ink), 0.14))
+            .focus_ring(2., 2., c(doc_style::accent(s)));
+        (button, ink)
     };
-    let ink = if primary {
-        colors.page
-    } else {
-        crate::ui::theme_ink(theme)
-    };
-    row()
+    button
         .key(key)
         .grow(1.)
         .min_w(0.)
@@ -263,11 +263,7 @@ fn link_action_button(
         .role("button")
         .label(title)
         .focusable(true)
-        .fill(c(fill))
-        .hover(c(fill).mix(c(ink), 0.08))
-        .press(c(fill).mix(c(ink), 0.14))
         .press_scale(0.98)
-        .focus_ring(2., 2., c(crate::ui::accent(s)))
         .child(ico(icon, control::BTN_MD_ICON).color(c(ink)))
         .child(label(
             title,
@@ -329,7 +325,7 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
         Menu::More => "doc-more-menu",
     };
 
-    let mut panel = crate::overlays::popover_surface(
+    let mut panel = doc_style::popover(
         s,
         col()
             .key(key)
@@ -346,11 +342,11 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                     false
                 }
             }),
-        radius::XL,
     );
     if menu != Menu::Link {
         panel = panel.keeps_text_selection();
     }
+    let current = s.editor.active.core.block(s.editor.active.core.sel.head.block);
     match menu {
         Menu::Type => {
             for (title, icon, kind) in [
@@ -366,13 +362,10 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                 ),
                 ("待办", &CHECK_SQUARE, DocBlockKind::Todo { done: false }),
             ] {
+                let selected = current.is_some_and(|b| doc_style::same_block_type(&b.kind, &kind));
+                let row = item(s, &format!("heading-option-{}", s.tr(title)), s.tr(title), icon);
                 panel = panel.child(
-                    item(
-                        s,
-                        &format!("heading-option-{}", s.tr(title)),
-                        s.tr(title),
-                        icon,
-                    )
+                    doc_style::menu_row(s, row, selected)
                     .on_press_tx(move |s: &mut State, tx| {
                         {
                             let ids = s.editor.active.core.selected_blocks_ids();
@@ -395,15 +388,15 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                     }),
                     text::XS,
                     weight::MEDIUM,
-                    crate::ui::theme_muted(s.theme()),
+                    doc_style::muted(s.theme()),
                 ));
                 let mut swatches = row().gap(4.);
                 for &(name, title) in COLORS {
                     let hex = if name.is_empty() {
                         if background {
-                            crate::ui::editor_colors(s.theme()).page
+                            doc_style::colors(s.theme()).page
                         } else {
-                            crate::ui::theme_ink(s.theme())
+                            doc_style::ink(s.theme())
                         }
                     } else {
                         if background {
@@ -439,17 +432,17 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                         .fill(if background {
                             c(hex)
                         } else {
-                            c(crate::ui::editor_colors(s.theme()).raised)
+                            c(doc_style::colors(s.theme()).raised)
                         })
                         .border(
                             if on { 1.5 } else { 1. },
                             c(if on {
-                                crate::ui::accent(s)
+                                doc_style::accent(s)
                             } else {
-                                crate::ui::editor_colors(s.theme()).border
+                                doc_style::colors(s.theme()).border
                             }),
                         )
-                        .hover(c(crate::ui::accent_soft(s)))
+                        .hover(c(doc_style::soft(s)))
                         .on_press_tx(move |s: &mut State, tx| {
                             color(s, name, background);
                             close(s, tx);
@@ -458,10 +451,10 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                         swatch = swatch.child(label("A", text::MD, weight::SEMIBOLD, hex));
                     } else if on {
                         swatch = swatch
-                            .child(ico(&CHECK, control::BTN_SM_ICON).color(c(crate::ui::theme_ink(s.theme()))));
+                            .child(ico(&CHECK, control::BTN_SM_ICON).color(c(doc_style::ink(s.theme()))));
                     } else if name.is_empty() {
                         swatch =
-                            swatch.child(label("∅", text::BASE, weight::REGULAR, crate::ui::theme_muted(s.theme())));
+                            swatch.child(label("∅", text::BASE, weight::REGULAR, doc_style::muted(s.theme())));
                     }
                     swatches = swatches.child(swatch);
                 }
@@ -474,7 +467,9 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                 ("居中对齐", &ALIGN_CENTER, DocAlign::Center),
                 ("右对齐", &ALIGN_RIGHT, DocAlign::Right),
             ] {
-                panel = panel.child(item(s, s.tr(title), s.tr(title), icon).on_press_tx(
+                let selected = current.is_some_and(|b| b.align == align);
+                let row = item(s, s.tr(title), s.tr(title), icon);
+                panel = panel.child(doc_style::menu_row(s, row, selected).on_press_tx(
                     move |s: &mut State, tx| {
                         {
                             let ids = s.editor.active.core.selected_blocks_ids();
@@ -532,13 +527,13 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                     .px(control::FIELD_MD_PX)
                     .center_y()
                     .radius(radius::MD)
-                    .fill(c(crate::ui::editor_colors(s.theme()).inset))
+                    .fill(c(doc_style::colors(s.theme()).inset))
                     .border(
                         1.,
                         c(if edit.focused {
-                            crate::ui::accent(s)
+                            doc_style::accent(s)
                         } else {
-                            crate::ui::editor_colors(s.theme()).border
+                            doc_style::colors(s.theme()).border
                         }),
                     )
                     .child(
@@ -547,10 +542,10 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                             .label(s.tr("链接地址"))
                             .placeholder(
                                 "https://example.com",
-                                c(crate::ui::theme_muted(s.theme())),
+                                c(doc_style::muted(s.theme())),
                             )
-                            .color(c(crate::ui::theme_ink(s.theme())))
-                            .caret(c(crate::ui::accent(s)), c(crate::ui::accent_soft(s)))
+                            .color(c(doc_style::ink(s.theme())))
+                            .caret(c(doc_style::accent(s)), c(doc_style::soft(s)))
                             .single_line()
                             .w_full()
                             .h(20.)

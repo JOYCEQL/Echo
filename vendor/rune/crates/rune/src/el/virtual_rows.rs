@@ -10,7 +10,59 @@ use crate::El;
 use crate::el::ElFlags;
 use crate::states::downcast;
 
+/// Heights of previously visited blocks of one document. Keep with its scroll
+/// offset across unmounts. No text, images or element handlers are retained.
+#[derive(Debug, Default)]
+pub struct BlockHeights(pub(crate) std::cell::RefCell<crate::runtime::HashMap<String, f32>>);
+pub(crate) type BlockChild = dyn Fn(crate::states::StatesRef<'_>) -> El;
+
 impl El {
+    /// Attach a child only when this block mounts in a virtual document.
+    /// This keeps changing content such as decoded images out of the stored template.
+    pub fn virtual_block_child<S: 'static>(mut self, build: impl Fn(&S) -> El + 'static) -> Self {
+        self.cold_mut().block_child = Some(Rc::new(move |s| build(state::<S>(s))));
+        self
+    }
+
+    fn mount_block(&mut self, s: crate::states::StatesRef<'_>) {
+        for child in &mut self.children {
+            child.mount_block(s);
+        }
+        if let Some(build) = &self.cold.block_child {
+            self.children.push(build(s));
+        }
+    }
+
+    /// Window the keyed, prebuilt children of a document column inside a scroll
+    /// viewport. A row contains the entire block including its external margins.
+    /// As with [`El::virtualize`], set [`El::growth`] on this column. Use one
+    /// height store per immutable document and a distinct element key per store.
+    /// Reserve space for rows whose assets are unloaded or being decoded.
+    /// Completed rows remain free to shrink when their width changes.
+    pub fn virtual_blocks<S: 'static>(mut self, estimate: f32, heights: &Rc<BlockHeights>, reserve: impl Fn(&S, usize) -> Option<f32> + 'static) -> Self {
+        self.expand_memo();
+        let mut blocks = std::mem::take(&mut self.children);
+        let keys: Rc<[_]> = blocks.iter_mut().map(|b| b.key.take().expect("document blocks need keys")).collect();
+        let names = keys.clone();
+        let saved = heights.clone();
+        self.cold_mut().virtual_rows = Some(Rc::new(RowSource {
+            count: blocks.len(),
+            key: Box::new(key_fn(move |_, i| Cow::Owned(keys[i].clone()))),
+            build: Box::new(move |s, i| {
+                let mut block = blocks[i].clone();
+                block.mount_block(s);
+                let mut row = crate::col().w_full().child(block);
+                if let Some(estimate) = reserve(state::<S>(s), i) {
+                    let height = saved.0.borrow().get(&names[i]).copied().unwrap_or(estimate);
+                    row = row.min_h(height);
+                }
+                row
+            }),
+            heights: Some(heights.clone()),
+        }));
+        self.virtualize(estimate)
+    }
+
     /// Window keyed rows of a growth stack inside a vertical scroll viewport.
     /// Unvisited rows use an estimated height; measurement preserves the visible anchor.
     /// Offscreen rows have no layout, text or scene nodes.
@@ -123,6 +175,7 @@ pub(crate) type BuildFn = dyn Fn(crate::states::StatesRef<'_>, usize) -> El;
 /// The rows of an index-built list, built at layout time from the window's state.
 pub(crate) struct RowSource {
     pub(crate) count: usize,
+    pub(crate) heights: Option<Rc<BlockHeights>>,
     pub(crate) key: Box<KeyFn>,
     pub(crate) build: Box<BuildFn>,
 }
@@ -143,6 +196,7 @@ impl RowSource {
     ) -> Self {
         RowSource {
             count,
+            heights: None,
             key: Box::new(key_fn(move |s, i| key(state::<S>(s), i))),
             build: Box::new(move |s, i| build(state::<S>(s), i)),
         }
