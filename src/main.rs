@@ -2,6 +2,8 @@
 mod board;
 #[path = "domain/document.rs"]
 mod doc_core;
+#[path = "editor/find.rs"]
+mod doc_find;
 #[path = "editor/view.rs"]
 mod doc_editor;
 mod doc_mode;
@@ -151,6 +153,19 @@ pub(crate) fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         true
     } else if e.is_command('k') {
         crate::library_ui::open_search(s, tx);
+        true
+    } else if s.mode == model::WorkspaceMode::Document
+        && s.renaming.is_none()
+        && (e.is_command('f') || (cfg!(target_os = "windows") && e.is_command('h')))
+    {
+        let with_replace = e.mods.alt || (cfg!(target_os = "windows") && e.is_command('h'));
+        doc_find::open(s, with_replace, tx);
+        true
+    } else if s.mode == model::WorkspaceMode::Document
+        && s.editor.active.find.is_some()
+        && e.is_command('g')
+    {
+        doc_find::step(s, !e.mods.shift, tx);
         true
     } else if e.is_command('s') {
         s.end_rename(true);
@@ -308,7 +323,14 @@ fn main() {
         .font_smoothing(platform::FONT_SMOOTHING)
         .on_ime(doc_editor::on_ime)
         .on_focus(|s, focused, tx| {
-            if focused { s.updater.foreground(); }
+            if focused {
+                s.updater.foreground();
+                if s.check_external_changes() {
+                    s.editor.active.window_focused = true;
+                    tx.instant();
+                    return;
+                }
+            }
             s.editor.active.window_focused = focused;
             if focused
                 && s.mode == model::WorkspaceMode::Document

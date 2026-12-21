@@ -1,6 +1,6 @@
 use crate::{
     doc_core::NoteFormat,
-    icons::{ARROW_LEFT, BOOK, COMMAND, COMPOSE, DOWNLOAD, FILE_TEXT, FOLDER, FOLDER_OPEN, LAYERS, PALETTE, ROTATE_CCW, TRASH_2, TYPE, ico},
+    icons::{ARROW_LEFT, BOOK, COMMAND, COMPOSE, DOWNLOAD, FILE_TEXT, FOLDER, FOLDER_OPEN, LAYERS, MOVE, PALETTE, ROTATE_CCW, TRASH_2, TYPE, ico},
     model::{SettingsPage, State},
     tokens::{control, radius, text, weight},
     ui::{accent, accent_soft, c, editor_colors, label, theme_ink, theme_muted, theme_subtle},
@@ -233,6 +233,7 @@ fn shortcuts(s: &State) -> El {
                 (s.tr("二级标题"), s.tr("## 再按空格"), false),
                 (s.tr("插入块或格式"), "/", true),
                 (s.tr("粗体 / 斜体"), platform_text!("⌘ B / ⌘ I", "Ctrl+B / Ctrl+I"), true),
+                (s.tr("页内查找 / 替换"), platform_text!("⌘ F / ⌥ ⌘ F", "Ctrl+F / Ctrl+H"), true),
                 (s.tr("勾选当前待办"), platform_text!("⌘ Return", "Ctrl+Enter"), true),
                 (s.tr("撤销 / 重做"), platform_text!("⌘ Z / ⇧ ⌘ Z", "Ctrl+Z / Ctrl+Shift+Z"), true),
                 (s.tr("结束编辑"), "Esc", true),
@@ -249,6 +250,7 @@ fn shortcuts(s: &State) -> El {
                 (s.tr("便签 / 画框 / 图片"), "S / F / I", true),
                 (s.tr("编组 / 取消编组"), platform_text!("⌘ G / ⇧ ⌘ G", "Ctrl+G / Ctrl+Shift+G"), true),
                 (s.tr("置底 / 置顶"), platform_text!("⇧ ⌘ [ / ⇧ ⌘ ]", "Ctrl+Shift+[ / Ctrl+Shift+]"), true),
+                (s.tr("复制选区 / 白板为图片"), platform_text!("⇧ ⌘ E", "Ctrl+Shift+E"), true),
                 (s.tr("重置视图"), platform_text!("⌘ 0", "Ctrl+0"), true),
             ],
         ),
@@ -301,27 +303,115 @@ fn data(s: &State, width: f32) -> El {
         .child(folder_badge)
         .child(col().grow(1.).min_w(0.).gap(4.)
             .child(label(s.tr("笔记存储位置"), text::MD, weight::SEMIBOLD, ink))
-            .child(label(s.tr("文档保存为 Markdown，白板与设置单独保存为 JSON。"), text::SM, weight::REGULAR, muted).w_full().wrap()));
+            .child(label(s.tr("文档保存为 Markdown，白板与设置单独保存为 JSON。可将资料库放到 iCloud、Dropbox 或 Git 目录实现同步。"), text::SM, weight::REGULAR, muted).w_full().wrap()));
     let open_btn = action_button(s, "open-data-folder", s.tr("在 Finder 中打开"), &FOLDER_OPEN, ActionTone::Secondary)
         .on_press(|s: &mut State| {
             if let Err(e) = crate::platform::open_folder(&s.store.root) {
                 s.message = Some(format!("{}: {e}", s.tr("无法打开文件夹")));
             }
         });
+    let sync_btn = action_button(s, "sync-library-now", s.tr("检查同步"), &ROTATE_CCW, ActionTone::Secondary)
+        .on_press_tx(|s: &mut State, tx| {
+            if !s.check_external_changes() {
+                s.message = Some(s.tr("资料库已是最新状态").into());
+            }
+            tx.instant();
+        });
+    let switch_btn = action_button(s, "open-other-library", s.tr("打开其他资料库…"), &FOLDER, ActionTone::Secondary)
+        .on_press_tx(|s: &mut State, tx| {
+            let options = rune::FileDialogOptions {
+                title: s.tr("选择要打开的资料库文件夹").into(),
+                directory: s.store.root.parent().map(std::path::Path::to_path_buf),
+                ..Default::default()
+            };
+            tx.open_folder(options, |s: &mut State, result, tx| {
+                match result {
+                    Ok(Some(path)) => {
+                        if let Err(err) = s.switch_library(path, false) {
+                            s.message = Some(err);
+                        }
+                    }
+                    Err(err) => {
+                        s.message = Some(format!("{}: {err}", s.tr("无法切换资料库")));
+                    }
+                    Ok(None) => return,
+                }
+                tx.instant();
+            });
+        });
+    let migrate_btn = action_button(s, "migrate-library", s.tr("迁移到新位置…"), &MOVE, ActionTone::Secondary)
+        .on_press_tx(|s: &mut State, tx| {
+            let options = rune::FileDialogOptions {
+                title: s.tr("选择新的空白资料库文件夹").into(),
+                directory: s.store.root.parent().map(std::path::Path::to_path_buf),
+                ..Default::default()
+            };
+            tx.open_folder(options, |s: &mut State, result, tx| {
+                match result {
+                    Ok(Some(path)) => {
+                        if let Err(err) = s.switch_library(path, true) {
+                            s.message = Some(err);
+                        }
+                    }
+                    Err(err) => {
+                        s.message = Some(format!("{}: {err}", s.tr("无法迁移资料库")));
+                    }
+                    Ok(None) => return,
+                }
+                tx.instant();
+            });
+        });
     let location_header = if width < 480. {
-        col().w_full().gap(14.).child(intro).child(row().child(open_btn))
+        col().w_full().gap(14.).child(intro).child(row().gap(8.).child(open_btn).child(sync_btn))
     } else {
-        row().w_full().gap(16.).center_y().child(intro).child(open_btn)
+        row().w_full().gap(10.).center_y().child(intro).child(sync_btn).child(open_btn)
     };
     let path_box = row().w_full().px(12.).py(9.).gap(8.).center_y().radius(radius::MD)
         .fill(if dark { c(0xffffff).alpha(0.04) } else { c(0xffffff).alpha(0.74) })
         .border(0.75, if dark { c(0xffffff).alpha(0.08) } else { c(0x000000).alpha(0.05) })
         .child(ico(&FOLDER, control::ICON_SM).color(c(theme_subtle(s.theme()))))
         .child(label(s.store.root.display().to_string(), text::SM, weight::REGULAR, muted).grow(1.).min_w(0.).wrap());
-    let location_card = settings_card(s).px(20.).py(18.).gap(14.)
+    let mut actions_row = row().w_full().gap(8.).center_y().child(switch_btn).child(migrate_btn);
+    let default_root = crate::storage::default_data_root();
+    if s.store.root != default_root {
+        let reset_btn = action_button(s, "reset-default-library", s.tr("切回默认位置"), &ROTATE_CCW, ActionTone::Secondary)
+            .on_press_tx(move |s: &mut State, tx| {
+                if let Err(err) = s.switch_library(default_root.clone(), false) {
+                    s.message = Some(err);
+                }
+                tx.instant();
+            });
+        actions_row = actions_row.child(reset_btn);
+    }
+    let mut location_card = settings_card(s).px(20.).py(18.).gap(14.)
         .child(location_header)
         .child(rule(s))
-        .child(path_box);
+        .child(path_box)
+        .child(actions_row);
+    if !s.recent_libraries.is_empty() {
+        let mut recent_col = col().w_full().gap(6.)
+            .child(label(s.tr("最近使用的资料库"), text::XS, weight::MEDIUM, muted));
+        for (idx, path) in s.recent_libraries.iter().enumerate() {
+            let target = path.clone();
+            recent_col = recent_col.child(
+                row().key(format!("recent-library-{idx}")).w_full().px(10.).py(7.).gap(8.).center_y().radius(radius::SM)
+                    .fill(if dark { c(0xffffff).alpha(0.03) } else { c(0x000000).alpha(0.025) })
+                    .hover(if dark { c(0xffffff).alpha(0.07) } else { c(0x000000).alpha(0.05) })
+                    .cursor(Cursor::Pointer).focusable(true).role("button")
+                    .label(path.display().to_string())
+                    .child(ico(&FOLDER, control::ICON_SM).color(c(theme_subtle(s.theme()))))
+                    .child(label(path.display().to_string(), text::SM, weight::REGULAR, ink).grow(1.).min_w(0.).truncate())
+                    .child(label(s.tr("切换"), text::XS, weight::MEDIUM, accent(s)))
+                    .on_press_tx(move |s: &mut State, tx| {
+                        if let Err(err) = s.switch_library(target.clone(), false) {
+                            s.message = Some(err);
+                        }
+                        tx.instant();
+                    }),
+            );
+        }
+        location_card = location_card.child(rule(s)).child(recent_col);
+    }
 
     let spaces = s.book_order.len();
     let active_docs = s.notes.iter().filter(|n| n.notebook != "回收站" && n.format == NoteFormat::Document).count();

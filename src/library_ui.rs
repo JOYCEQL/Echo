@@ -45,6 +45,7 @@ pub fn search_ids(s: &State) -> Vec<String> {
     cache.rows.iter().map(|&i| s.notes[i].id.clone()).collect()
 }
 fn open_result(s: &mut State, id: &str, tx: &mut Tx) {
+    let query = s.query.text.trim().to_owned();
     if !s.select_note(id) {
         if !s.document_save_failed {
             s.library_dialogs.search.borrow_mut().open_error = s.message.take();
@@ -55,6 +56,19 @@ fn open_result(s: &mut State, id: &str, tx: &mut Tx) {
     }
     s.reveal_page_in_tree(id, tx);
     close_search(s);
+    if !query.is_empty() {
+        match s.mode {
+            WorkspaceMode::Document => crate::doc_find::jump_from_global_search(s, &query, tx),
+            WorkspaceMode::Whiteboard => {
+                s.board_query = TextEdit::new(&query);
+                if let Some(note) = s.notes.iter_mut().find(|n| n.id == id)
+                    && let Some(scene) = &mut note.board
+                {
+                    let _ = s.board.find(scene, &query, false);
+                }
+            }
+        }
+    }
     tx.blur();
     tx.animated();
 }

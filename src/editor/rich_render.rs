@@ -262,6 +262,10 @@ fn formula_svg(source: &str, color: u32, size: f32, inline: bool) -> Result<Svg,
         baseline: list.height as f32 * size + pad,
     })
 }
+pub fn render_formula_svg(source: &str, color: u32, size: f32, inline: bool) -> Result<String, String> {
+    formula_svg(source, color, size, inline).map(|svg| svg.bytes)
+}
+
 pub fn language(lang: &str) -> Option<bool> {
     if lang.eq_ignore_ascii_case("mermaid") {
         Some(false)

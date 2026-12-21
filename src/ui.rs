@@ -353,7 +353,106 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(ghost) = crate::page_tree::render_nav_drag_ghost(s, w, h, theme_ink(s.theme()), theme_muted(s.theme())) {
         app = app.child(ghost);
     }
-    if let Some(message) = &s.message {
+    if s.external_conflict && s.onboarding.is_none() {
+        use crate::tokens::{control, radius, text, weight};
+        let dark = s.theme().is_dark();
+        let width = (w - 40.).min(620.);
+        let warn_dot = s.theme().choose(0xd46b08, 0xffb74d);
+        let text_msg = s
+            .message
+            .as_deref()
+            .unwrap_or_else(|| s.tr("检测到文件在外部发生更改，请选择如何处理当前本地修改："));
+        let btn = |key: &'static str, title: &'static str, primary: bool| {
+            let fill = if primary {
+                c(accent(s)).alpha(if dark { 0.85 } else { 0.88 })
+            } else if dark {
+                c(0xffffff).alpha(0.08)
+            } else {
+                c(0x000000).alpha(0.05)
+            };
+            let fg = if primary {
+                editor_colors(s.theme()).page
+            } else {
+                theme_ink(s.theme())
+            };
+            el().key(key)
+                .h(28.)
+                .px(10.)
+                .radius(radius::SM)
+                .center()
+                .fill(fill)
+                .hover(if primary { c(accent(s)) } else { c(theme_ink(s.theme())).alpha(0.10) })
+                .cursor(rune::Cursor::Pointer)
+                .role("button")
+                .focusable(true)
+                .label(s.tr(title))
+                .child(label(s.tr(title), text::XS, weight::MEDIUM, fg))
+        };
+        let banner = rune::col()
+            .key("message")
+            .role("alert")
+            .label(text_msg)
+            .pin(Some((w - width) / 2.), None, None, Some(24.))
+            .w(width)
+            .padding(14.)
+            .gap(10.)
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.)
+                    .center_y()
+                    .child(el().size(8., 8.).min_w(8.).radius(4.).fill(c(warn_dot)).inert())
+                    .child(
+                        label(text_msg, text::SM, weight::MEDIUM, theme_ink(s.theme()))
+                            .grow(1.)
+                            .min_w(0.)
+                            .wrap(),
+                    )
+                    .child(
+                        el().key("message-close")
+                            .size(control::ICON_BTN_SM, control::ICON_BTN_SM)
+                            .radius(control::ICON_BTN_SM / 2.)
+                            .center()
+                            .role("button")
+                            .label(s.tr("关闭"))
+                            .focusable(true)
+                            .cursor(rune::Cursor::Pointer)
+                            .hover(c(theme_muted(s.theme())).alpha(0.10))
+                            .press(c(theme_muted(s.theme())).alpha(0.16))
+                            .child(ico(kit(s).glyph.close, control::ICON_SM).color(c(theme_muted(s.theme()))))
+                            .on_press_tx(|s: &mut State, tx| {
+                                s.external_conflict = false;
+                                s.message = None;
+                                tx.animated();
+                            }),
+                    ),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.)
+                    .justify_end()
+                    .child(
+                        btn("conflict-reload", "采用外部版本", false).on_press_tx(|s: &mut State, tx| {
+                            s.resolve_conflict_reload();
+                            tx.instant();
+                        }),
+                    )
+                    .child(
+                        btn("conflict-copy", "另存为副本", false).on_press_tx(|s: &mut State, tx| {
+                            s.resolve_conflict_save_copy();
+                            tx.instant();
+                        }),
+                    )
+                    .child(
+                        btn("conflict-keep", "保留本地并覆盖", true).on_press_tx(|s: &mut State, tx| {
+                            s.resolve_conflict_keep_local();
+                            tx.instant();
+                        }),
+                    ),
+            );
+        app = app.child(crate::overlays::surface(s, banner, radius::XL));
+    } else if let Some(message) = &s.message {
         use crate::tokens::{control, radius, text, weight};
         let width = (w - 40.).min(520.);
         app = app.child(crate::overlays::surface(s,

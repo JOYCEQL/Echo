@@ -122,6 +122,8 @@ pub struct State {
     pub(crate) welcome_after_install: bool,
     pub pending_document_save: Option<(std::time::Instant, std::time::Instant)>,
     pub document_save_failed: bool,
+    pub external_conflict: bool,
+    pub recent_libraries: Vec<PathBuf>,
     save_alert: Option<String>,
     pending_navigation: Option<std::time::Instant>,
     pub nav_focus: Option<String>,
@@ -143,6 +145,7 @@ pub struct State {
     pub pending_scroll: Option<[f32; 2]>,
 
     pub query: TextEdit,
+    pub last_search_query: String,
     pub search_open: bool,
     pub library_dialogs: crate::library_ui::Dialogs,
     pub cache: Option<ImageCache>,
@@ -317,6 +320,7 @@ impl State {
             pending_scroll: Some([0., 0.]),
 
             query: TextEdit::new(""),
+            last_search_query: String::new(),
             search_open: false,
             library_dialogs: crate::library_ui::Dialogs::default(),
             cache: None,
@@ -344,6 +348,8 @@ impl State {
             clock: 0.,
             pending_document_save: None,
             document_save_failed: false,
+            external_conflict: false,
+            recent_libraries: crate::storage::load_library_config().recent,
             save_alert: None,
             pending_navigation: None,
             mode: WorkspaceMode::Document,
@@ -1058,21 +1064,178 @@ impl State {
             .collect()
     }
     pub(crate) fn report_save_failure(&mut self, error: &str) {
+        let is_conflict = crate::storage::conflict_name(error).is_some();
         let notice = if let Some(file) = crate::storage::conflict_name(error) {
             format!("{}\n{file}", self.tr("文件已在外部更改。关闭前，请先复制尚未保存的内容。"))
         } else {
             format!("{}: {error}", self.tr("保存失败"))
         };
         self.document_save_failed = true;
+        if is_conflict {
+            self.external_conflict = true;
+        }
         self.save_alert = Some(notice.clone());
         self.message = Some(notice);
     }
     pub(crate) fn confirm_save(&mut self) {
         self.document_save_failed = false;
+        self.external_conflict = false;
         if let Some(alert) = self.save_alert.take()
             && self.message.as_ref() == Some(&alert)
         {
             self.message = None;
+        }
+    }
+
+    fn adopt_reloaded_state(&mut self, mut next: State, keep_settings: Option<SettingsPage>, prefer_note: Option<&str>) {
+        // Carry over live window handles and caches from the active runtime.
+        if let Some(waker) = self.window_waker.take() {
+            let save_waker = waker.clone();
+            next.store.set_waker(move || save_waker());
+            next.formulas.set_waker(waker.clone());
+            next.window_waker = Some(waker);
+        }
+        next.cache = self.cache.take();
+        next.page_icons = std::mem::take(&mut self.page_icons);
+        next.display_scale.set(self.display_scale.get());
+        next.ui_scale.set(self.ui_scale.get());
+        next.window_chrome.set(self.window_chrome.get());
+        next.system_dark.set(self.system_dark.get());
+        next.native_ready = self.native_ready;
+        #[cfg(target_os = "windows")]
+        {
+            next.gpu_presented = self.gpu_presented;
+        }
+        next.clock = self.clock;
+        next.settings = keep_settings;
+        next.recent_libraries = crate::storage::load_library_config().recent;
+        if let Some(id) = prefer_note
+            && next.notes.iter().any(|n| n.id == id && n.notebook != "回收站")
+        {
+            next.activate_saved_note(id);
+        }
+        // Prevent the dropped old State from writing stale pending edits to disk.
+        self.pending_document_save = None;
+        self.pending_navigation = None;
+        *self = next;
+    }
+
+    /// Switch to another library folder, optionally migrating the current library into it first.
+    pub fn switch_library(&mut self, target: PathBuf, migrate_current: bool) -> Result<(), String> {
+        self.finish_edit();
+        self.save();
+        if self.document_save_failed {
+            return Err(self.tr("请先解决当前资料库的保存错误").into());
+        }
+        let prev_root = self.store.root.clone();
+        if migrate_current {
+            crate::storage::copy_library_contents(&prev_root, &target)?;
+        } else {
+            let prev_canon = std::fs::canonicalize(&prev_root).unwrap_or_else(|_| prev_root.clone());
+            let target_canon = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+            if prev_canon == target_canon {
+                return Err(self.tr("当前已在使用该资料库位置").into());
+            }
+        }
+        let next = State::try_from_root(target.clone()).map_err(|e| format!("{e:?}"))?;
+        crate::storage::record_library_root(Some(&prev_root), &target)?;
+        let keep_settings = self.settings;
+        self.adopt_reloaded_state(next, keep_settings, None);
+        self.message = Some(if migrate_current {
+            format!("{} {}", self.tr("已迁移资料库至"), self.store.root.display())
+        } else {
+            format!("{} {}", self.tr("已切换资料库至"), self.store.root.display())
+        });
+        Ok(())
+    }
+
+    /// Reload the active library cleanly from disk.
+    pub fn reload_from_disk(&mut self) -> Result<(), String> {
+        let root = self.store.root.clone();
+        let current = self.current.clone();
+        let keep_settings = self.settings;
+        let next = State::try_from_root(root).map_err(|e| format!("{e:?}"))?;
+        self.adopt_reloaded_state(next, keep_settings, Some(&current));
+        Ok(())
+    }
+
+    /// Check for external filesystem changes (e.g. cloud sync or external editors).
+    /// Silently hot-reloads when local state is clean; raises a non-destructive conflict
+    /// banner if local unsaved edits exist.
+    pub fn check_external_changes(&mut self) -> bool {
+        if self.onboarding.is_some() || !self.store.has_external_changes() {
+            return false;
+        }
+        let has_local_edits = self.pending_document_save.is_some()
+            || self.editor.active.core.dirty
+            || self.document_save_failed
+            || self.board.busy();
+        if has_local_edits {
+            self.external_conflict = true;
+            return true;
+        }
+        match self.reload_from_disk() {
+            Ok(()) => {
+                self.message = Some(self.tr("已同步外部更改").into());
+                true
+            }
+            Err(err) => {
+                self.message = Some(format!("{}: {err}", self.tr("外部更改同步失败")));
+                true
+            }
+        }
+    }
+
+    pub fn resolve_conflict_reload(&mut self) {
+        match self.reload_from_disk() {
+            Ok(()) => {
+                self.message = Some(self.tr("已采用外部版本").into());
+            }
+            Err(err) => {
+                self.message = Some(format!("{}: {err}", self.tr("无法加载外部版本")));
+            }
+        }
+    }
+
+    pub fn resolve_conflict_keep_local(&mut self) {
+        self.finish_edit();
+        if let Err(err) = self.store.refresh_disk_baselines() {
+            self.message = Some(format!("{}: {err}", self.tr("保存失败")));
+            return;
+        }
+        self.document_save_failed = false;
+        self.external_conflict = false;
+        self.save();
+        if !self.document_save_failed {
+            self.message = Some(self.tr("已保留本地版本并保存").into());
+        }
+    }
+
+    pub fn resolve_conflict_save_copy(&mut self) {
+        self.finish_edit();
+        let Some(mut local_copy) = self.note().cloned() else {
+            self.resolve_conflict_reload();
+            return;
+        };
+        let suffix = self.tr("本地副本");
+        local_copy.id = uid();
+        local_copy.title = format!("{} ({suffix})", local_copy.title);
+        if let Some(doc) = &mut local_copy.doc {
+            doc.title = crate::doc_core::RichText::plain(&local_copy.title);
+        }
+        local_copy.updated = now();
+        local_copy.stamp = "刚刚".into();
+        let copy_id = local_copy.id.clone();
+
+        if let Err(err) = self.reload_from_disk() {
+            self.message = Some(format!("{}: {err}", self.tr("无法另存为副本")));
+            return;
+        }
+        self.notes.insert(0, local_copy);
+        self.activate_saved_note(&copy_id);
+        self.save();
+        if !self.document_save_failed {
+            self.message = Some(self.tr("已将本地修改另存为副本，原笔记已同步外部版本").into());
         }
     }
     pub fn save(&mut self) {

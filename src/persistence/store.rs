@@ -632,6 +632,58 @@ impl Store {
             Some(json(&prefs)?),
         )]))
     }
+    /// Detect whether any tracked library file changed on disk, or new page files appeared
+    /// outside Echo (e.g., via iCloud Drive, Dropbox, OneDrive, or Git sync).
+    pub fn has_external_changes(&self) -> bool {
+        if self.pending.borrow().is_some() {
+            return false;
+        }
+        let baseline = self.baseline.borrow();
+        for (rel, expected) in baseline.iter() {
+            let Ok(path) = safe_path(&self.root, rel) else {
+                continue;
+            };
+            match fingerprint(&path) {
+                Ok(current) if current != *expected => return true,
+                _ => {}
+            }
+        }
+        for folder in ["Documents", "Boards"] {
+            let dir = self.root.join(folder);
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else { continue };
+                if !name.ends_with(".md") || name.starts_with('.') {
+                    continue;
+                }
+                let rel = format!("{folder}/{name}");
+                if !baseline.contains_key(&rel) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Re-sync in-memory disk fingerprints to current disk contents so a user-confirmed
+    /// "keep local" save can intentionally overwrite conflicting external edits.
+    pub fn refresh_disk_baselines(&self) -> Result<(), String> {
+        let _ = self.wait_for_background();
+        let mut baseline = self.baseline.borrow_mut();
+        let keys: Vec<String> = baseline.keys().cloned().collect();
+        for rel in keys {
+            if let Ok(path) = safe_path(&self.root, &rel) {
+                if let Ok(fp) = fingerprint(&path) {
+                    baseline.insert(rel, fp);
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub fn preference(&self, key: &str) -> Option<String> {
         self.preferences()
@@ -640,11 +692,130 @@ impl Store {
             .cloned()
     }
 }
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LibraryConfig {
+    pub active: Option<PathBuf>,
+    #[serde(default)]
+    pub recent: Vec<PathBuf>,
+}
+
+const MAX_RECENT_LIBRARIES: usize = 5;
+
+pub fn default_data_root() -> PathBuf {
+    crate::platform::data_root()
+}
+
+fn library_config_path() -> PathBuf {
+    default_data_root().join(".echo-library.json")
+}
+
+pub fn load_library_config() -> LibraryConfig {
+    let path = library_config_path();
+    fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<LibraryConfig>(&bytes).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_library_config(cfg: &LibraryConfig) -> Result<(), String> {
+    if std::env::var_os("ECHO_DATA_DIR").is_some() {
+        return Ok(());
+    }
+    let path = library_config_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let data = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    atomic(&path, data.as_bytes(), None).map_err(|e| e.to_string())
+}
+
+pub fn record_library_root(previous: Option<&Path>, next: &Path) -> Result<(), String> {
+    let default_root = default_data_root();
+    let mut cfg = load_library_config();
+    cfg.active = if next == default_root {
+        None
+    } else {
+        Some(next.to_path_buf())
+    };
+    let mut recent = Vec::new();
+    for candidate in previous
+        .into_iter()
+        .map(Path::to_path_buf)
+        .chain(cfg.recent.into_iter())
+    {
+        if candidate != next && !recent.contains(&candidate) && candidate.exists() {
+            recent.push(candidate);
+            if recent.len() >= MAX_RECENT_LIBRARIES {
+                break;
+            }
+        }
+    }
+    cfg.recent = recent;
+    save_library_config(&cfg)
+}
+
 pub fn data_root() -> PathBuf {
     if let Some(root) = std::env::var_os("ECHO_DATA_DIR") {
         return PathBuf::from(root);
     }
-    crate::platform::data_root()
+    let cfg = load_library_config();
+    if let Some(active) = cfg.active {
+        if active.is_dir() || active.parent().is_some_and(Path::is_dir) {
+            return active;
+        }
+    }
+    default_data_root()
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(src).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else { continue };
+        if name_str.ends_with(".tmp") || name_str == ".echo-library.json" {
+            continue;
+        }
+        let from = entry.path();
+        let meta = fs::symlink_metadata(&from).map_err(|e| e.to_string())?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let to = dst.join(&name);
+        if meta.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else if meta.is_file() {
+            fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Safely migrate Echo library folders (`Documents`, `Boards`, `images`, `.echo`)
+/// into a fresh target directory without touching existing source files.
+pub fn copy_library_contents(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| e.to_string())?;
+    let src_canon = fs::canonicalize(src).map_err(|e| e.to_string())?;
+    let dst_canon = fs::canonicalize(dst).map_err(|e| e.to_string())?;
+    if dst_canon == src_canon || dst_canon.starts_with(&src_canon) {
+        return Err("目标目录不能是当前资料库或其子目录".into());
+    }
+    if dst_canon.join(".echo/index.json").exists()
+        || dst_canon.join("Documents").exists()
+        || dst_canon.join("Boards").exists()
+    {
+        return Err("目标目录已包含 Echo 资料库，请改用「打开其他资料库」".into());
+    }
+    for sub in ["Documents", "Boards", "images", ".echo"] {
+        let from = src_canon.join(sub);
+        if from.is_dir() {
+            copy_dir_recursive(&from, &dst_canon.join(sub))?;
+        }
+    }
+    // Verify the migrated copy opens cleanly before switching.
+    let _ = LibrarySource::read(dst_canon)?;
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -902,6 +1073,87 @@ mod portable_names {
         assert_eq!(super::file_name("  中文:笔记. "), "中文_笔记");
         assert_eq!(super::file_name("COM10"), "COM10");
         assert_eq!(super::file_name(" . "), "Untitled");
+    }
+}
+
+#[cfg(test)]
+mod sync_and_migration_tests {
+    use super::*;
+    use crate::model::State;
+
+    #[test]
+    fn migrate_library_and_detect_external_hot_reload_and_conflict() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let mut state = State::try_from_root(src.path().to_path_buf()).unwrap();
+        let doc_id = state.create_doc_note(&state.book.clone(), None);
+        state.editor.active.core.doc.blocks[0].text = crate::doc_core::RichText::plain("Origin body");
+        state.editor.active.core.dirty = true;
+        crate::doc_editor::sync_to_state(&mut state);
+        state.save();
+
+        // 1. Migrate current library to a brand new directory.
+        copy_library_contents(src.path(), dst.path()).unwrap();
+        let mut migrated = State::try_from_root(dst.path().to_path_buf()).unwrap();
+        assert!(migrated.notes.iter().any(|n| n.id == doc_id));
+        assert!(!migrated.store.has_external_changes());
+
+        // 2. External modification while local state is clean -> silent hot reload.
+        let doc_path = migrated
+            .store
+            .index
+            .borrow()
+            .entries
+            .iter()
+            .find(|e| e.id == doc_id)
+            .unwrap()
+            .path
+            .clone();
+        let full = dst.path().join(&doc_path);
+        let updated_disk = fs::read_to_string(&full)
+            .unwrap()
+            .replace("Origin body", "Synced from iCloud");
+        fs::write(&full, &updated_disk).unwrap();
+
+        assert!(migrated.store.has_external_changes());
+        assert!(migrated.check_external_changes());
+        assert!(!migrated.external_conflict);
+        let reloaded = migrated.notes.iter().find(|n| n.id == doc_id).unwrap();
+        assert!(reloaded
+            .doc
+            .as_ref()
+            .unwrap()
+            .blocks
+            .iter()
+            .any(|b| b.text.text.contains("Synced from iCloud")));
+
+        // 3. External modification while local edits are pending -> triggers conflict banner,
+        //    and "save copy" preserves both versions without data loss.
+        assert!(migrated.select_note(&doc_id));
+        migrated.editor.active.core.doc.blocks[0].text =
+            crate::doc_core::RichText::plain("Local unsaved draft");
+        migrated.editor.active.core.dirty = true;
+        crate::doc_editor::sync_to_state(&mut migrated);
+        let another_disk = fs::read_to_string(&full)
+            .unwrap()
+            .replace("Synced from iCloud", "Remote v2");
+        fs::write(&full, &another_disk).unwrap();
+
+        assert!(migrated.check_external_changes());
+        assert!(migrated.external_conflict);
+        let count_before = migrated.notes.len();
+        migrated.resolve_conflict_save_copy();
+        assert!(!migrated.external_conflict);
+        assert_eq!(migrated.notes.len(), count_before + 1);
+        let orig = migrated.notes.iter().find(|n| n.id == doc_id).unwrap();
+        assert!(orig
+            .doc
+            .as_ref()
+            .unwrap()
+            .blocks
+            .iter()
+            .any(|b| b.text.text.contains("Remote v2")));
+        assert!(migrated.note().unwrap().doc.as_ref().unwrap().blocks.iter().any(|b| b.text.text.contains("Local unsaved draft")));
     }
 }
 

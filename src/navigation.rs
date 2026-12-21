@@ -450,12 +450,25 @@ pub(crate) fn page_menu_popover(s: &State, w: f32, h: f32) -> Option<El> {
     };
 
     let mut file_group = col().w_full().gap(control::MENU_GAP).child(new_child).child(rename);
+    if note.board.is_some() {
+        let id = id.clone();
+        file_group = file_group.child(
+            crate::overlays::menu_item(s, "page-opt-copy-png", s.tr("复制为图片"), &IMAGE, true, false)
+                .on_press_tx(move |s: &mut State, tx| {
+                    s.page_menu = None;
+                    if !s.select_note(&id) { return; }
+                    crate::board::copy_png(s, false, tx);
+                    tx.instant();
+                }),
+        );
+    }
     let formats = if note.board.is_some() {
         &[("page-opt-excalidraw","导出 Excalidraw","无法导出 Excalidraw","Excalidraw","excalidraw"),
           ("page-opt-png","导出 PNG","无法导出 PNG","PNG","png"),
           ("page-opt-export","导出 SVG","无法导出 SVG","SVG","svg")][..]
     } else {
-        &[("page-opt-export","导出 Markdown","无法导出 Markdown","Markdown","md")][..]
+        &[("page-opt-export","导出 Markdown","无法导出 Markdown","Markdown","md"),
+          ("page-opt-pdf","导出 PDF","无法导出 PDF","PDF","pdf")][..]
     };
     for &(key, title, error, kind, extension) in formats {
         let id = id.clone();
@@ -477,7 +490,13 @@ pub(crate) fn page_menu_popover(s: &State, w: f32, h: f32) -> Option<El> {
                                 let data=crate::board::export(board,extension);
                                 data.and_then(|data| std::fs::write(&path,data).map_err(|e|e.to_string()))
                                     .map(|_|format!("{} {}",s.tr("已导出"),path.display()))
-                            } else {s.export_markdown(&path);return;}
+                            } else if extension == "pdf" {
+                                s.export_pdf(&path);
+                                return;
+                            } else {
+                                s.export_markdown(&path);
+                                return;
+                            }
                         }
                         Err(err)=>Err(err.to_string()),
                         _=>return,

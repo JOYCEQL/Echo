@@ -131,6 +131,7 @@ pub(super) fn menu(s: &mut State, press: rune::PointerEvent, tx: &mut Tx) {
             })
             .separator()
             .item(item("zoom", "缩放到选区   ⌘2", "Zoom to selection   ⌘2"))
+            .item(item("copy-png", "复制为图片 (PNG)   ⇧⌘E", "Copy as image (PNG)   ⇧⌘E"))
             .item(item("svg", "导出选区 SVG", "Export selection as SVG"))
             .item(item("png", "导出选区 PNG", "Export selection as PNG"))
             .item(item(
@@ -143,6 +144,7 @@ pub(super) fn menu(s: &mut State, press: rune::PointerEvent, tx: &mut Tx) {
             .item(item("paste", "粘贴", "Paste"))
             .item(item("all", "全选", "Select all"))
             .item(item("find", "查找文字   ⌘F", "Find text   ⌘F"))
+            .item(item("copy-png-all", "复制白板为图片 (PNG)", "Copy board as image (PNG)"))
             .separator()
             .item(if s.board.grid_hidden {
                 item("grid", "显示网格", "Show grid")
@@ -178,6 +180,8 @@ pub(super) fn menu(s: &mut State, press: rune::PointerEvent, tx: &mut Tx) {
             }
             "zen" => s.board.zen = true,
             "zoom" => update(s, |c, sc| c.zoom_selection(sc)),
+            "copy-png" => transfer::copy_png(s, true, tx),
+            "copy-png-all" => transfer::copy_png(s, false, tx),
             "png" => transfer::save_selection(s, "png", tx),
             "svg" => transfer::save_selection(s, "svg", tx),
             "excalidraw" => transfer::save_selection(s, "excalidraw", tx),

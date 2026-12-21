@@ -30,6 +30,32 @@ pub fn export(scene: &Scene, extension: &str) -> Result<Vec<u8>, String> {
         _ => Err("Unsupported whiteboard format".into()),
     }
 }
+pub fn copy_png(s: &mut State, selection_only: bool, tx: &mut Tx) {
+    let Some(scene) = s.note().and_then(|n| n.board.as_ref()) else {
+        return;
+    };
+    let subset;
+    let target = if selection_only && !s.board.selected().is_empty() {
+        subset = s.board.subset(scene);
+        &subset
+    } else {
+        scene
+    };
+    if target.items.is_empty() {
+        s.message = Some(s.tr("白板为空，没有可复制的内容").into());
+        return;
+    }
+    match png(target).and_then(|bytes| {
+        rune::ClipboardImage::from_png(bytes)
+            .ok_or_else(|| s.tr("无法生成剪贴板图片").to_owned())
+    }) {
+        Ok(image) => {
+            tx.copy_rich(rune::ClipboardContent::default().with_image(image));
+            s.message = Some(s.tr("已复制图片到剪贴板").into());
+        }
+        Err(msg) => s.message = Some(msg),
+    }
+}
 pub(super) fn save_selection(s: &State, extension: &'static str, tx: &mut Tx) {
     let Some(note) = s.note() else {
         return;

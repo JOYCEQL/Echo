@@ -4,7 +4,7 @@ mod view;
 use crate::model::{State, WorkspaceMode};
 use echo_board::{Kind::*, Tool::*, *};
 use rune::{Key, KeyEvent, Phase, TextEdit, Tx};
-pub use transfer::export;
+pub use transfer::{copy_png, export};
 pub use view::{options, view};
 const TOOLS: [(Tool, &str, &str, &str); 16] = [
     (Hand, "平移", "Hand", "h"),
@@ -201,6 +201,8 @@ pub fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     } else if e.is_command('f') {
         view::search(s, tx);
+    } else if e.mods.shift && e.is_command('e') {
+        transfer::copy_png(s, !s.board.selected().is_empty(), tx);
     } else if !e.mods.shift && (e.is_command('c') || e.is_command('x') || e.is_command('v')) {
         if e.is_command('v') {
             transfer::paste(s, tx);

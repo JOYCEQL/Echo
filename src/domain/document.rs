@@ -2040,6 +2040,12 @@ impl DocCore {
         self.set_head(DocPos::new(id, 0), false);
     }
 
+    pub fn reveal_block_for_search(&mut self, id: u64) {
+        if id != TITLE_ID && !self.units().iter().any(|unit| unit.id == id) {
+            reveal_block(&mut self.doc.blocks, id);
+        }
+    }
+
     pub fn toggle_fold(&mut self, id: u64) {
         self.checkpoint(UndoKind::Other);
         if let Some(b) = self.block_mut(id) {

@@ -84,7 +84,6 @@ pub fn backdrop(s: &crate::model::State, element: rune::El) -> rune::El {
     element
         .fill(rune::Color::TRANSPARENT)
         .system_material(s.sidebar_material.native_backdrop(s.system_dark.get()))
-        .clip_rounded(18.)
 }
 pub fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)?;

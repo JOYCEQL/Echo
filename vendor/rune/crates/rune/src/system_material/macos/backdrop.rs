@@ -55,7 +55,7 @@ pub(super) struct Backdrop {
     coating: Retained<AnyObject>,
     gradient: Retained<AnyObject>,
     liquid: Option<Retained<AnyObject>>,
-    last: Option<(WindowBackdrop, bool, bool)>,
+    last: Option<(WindowBackdrop, bool, bool, u64)>,
     size: [f64; 2],
 }
 impl Backdrop {
@@ -83,7 +83,7 @@ impl Backdrop {
             Self { view, frost, veil, coating, gradient, liquid: None, last: None, size: [0.; 2] }
         }
     }
-    pub fn update(&mut self, style: WindowBackdrop, width: f64, height: f64) {
+    pub fn update(&mut self, style: WindowBackdrop, width: f64, height: f64, corner_radius: f64) {
         // SAFETY: material presentation owns this transaction on the main thread.
         unsafe {
             let workspace: *mut AnyObject = msg_send![AnyClass::get(c"NSWorkspace").expect("NSWorkspace"), sharedWorkspace];
@@ -96,7 +96,7 @@ impl Backdrop {
                 let _: () = msg_send![&*self.gradient, setFrame: bounds];
                 self.size = [width, height];
             }
-            if self.last == Some((style, reduced, contrast)) { return; }
+            if self.last == Some((style, reduced, contrast, corner_radius.to_bits())) { return; }
             let colors = style.colors();
             let sidebar = style.finish == BackdropFinish::Sidebar;
             let alpha = if reduced || ((sidebar || style.is_glass()) && contrast) { 1. } else { style.opacity() };
@@ -115,7 +115,7 @@ impl Backdrop {
                 let _: () = msg_send![&*liquid, removeFromSuperview];
             }
             if let Some(liquid) = &self.liquid {
-                let _: () = msg_send![&**liquid, setCornerRadius: if sidebar { 0.0f64 } else { 18.0f64 }];
+                let _: () = msg_send![&**liquid, setCornerRadius: if sidebar { 0.0f64 } else { corner_radius }];
                 let _: () = msg_send![&**liquid, setStyle: if style.dark && !sidebar { 1isize } else { 0isize }];
                 let _: () = msg_send![&**liquid, setAppearance: appearance];
             }
@@ -137,7 +137,7 @@ impl Backdrop {
             if colors.len() == 1 { background(layer(&self.coating), &color(colors[0], 1.)); }
             else { let _: () = msg_send![layer(&self.coating), setBackgroundColor: std::ptr::null::<CGColor>()]; }
             let _: () = msg_send![layer(&self.coating), setOpacity: alpha];
-            self.last = Some((style, reduced, contrast));
+            self.last = Some((style, reduced, contrast, corner_radius.to_bits()));
         }
     }
 }

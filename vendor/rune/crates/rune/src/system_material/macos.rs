@@ -67,12 +67,13 @@ pub(crate) struct Materials {
     metal: Option<Retained<AnyObject>>,
     flag: Rc<Cell<PresentFlag>>,
     live_end: Option<Retained<AnyObject>>,
+    window_radius: Option<f64>,
     slots: Vec<Slot>,
 }
 
 impl Materials {
     pub(crate) fn new() -> Self {
-        Materials { mode: Mode::from_env(), active: false, view: None, host: None, metal: None, flag: Rc::default(), live_end: None, slots: Vec::new() }
+        Materials { mode: Mode::from_env(), active: false, view: None, host: None, metal: None, flag: Rc::default(), live_end: None, window_radius: None, slots: Vec::new() }
     }
 
     /// Whether this frame's elements should leave their interior to native views.
@@ -162,6 +163,7 @@ impl Materials {
         let draws = &draws[..draws.len().min(MAX_NATIVE_MATERIALS)];
         if draws.is_empty() && self.slots.iter().all(|s| s.shown.is_none()) { return; }
         let Some(host) = self.host() else { return };
+        let window_radius = self.sync_window_corner_mask();
         let mode = self.mode;
         let wanted: Vec<_> = draws.iter().map(|d| (mode.resolve(d.material), d.id)).collect();
         let views: Vec<_> = self.slots.iter().map(|s| (s.material, s.owner)).collect();
@@ -203,7 +205,7 @@ impl Materials {
                 }
             }
             if let (Some(backdrop), SystemMaterial::WindowBackdrop(style)) = (&mut slot.backdrop, material) {
-                backdrop.update(style, frame[2], frame[3]);
+                backdrop.update(style, frame[2], frame[3], window_radius.unwrap_or(radius));
             }
             slot.material = material;
             slot.shape = Some(shape);
@@ -267,6 +269,61 @@ impl Materials {
             }
         }
         Some(host)
+    }
+
+    /// Match the content view's layer clip to a titled NSWindow's native frame corner radius
+    /// (continuous curve, or 0 in full screen) so Metal content and backdrop views never drift
+    /// from macOS's actual window corners across SDK / OS versions.
+    fn sync_window_corner_mask(&mut self) -> Option<f64> {
+        let view = self.view.as_deref()?;
+        let radius = titled_window_corner_radius(view)?;
+        if self.window_radius != Some(radius) {
+            // SAFETY: content view's backing CALayer on the main thread.
+            unsafe {
+                let layer: *mut AnyObject = msg_send![view, layer];
+                if let Some(layer) = layer.as_ref() {
+                    let _: () = msg_send![layer, setCornerRadius: radius];
+                    let _: () = msg_send![layer, setCornerCurve: kCACornerCurveContinuous];
+                    let _: () = msg_send![layer, setMasksToBounds: radius > 0.0];
+                }
+            }
+            self.window_radius = Some(radius);
+        }
+        Some(radius)
+    }
+}
+
+fn titled_window_corner_radius(content_view: &AnyObject) -> Option<f64> {
+    // SAFETY: reading NSWindow/NSThemeFrame properties on the main thread.
+    unsafe {
+        let win: *mut AnyObject = msg_send![content_view, window];
+        let win = win.as_ref()?;
+        let mask: usize = msg_send![win, styleMask];
+        const TITLED: usize = 1 << 0;
+        const FULL_SCREEN: usize = 1 << 14;
+        if mask & TITLED == 0 {
+            return None;
+        }
+        if mask & FULL_SCREEN != 0 {
+            return Some(0.0);
+        }
+        let frame_view: *mut AnyObject = msg_send![content_view, superview];
+        if let Some(frame_view) = frame_view.as_ref() {
+            for sel in [sel!(cornerRadius), sel!(_cornerRadius)] {
+                let responds: Bool = msg_send![frame_view, respondsToSelector: sel];
+                if responds.as_bool() {
+                    let radius: f64 = if sel == sel!(cornerRadius) {
+                        msg_send![frame_view, cornerRadius]
+                    } else {
+                        msg_send![frame_view, _cornerRadius]
+                    };
+                    if radius.is_finite() && radius >= 0.0 {
+                        return Some(radius);
+                    }
+                }
+            }
+        }
+        Some(10.0)
     }
 }
 

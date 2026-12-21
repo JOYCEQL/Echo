@@ -227,6 +227,7 @@ pub struct DocSession {
     image_resize: Option<image_block::Resize>,
     pub table_resize: Option<(u64, usize, Vec<f32>)>,
     pub link_input: TextEdit,
+    pub find: Option<crate::doc_find::DocFind>,
 }
 
 impl Default for DocSession {
@@ -262,6 +263,7 @@ impl Default for DocSession {
             image_resize: None,
             table_resize: None,
             link_input: TextEdit::new(""),
+            find: None,
         }
     }
 }
@@ -353,6 +355,7 @@ impl DocSession {
         self.table_selection = None;
         self.table_resize = None;
         self.image_resize = None;
+        self.find = None;
     }
 
     pub fn focus_title_end(&mut self) {
@@ -760,6 +763,9 @@ fn sync_edit(s: &mut State, change: EditScope) {
             s.queue_document_save();
             s.editor.active.core.dirty = false;
         }
+        if s.editor.active.find.is_some() {
+            crate::doc_find::refresh_matches(s, None);
+        }
     }
 }
 
@@ -910,6 +916,10 @@ pub fn execute_slash_cmd(s: &mut State, cmd_id: &str, tx: &mut Tx) {
     s.editor.active.goal_x = None;
     sync_to_state(s);
     tx.animated();
+}
+
+pub fn reveal_block_in_view(core: &DocCore, block: u64, tx: &mut Tx) {
+    reveal_document_row(core, block, tx);
 }
 
 fn reveal_document_row(core: &DocCore, block: u64, tx: &mut Tx) {
@@ -1350,6 +1360,10 @@ fn key_inner(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
 
     match &e.key {
         Key::Escape => {
+            if s.editor.active.find.is_some() {
+                crate::doc_find::close(s, tx);
+                return true;
+            }
             if !s.editor.active.core.sel.is_collapsed() || s.editor.active.core.in_block_mode() {
                 let p = s.editor.active.core.sel.head;
                 s.editor.active.core.sel = DocSel::caret(p);
@@ -1715,6 +1729,7 @@ pub fn render_editor(
     let builders = rows.clone();
     let visible = rows.clone();
     let flash_block = s.editor.active.outline_flash.map(|(id, _)| id);
+    let find_rev = s.editor.active.find.as_ref().map(|f| f.revision);
     let page_col = track_rect(
         col()
             .key("doc-page-column")
@@ -1752,7 +1767,7 @@ pub fn render_editor(
                     render_document_row(&render_state(s, &selection), &siblings[idx], row, doc_col_w)
                 },
             )
-            .virtual_rows_version((&note.id, version, flash_block))
+            .virtual_rows_version((&note.id, version, flash_block, find_rev))
             .on_visible_rows(move |s: &mut State, range| {
                 let mut ids = std::collections::HashSet::new();
                 if range.contains(&0) {
@@ -2145,6 +2160,44 @@ fn render_text_with_caret(
         }
     }
 
+    if let Some(find) = &s.editor.active.find
+        && !is_placeholder
+    {
+        let dark = s.theme().is_dark();
+        let other_fill = if dark {
+            c(0xf5c451).alpha(0.24)
+        } else {
+            c(0xf7c948).alpha(0.32)
+        };
+        let active_fill = if dark {
+            c(0xffa73b).alpha(0.55)
+        } else {
+            c(0xff9f1a).alpha(0.50)
+        };
+        for (idx, m) in find.matches_in_block(id) {
+            let map = |raw: usize| {
+                let with_pre = if pre_len > 0 && raw > pre_start {
+                    raw + pre_len
+                } else {
+                    raw
+                };
+                if let Some(p) = &inline_preview {
+                    p.raw_to_display(with_pre)
+                } else {
+                    with_pre
+                }
+            };
+            let da = map(m.start);
+            let db = map(m.end);
+            if da < db {
+                tel = tel.text_highlight(TextHighlight::new(
+                    da..db,
+                    if idx == find.active { active_fill } else { other_fill },
+                ));
+            }
+        }
+    }
+
     if s.editor.active.focused && !is_placeholder && s.editor.active.core.preedit.is_none() {
         if let Some((_, raw_a, raw_b)) = block_selection_state(s, id) {
             let da = if raw_a <= pre_start {
@@ -2524,6 +2577,8 @@ fn render_document_row(s: &RenderState<'_>, b: &DocBlock, row: &DocumentRow, wid
         || matches!(editor.popover, Some(DocPopover::BlockMenu { block_id }) if block_id == b.id)
         || matches!(editor.drag, Some(DocDrag::ReorderBlock { .. }))
         || block_selection_state(s, b.id).is_some()
+        || editor.outline_flash.is_some_and(|(id, _)| id == b.id)
+        || editor.find.as_ref().is_some_and(|f| f.has_matches_in(b.id))
     {
         return build();
     }
@@ -2574,7 +2629,7 @@ fn render_block_node(
         .outline_flash
         .is_some_and(|(id, until)| id == bid && s.clock < until);
     let body = render_block_body(s, b, list, depth, avail_w);
-    let body = if matches!(b.kind, DocBlockKind::Heading { .. }) {
+    let body = if matches!(b.kind, DocBlockKind::Heading { .. }) || outline_flashed {
         let flash_fill = if outline_flashed {
             c(doc_style::soft(s))
         } else {
