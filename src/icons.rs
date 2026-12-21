@@ -86,6 +86,8 @@ pub static FILE_TEXT: Icon = Icon { name: "echo-file-text", view: 24., body: inc
 #[allow(dead_code)]
 pub static OUTLINE: Icon = Icon { name: "echo-panel-right", view: 24., body: include_str!("../assets/lucide/panel-right.svg") };
 #[allow(dead_code)]
+pub static COLUMNS_2: Icon = Icon { name: "echo-columns-2", view: 24., body: include_str!("../assets/lucide/columns-2.svg") };
+#[allow(dead_code)]
 pub static SIDEBAR_LEFT: Icon = Icon { name: "echo-sidebar-toggle", view: 24., body: include_str!("../assets/sidebar-toggle.svg") };
 #[allow(dead_code)]
 pub static GRIP_VERTICAL: Icon = Icon { name: "echo-grip-vertical", view: 24., body: include_str!("../assets/lucide/grip-vertical.svg") };

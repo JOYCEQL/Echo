@@ -227,18 +227,29 @@ pub fn render(
                     .radius(radius::SM)
                     .center()
                     .fill(if selected == idx {
-                        c(doc_style::soft(s))
+                        c(crate::ui::accent_soft(s))
                     } else {
                         c(doc_style::colors(theme).inset)
                     })
-                    .border(1., if selected == idx { c(doc_style::primary(s)) } else { rune::Color::TRANSPARENT })
-                    .hover(c(doc_style::soft(s)))
+                    .border(
+                        1.,
+                        if selected == idx {
+                            c(crate::ui::accent(s)).alpha(0.35)
+                        } else {
+                            rune::Color::TRANSPARENT
+                        },
+                    )
+                    .hover(crate::ui::nav_hover(s))
                     .role("button")
                     .label(s.tr(cmd.label))
                     .help(s.tr(cmd.label))
                     .cursor(Cursor::Pointer)
                     .on_press_tx(move |s: &mut State, tx| choose(s, cid, tx))
-                    .child(ico(cmd.icon, 20.).color(c(if selected == idx { doc_style::accent(s) } else { doc_style::ink(theme) }))),
+                    .child(ico(cmd.icon, 20.).color(c(if selected == idx {
+                        crate::ui::accent(s)
+                    } else {
+                        doc_style::ink(theme)
+                    }))),
             );
         }
         list = list.child(grid);
@@ -255,17 +266,29 @@ pub fn render(
                 .radius(radius::SM)
                 .center_y()
                 .fill(if selected == idx {
-                    c(doc_style::soft(s))
+                    c(crate::ui::accent_soft(s))
                 } else {
                     rune::Color::TRANSPARENT
                 })
-                .hover(c(doc_style::soft(s)))
+                .hover(crate::ui::nav_hover(s))
                 .cursor(Cursor::Pointer)
                 .role("button")
                 .label(s.tr(cmd.label))
                 .on_press_tx(move |s: &mut State, tx| choose(s, cid, tx))
-                .child(ico(cmd.icon, control::ICON_MD).color(c(if selected == idx { doc_style::accent(s) } else { doc_style::muted(theme) })))
-                .child(label(s.tr(cmd.label), text::BASE, if selected == idx { weight::MEDIUM } else { weight::REGULAR }, if selected == idx { doc_style::accent(s) } else { doc_style::ink(theme) }).grow(1.))
+                .child(ico(cmd.icon, control::ICON_MD).color(c(if selected == idx {
+                    crate::ui::accent(s)
+                } else {
+                    doc_style::muted(theme)
+                })))
+                .child(
+                    label(
+                        s.tr(cmd.label),
+                        text::BASE,
+                        if selected == idx { weight::MEDIUM } else { weight::REGULAR },
+                        if selected == idx { crate::ui::accent(s) } else { doc_style::ink(theme) },
+                    )
+                    .grow(1.),
+                )
                 .child(label(cmd.hint, text::XS, weight::REGULAR, doc_style::subtle(theme))),
         );
     }

@@ -49,6 +49,9 @@ pub fn navigation_width(s: &State, w: f32) -> f32 {
 pub fn visible_navigation_width(s: &State, w: f32) -> f32 {
     if s.sidebar_collapsed { 0. } else { navigation_width(s, w) }
 }
+pub fn primary_editor_width(s: &State, w: f32) -> f32 {
+    crate::split::active_pane_width(s, w - visible_navigation_width(s, w))
+}
 fn save(s: &mut State) {
     let json = serde_json::to_string(&s.pane_widths).expect("finite pane widths");
     if let Err(err) = s.store.set_preference("pane_widths_light", &json) {
@@ -169,33 +172,111 @@ pub fn workspace_shell(s: &State, editor: El, w: f32, h: f32, boundary: Boundary
         .child(crate::ui::sidebar_paper(s, full, h))
         .child(strip);
     if s.sidebar_collapsed { navigation = navigation.inert().a11y_hidden(); }
+    let area_w = w - visible;
+    let (left_w, right_w) = crate::split::split_widths(s, area_w);
+    let split_active = right_w > 0.;
+    let active_on_right = split_active
+        && s.split.as_ref().is_some_and(|sp| sp.active == crate::split::SplitSide::Right);
+    let active_w = if active_on_right { right_w } else { left_w };
+    let inactive_w = if active_on_right { left_w } else { right_w };
+    let nominal_split_w = (area_w * s.split.as_ref().map_or(crate::split::DEFAULT_SPLIT_RATIO, |sp| sp.ratio))
+        .round()
+        .max(280.);
+
+    // Keep both panes inside one continuous `row()` sharing the exact same `spring`,
+    // just like Echo's sidebar: as one pane shrinks, the companion viewport expands
+    // pixel-for-pixel beside it with zero gap at every frame.
+    let active_col = rune::col()
+        .key("editor-column")
+        .size(active_w, h)
+        .motion(spring)
+        .child({
+            // Only content is inset. The window clips the outer corners of the sheet.
+            let top = crate::ui::editor_content_top(s);
+            let mut surface = el().key("editor-surface").size(active_w, h)
+                .fill(c(crate::ui::page_surface(s))).clip_rounded(0.)
+                .motion(spring);
+            let overlay = !s.sidebar_collapsed && s.window_chrome.get().trailing == 0.;
+            let header = if overlay { 36. } else { 0. };
+            let viewport_top = top + header;
+            let content = crate::navigation::switch_surface(
+                format!("page-content-{}", s.current), editor.hold_landing_width(),
+            ).absolute(0., -header).h(h - top);
+            surface = surface.child(el().key("editor-viewport")
+                .absolute(0., viewport_top).size(active_w, h - viewport_top)
+                .clip_fade(0., if overlay { 10. } else { 0. }, 0., 0.)
+                .motion(spring)
+                .child(content));
+            if overlay {
+                surface = surface.child(el().key("editor-top-bar")
+                    .absolute(0., 0.).size(active_w, viewport_top).window_drag());
+            }
+            surface
+        })
+        .hold_landing_width();
+
+    let mut split_viewport = el()
+        .key("split-viewport")
+        .size(inactive_w, h)
+        .fill(c(crate::ui::page_surface(s)))
+        .clip_rounded(0.)
+        .motion(spring);
+    if split_active {
+        let pane_w = inactive_w.max(1.);
+        split_viewport = split_viewport.child(
+            crate::split::render_inactive_pane(s, pane_w, h)
+                .size(pane_w, h)
+                .hold_landing_width(),
+        );
+    } else {
+        // Keep an inert zero-width slot mounted so opening/closing glides smoothly from 0 <-> width.
+        let _ = nominal_split_w;
+        split_viewport = split_viewport.inert().a11y_hidden();
+    }
+
+    let mut panes_row = rune::row()
+        .key("workspace-panes")
+        .size(area_w, h)
+        .motion(spring);
+    if active_on_right {
+        panes_row = panes_row.child(split_viewport).child(active_col);
+    } else {
+        panes_row = panes_row.child(active_col).child(split_viewport);
+    }
+
+    // Keep the split divider mounted at `x = left_w` (which equals `area_w` when closed)
+    // on the exact same spring, so the 1px seam rides locked between both panes at every frame.
+    let divider_el = if split_active {
+        crate::split::split_divider(s, left_w, h, area_w).motion(spring)
+    } else {
+        el().key("split-view-divider")
+            .absolute(area_w - 4., 0.)
+            .size(8., h)
+            .opacity(0.)
+            .motion(spring)
+            .inert()
+            .a11y_hidden()
+    };
+    let mut workspace_area = el()
+        .key("workspace-area")
+        .size(area_w, h)
+        .fill(c(crate::ui::page_surface(s)))
+        .clip_rounded(0.)
+        .motion(spring)
+        .child(panes_row)
+        .child(divider_el);
+
+    let toolbar = if split_active {
+        crate::split::render_unified_toolbar(s, left_w, right_w)
+    } else {
+        crate::ui::editor_toolbar(s, area_w)
+    };
+    workspace_area = workspace_area.child(toolbar);
+
     let mut shell = rune::row().key("app").size(w, h).absolute(0., 0.)
         .motion(spring)
         .child(navigation)
-        .child(rune::col().key("editor-column").size(w - visible, h)
-            .child({
-                // Only content is inset. The window clips the outer corners of the sheet.
-                let top = crate::ui::editor_content_top(s);
-                let mut surface = el().key("editor-surface").size(w - visible, h)
-                    .fill(c(crate::ui::page_surface(s))).clip_rounded(0.);
-                let overlay = !s.sidebar_collapsed && s.window_chrome.get().trailing == 0.;
-                let header = if overlay { 36. } else { 0. };
-                let viewport_top = top + header;
-                let content = crate::navigation::switch_surface(
-                    format!("page-content-{}", s.current), editor.hold_landing_width(),
-                ).absolute(0., -header).h(h - top);
-                surface = surface.child(el().key("editor-viewport")
-                    .absolute(0., viewport_top).size(w - visible, h - viewport_top)
-                    .clip_fade(0., if overlay { 10. } else { 0. }, 0., 0.)
-                    .child(content));
-                if overlay {
-                    surface = surface.child(el().key("editor-top-bar")
-                        .absolute(0., 0.).size(w - visible, viewport_top).window_drag());
-                }
-                surface
-            })
-            .child(crate::ui::editor_toolbar(s, w - visible))
-            .hold_landing_width());
+        .child(workspace_area);
     if !s.sidebar_collapsed {
         shell = shell.child(divider(s, boundary, full, h, w).transition(rune::Transition::none()));
     }

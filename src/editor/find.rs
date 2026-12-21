@@ -1,7 +1,6 @@
 //! In-document find & replace bar, plus jump-to-match from global search.
 use crate::{
     doc_core::{DocBlock, DocCore, DocPos, DocSel, RichText, TITLE_ID},
-    doc_style,
     icons::{CHEVRON_DOWN, CHEVRON_RIGHT, CHEVRON_UP, SEARCH, ico},
     model::State,
     tokens::{radius, text, weight},
@@ -411,30 +410,31 @@ pub fn jump_from_global_search(s: &mut State, query: &str, tx: &mut Tx) {
 
 fn small_btn(s: &State, key: &str, title: &str, active: bool, child: El) -> El {
     let dark = s.theme().is_dark();
+    let ui_accent = crate::ui::accent(s);
     el().key(key)
         .size(26., 26.)
         .radius(radius::SM)
         .center()
         .fill(if active {
-            c(doc_style::soft(s))
+            c(crate::ui::accent_soft(s))
         } else {
             rune::Color::TRANSPARENT
         })
         .border(
             if active { 1. } else { 0. },
             if active {
-                c(doc_style::primary(s)).alpha(if dark { 0.55 } else { 0.45 })
+                c(ui_accent).alpha(if dark { 0.55 } else { 0.45 })
             } else {
                 rune::Color::TRANSPARENT
             },
         )
-        .hover(c(doc_style::soft(s)))
+        .hover(crate::ui::nav_hover(s))
         .cursor(Cursor::Pointer)
         .role("button")
         .focusable(true)
         .label(title)
         .help(title)
-        .focus_ring(2., 1., c(doc_style::accent(s)))
+        .focus_ring(2., 1., c(ui_accent))
         .child(child)
 }
 
@@ -472,8 +472,8 @@ fn text_action_btn(s: &State, key: &str, title: &str, enabled: bool) -> El {
         btn = btn
             .cursor(Cursor::Pointer)
             .focusable(true)
-            .hover(c(doc_style::soft(s)))
-            .focus_ring(2., 1., c(doc_style::accent(s)));
+            .hover(crate::ui::nav_hover(s))
+            .focus_ring(2., 1., c(crate::ui::accent(s)));
     }
     btn
 }
@@ -483,7 +483,7 @@ pub fn render_bar(s: &State, pane_w: f32) -> Option<El> {
     let dark = s.theme().is_dark();
     let ink = theme_ink(s.theme());
     let muted = theme_muted(s.theme());
-    let accent = doc_style::accent(s);
+    let accent = crate::ui::accent(s);
 
     let bar_w = (pane_w - 32.).clamp(300., 388.);
     let input_bg = if dark {

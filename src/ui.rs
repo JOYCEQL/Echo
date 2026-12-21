@@ -185,7 +185,7 @@ fn editor_breadcrumbs(s: &State, note: &crate::model::Note, width: f32) -> El {
             tx.animated();
         });
     let page = crumb("breadcrumb-page", title).shrink()
-        .children((document && width >= 180.).then(|| doc_style::file_icon(s)))
+        .children((document && width >= 180.).then(|| ico(&FILE_TEXT, 15.).color(c(muted)).inert()))
         .child(label(title, text::BASE, weight::MEDIUM, if document { doc_style::ink(s.theme()) } else { nav_label(s, false) }).shrink().truncate())
         .on_press_tx(|s: &mut State, tx| {
             let id = s.current.clone();
@@ -206,15 +206,17 @@ pub fn editor_toolbar(s: &State, width: f32) -> El {
     use crate::tokens::{control, radius};
     let muted = nav_muted(s);
     let caption = s.window_chrome.get();
-    let controls_width = width - caption.trailing;
+    let active_on_right = s.split.as_ref().is_some_and(|sp| sp.active == crate::split::SplitSide::Right);
+    let controls_width = if s.split.is_some() && !active_on_right { width } else { width - caption.trailing };
+    let show_collapsed_chrome = s.sidebar_collapsed && !active_on_right;
     let document = s.mode == WorkspaceMode::Document;
     let control_y = CHROME_CENTER_Y - control::ICON_BTN_MD / 2.;
     let mut bar = el().key("editor-toolbar").absolute(0., 0.).size(width, EDITOR_TOOLBAR_HEIGHT);
     if document {
         bar = bar.child(doc_style::toolbar_rule(s, width).absolute(0., EDITOR_TOOLBAR_HEIGHT - 1.));
     }
-    if s.sidebar_collapsed || caption.trailing > 0. { bar = bar.window_drag(); }
-    if s.sidebar_collapsed {
+    if show_collapsed_chrome || caption.trailing > 0. { bar = bar.window_drag(); }
+    if show_collapsed_chrome {
         bar = bar
             .child(crate::navigation::sidebar_toggle(s).absolute(crate::platform::CHROME_LEADING, control_y))
             .child(crate::navigation::search_button(s).absolute(crate::platform::CHROME_LEADING + 36., control_y));
@@ -242,11 +244,21 @@ pub fn editor_toolbar(s: &State, width: f32) -> El {
         bar = bar.child(create.absolute(controls_width - 72., control_y));
     }
     if let Some(note) = s.note() {
-        let start = if s.sidebar_collapsed { crate::platform::CHROME_LEADING + 76. } else { 14. };
-        let available = controls_width - start - 128.;
+        let nav_start = if show_collapsed_chrome { crate::platform::CHROME_LEADING + 72. } else { 10. };
+        let show_nav = controls_width - nav_start - 172. >= 148.;
+        let start = if show_nav {
+            bar = bar.child(crate::split::nav_buttons(s).absolute(nav_start, 0.));
+            nav_start + 54.
+        } else if show_collapsed_chrome {
+            crate::platform::CHROME_LEADING + 76.
+        } else {
+            14.
+        };
+        let available = controls_width - start - 166.;
         if available >= 88. {
             bar = bar.child(editor_breadcrumbs(s, note, available).absolute(start, 0.));
         }
+        bar = bar.child(crate::split::split_toggle_button(s).absolute(controls_width - 148., control_y));
         let options = match s.mode {
             WorkspaceMode::Document => crate::doc_mode::document_options(s, note),
             WorkspaceMode::Whiteboard => crate::board::options(s),
@@ -255,10 +267,10 @@ pub fn editor_toolbar(s: &State, width: f32) -> El {
     }
     if s.document_save_failed || s.pending_document_save.is_some() || s.store.saving_document() {
         let status = s.tr(if s.document_save_failed { "保存失败" } else { "正在保存…" });
-        bar = bar.child(el().key("save-status").absolute(controls_width - 122., control_y)
+        bar = bar.child(el().key("save-status").absolute(controls_width - 166., control_y)
             .size(12., control::ICON_BTN_MD).center().label(status).help(status)
             .child(el().size(5., 5.).radius(2.5)
-                .fill(c(if s.document_save_failed { if nav_dark(s) { 0xffbdb8 } else { 0xa94740 } } else if document { doc_style::primary(s) } else { muted }))));
+                .fill(c(if s.document_save_failed { if nav_dark(s) { 0xffbdb8 } else { 0xa94740 } } else { muted }))));
     }
     bar
 }
@@ -492,8 +504,8 @@ pub(crate) fn workspace(s: &State, cx: &mut Cx<State>, w: f32, h: f32) -> El {
     if s.mode == WorkspaceMode::Document {
         return crate::doc_mode::view(s, cx, w, h);
     }
-    let nav_width = crate::panes::visible_navigation_width(s, w);
-    crate::panes::workspace_shell(s, crate::board::view(s, w - nav_width, h - editor_content_top(s)), w, h, crate::panes::Boundary::Notes)
+    let primary_w = crate::panes::primary_editor_width(s, w);
+    crate::panes::workspace_shell(s, crate::board::view(s, primary_w, h - editor_content_top(s)), w, h, crate::panes::Boundary::Notes)
 }
 
 pub(crate) fn rename_input(s: &State) -> El {

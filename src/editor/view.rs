@@ -219,6 +219,7 @@ pub struct DocSession {
     pub popover: Option<DocPopover>,
     pub copied_block: Option<(u64, Instant)>,
     pub outline_flash: Option<(u64, f64)>,
+    pub outline_hover: bool,
     pub editing_cell: Option<(u64, usize, usize, String)>,
     // Native blur callbacks finish after the active cell changes. Keep their editors alive.
     pub cell_inputs: HashMap<String, TextEdit>,
@@ -256,6 +257,7 @@ impl Default for DocSession {
             popover: None,
             copied_block: None,
             outline_flash: None,
+            outline_hover: false,
             editing_cell: None,
             cell_inputs: HashMap::new(),
             cell_undo_started: false,
@@ -350,6 +352,7 @@ impl DocSession {
         self.slash = None;
         self.popover = None;
         self.outline_flash = None;
+        self.outline_hover = false;
         self.editing_cell = None;
         self.cell_undo_started = false;
         self.table_selection = None;
@@ -1657,18 +1660,13 @@ pub fn render_editor(
     min_left_gutter: f32,
     height: f32,
 ) -> El {
-    let left_min = 72. + min_left_gutter;
-    let available = (width - left_min - 72.).max(96.);
-    let doc_col_w = s
-        .editor
-        .active
-        .core
-        .doc
-        .page_width
-        .max_px()
-        .map_or(available, |max| available.min(max));
-    let left_pad = ((width - doc_col_w) * 0.5).round().max(left_min);
-    let right_pad = (width - doc_col_w - left_pad).max(72.);
+    let (doc_col_w, left_pad, right_pad) = doc_column_layout(
+        width,
+        s.editor.active.core.doc.page_width,
+        min_left_gutter,
+        s.split.is_some(),
+        leading_inset > 0.,
+    );
 
     let selection = Selection::for_view(&s.editor.active.core);
     let mut header = col()
@@ -4007,4 +4005,654 @@ fn render_popover(
             Some(menu)
         }
     }
+}
+
+/// Shared column geometry for both the active document editor and the inactive
+/// split-view document pane so switching focus never shifts margins or rewraps lines.
+pub(crate) fn doc_column_layout(
+    width: f32,
+    page_width: crate::doc_core::PageWidth,
+    min_left_gutter: f32,
+    split_active: bool,
+    has_pinned_outline: bool,
+) -> (f32, f32, f32) {
+    if !split_active {
+        let base = if has_pinned_outline && width < 680. {
+            (36. + (width - 400.).max(0.) * (36. / 280.)).clamp(36., 72.)
+        } else {
+            72.
+        };
+        let left_min = base + min_left_gutter;
+        let available = (width - left_min - base).max(96.);
+        let doc_col_w = page_width
+            .max_px()
+            .map_or(available, |max| available.min(max));
+        let left_pad = ((width - doc_col_w) * 0.5).round().max(left_min);
+        let right_pad = (width - doc_col_w - left_pad).max(base);
+        return (doc_col_w, left_pad, right_pad);
+    }
+    // In split view, keep comfortable symmetric margins across both panes:
+    // - without a pinned outline: 48–72 pt (clears the 14..42 pt outline tick toggle)
+    // - with a pinned outline beside the editor: 24–56 pt so the writing column stays roomy.
+    let base = if has_pinned_outline {
+        (24. + (width - 260.).max(0.) * (32. / 320.)).clamp(24., 56.)
+    } else {
+        (48. + (width - 360.).max(0.) * (24. / 320.)).clamp(48., 72.)
+    };
+    let left_min = base;
+    let available = (width - left_min - base).max(96.);
+    let doc_col_w = page_width
+        .max_px()
+        .map_or(available, |max| available.min(max));
+    let left_pad = ((width - doc_col_w) * 0.5).round().max(left_min);
+    let right_pad = (width - doc_col_w - left_pad).max(base);
+    (doc_col_w, left_pad, right_pad)
+}
+
+fn readonly_rich_el(
+    s: &State,
+    rich_text: &RichText,
+    style: TextStyle,
+    max_w: f32,
+    text_color: u32,
+    align: DocAlign,
+    placeholder: &str,
+    placeholder_color: u32,
+) -> El {
+    let rune_align = match align {
+        DocAlign::Center => Align::Center,
+        DocAlign::Right => Align::End,
+        DocAlign::Left => Align::Start,
+    };
+    if rich_text.is_empty() {
+        let content = if placeholder.is_empty() { " " } else { placeholder };
+        let color = if placeholder.is_empty() { text_color } else { placeholder_color };
+        return text(content)
+            .font(style)
+            .align(rune_align)
+            .w(max_w)
+            .wrap()
+            .color(c(color));
+    }
+
+    let base_size = style.size;
+    let spans = rich_text.to_rune_spans(base_size, s.theme(), doc_style::accent(s));
+    let inline_preview = crate::rich_render::inline_preview(s, rich_text, base_size, text_color, max_w)
+        .ok()
+        .flatten();
+    let (display_text, spans) = if let Some(preview) = &inline_preview {
+        let mapped = spans
+            .into_iter()
+            .filter_map(|mut sp| {
+                sp.start = preview.raw_to_display(sp.start as usize) as u32;
+                sp.end = preview.raw_to_display(sp.end as usize) as u32;
+                (sp.start < sp.end).then_some(sp)
+            })
+            .collect();
+        (preview.text.clone(), mapped)
+    } else {
+        (rich_text.text.clone(), spans)
+    };
+
+    let mut tel = rich(display_text, spans)
+        .font(style)
+        .align(rune_align)
+        .w(max_w)
+        .wrap()
+        .color(c(text_color));
+    if let Some(preview) = &inline_preview {
+        tel = tel.inline_images(&preview.images);
+    }
+    for (r, m) in rich_text.iter_spans() {
+        if m.strike {
+            let (rs, re) = if let Some(preview) = &inline_preview {
+                (preview.raw_to_display(r.start), preview.raw_to_display(r.end))
+            } else {
+                (r.start, r.end)
+            };
+            if rs < re {
+                tel = tel.strike(rs, re, None);
+            }
+        }
+    }
+    tel
+}
+
+fn render_readonly_code(s: &State, b: &DocBlock, lang: &str, wrap: bool, avail_w: f32) -> El {
+    let theme = s.theme();
+    let dark = theme.is_dark();
+    let ink_hex = doc_style::ink(theme);
+    let muted_hex = doc_style::muted(theme);
+    let accent_hex = doc_style::accent(s);
+    let colors = doc_style::colors(theme);
+    let rich_kind = crate::rich_render::language(lang);
+    let align_row = |child: El| match b.align {
+        DocAlign::Left => row().w(avail_w).child(child),
+        DocAlign::Center => row().w(avail_w).justify_center().child(child),
+        DocAlign::Right => row().w(avail_w).justify_end().child(child),
+    };
+
+    if rich_kind == Some(true) {
+        let inner_w = (avail_w - 24.).max(1.);
+        return match s.formulas.get(&b.text.text, ink_hex, 21., false) {
+            crate::rich_render::Preview::Ready(f) if f.image.error().is_none() => {
+                let formula_el = el().size(f.width, f.height).pixels(f.image.pixels());
+                if f.width <= inner_w {
+                    align_row(formula_el).min_h(54.).px(12.).py(14.).center_y()
+                } else {
+                    el().w(avail_w)
+                        .min_h(54.)
+                        .px(12.)
+                        .py(14.)
+                        .child(el().w(inner_w).scroll_x().child(formula_el))
+                }
+            }
+            crate::rich_render::Preview::Pending => align_row(label(
+                s.tr("正在排版…"),
+                crate::tokens::text::BASE,
+                crate::tokens::weight::REGULAR,
+                muted_hex,
+            ))
+            .min_h(54.)
+            .px(12.)
+            .py(14.)
+            .center_y(),
+            _ => el().w(avail_w).px(12.).py(10.).radius(6.).fill(c(colors.inset)).child(
+                text(&b.text.text)
+                    .font(doc_style::code_font())
+                    .color(c(muted_hex))
+                    .w((avail_w - 24.).max(1.))
+                    .wrap(),
+            ),
+        };
+    }
+
+    if rich_kind == Some(false) && b.text.text.len() <= crate::rich_render::MAX_SOURCE {
+        let mut style = rune_mermaid::DiagramStyle::neutral(dark).min_scale(0.);
+        style.max_width = (avail_w - 16.).max(1.);
+        style.text = c(ink_hex);
+        style.muted = c(muted_hex);
+        style.surface = c(crate::ui::page_surface(s));
+        style.surface_border = rune::Color::TRANSPARENT;
+        style.font = font(crate::tokens::text::BASE, crate::tokens::weight::REGULAR).lh(19.);
+        if let Some(diagram) = rune_mermaid::render(&b.text.text, &style) {
+            return align_row(diagram).px(8.).py(10.);
+        }
+    }
+
+    let code_style = doc_style::code_font();
+    let code_line = code_style.line_height;
+    let source = &b.text.text;
+    let spans = doc_style::syntax(theme).spans(&rune_kit::syntax::highlight(Some(lang), source), 0);
+    let line_count = source.bytes().filter(|&ch| ch == b'\n').count() + 1;
+    let gutter_w = rune::text::measure(&line_count.to_string(), &[], code_style, None)
+        .0
+        .max(31.);
+    let viewport_w = (avail_w - 2. - 8. - gutter_w - 20. - 16.).max(1.);
+    let layout = rune::text::doc_text::measure_lines(
+        source,
+        &spans,
+        code_style,
+        wrap.then_some(viewport_w),
+        Align::Start,
+    );
+    let code_w = if wrap {
+        viewport_w
+    } else {
+        viewport_w.max(layout.width + 2.)
+    };
+    let code_h = layout.height.max(code_line);
+    let mut gutter = el().size(gutter_w, code_h);
+    let mut number = 1;
+    for line in &layout.lines {
+        if line.start == 0 || source.as_bytes().get(line.start - 1) == Some(&b'\n') {
+            gutter = gutter.child(
+                text(number.to_string())
+                    .font(code_style)
+                    .color(c(theme.choose(0x8e95a3, 0x767a84)))
+                    .align(Align::End)
+                    .size(gutter_w, code_line)
+                    .absolute(0., line.top),
+            );
+            number += 1;
+        }
+    }
+    let mut code_el = rich(source.clone(), spans)
+        .font(code_style)
+        .color(c(ink_hex))
+        .w(code_w);
+    if wrap {
+        code_el = code_el.wrap();
+    }
+    let header = row()
+        .w_full()
+        .h(32.)
+        .px(12.)
+        .center_y()
+        .fill(c(colors.inset))
+        .border_sides([0., 0., 1., 0.], c(colors.border).alpha(0.72))
+        .child(label(
+            if lang.is_empty() { "Plain Text" } else { lang },
+            crate::tokens::text::SM,
+            crate::tokens::weight::MEDIUM,
+            theme.choose(0x525864, 0xb3b6bf),
+        ));
+    let _ = accent_hex;
+    col()
+        .w(avail_w)
+        .padding(1.)
+        .radius(6.)
+        .border(1., c(colors.border))
+        .fill(c(colors.inset))
+        .clip_rounded(6.)
+        .child(header)
+        .child(
+            row()
+                .w_full()
+                .pt(8.)
+                .pb(18.)
+                .pl(8.)
+                .pr(16.)
+                .gap(20.)
+                .child(gutter)
+                .child(el().size(viewport_w, code_h).scroll_x().child(code_el)),
+        )
+}
+
+fn render_readonly_image(
+    s: &State,
+    src: &str,
+    width: Option<f32>,
+    caption: &str,
+    avail_w: f32,
+    align: DocAlign,
+) -> El {
+    let handle = s.note_image(src, avail_w);
+    let image = handle.as_ref().and_then(|img| Some((img, img.source_size()?)));
+    let w = width
+        .or_else(|| image.map(|(_, [iw, _])| iw as f32))
+        .unwrap_or(avail_w)
+        .clamp(1., avail_w);
+    let radius = 5.;
+    let mut figure = col().w(w).gap(4.);
+    let card = if let Some((img, [iw, ih])) = image {
+        let h = w * (ih as f32 / iw as f32);
+        el().size(w, h)
+            .radius(radius)
+            .clip_rounded(radius)
+            .pixels(img.pixels())
+    } else {
+        let mut ph = row();
+        if let Some(img) = &handle {
+            ph = ph.pixels(img.pixels());
+        }
+        ph.w(w)
+            .h(110.)
+            .center()
+            .gap(8.)
+            .radius(8.)
+            .fill(c(doc_style::colors(s.theme()).inset))
+            .child(ico(&IMAGE, crate::tokens::control::ICON_LG).color(c(doc_style::ink(s.theme()))))
+            .child(label(
+                if src.is_empty() { s.tr("图片缺失") } else { src },
+                crate::tokens::text::BASE,
+                crate::tokens::weight::REGULAR,
+                doc_style::ink(s.theme()),
+            ))
+    };
+    figure = figure.child(card);
+    if !caption.is_empty() {
+        let ink = s.theme().choose(0x8f959e, 0x9297a3);
+        figure = figure.child(
+            label(caption, crate::tokens::text::SM, crate::tokens::weight::REGULAR, ink)
+                .w(w)
+                .wrap(),
+        );
+    }
+    match align {
+        DocAlign::Left => row().w(avail_w).child(figure),
+        DocAlign::Center => row().w(avail_w).justify_center().child(figure),
+        DocAlign::Right => row().w(avail_w).justify_end().child(figure),
+    }
+}
+
+fn render_readonly_table(s: &State, t: &crate::table_data::TableData, width: f32) -> El {
+    let palette = doc_style::colors(s.theme());
+    let ink = doc_style::ink(s.theme());
+    let cols = t.cols().max(1);
+    let weights: Vec<f32> = (0..cols)
+        .map(|i| t.widths.get(i).copied().unwrap_or(1.).max(0.01))
+        .collect();
+    let total_w: f32 = weights.iter().sum();
+    let min_col = 72_f32.min((width - 2.) / cols as f32).max(40.);
+    let widths: Vec<f32> = weights
+        .iter()
+        .map(|v| ((width - 2.) * v / total_w).max(min_col))
+        .collect();
+    let total: f32 = widths.iter().sum();
+    let mut grid = col().w(total).border(1., c(palette.border));
+    for (r, values) in t.rows.iter().enumerate() {
+        let style = doc_style::table_font(r == 0);
+        let mut line = row().w(total);
+        for (ci, value) in values.iter().enumerate() {
+            let align = match t.align.get(ci) {
+                Some(1) => Align::Center,
+                Some(2) => Align::End,
+                _ => Align::Start,
+            };
+            let cell_w = widths.get(ci).copied().unwrap_or(min_col);
+            let cell = col()
+                .w(cell_w)
+                .min_h(42.)
+                .px(12.)
+                .py(9.)
+                .fill(c(if r == 0 { palette.inset } else { palette.page }))
+                .border_sides(
+                    [if r == 0 { 1. } else { 0. }, 1., 1., if ci == 0 { 1. } else { 0. }],
+                    c(palette.border),
+                )
+                .child(
+                    text(if value.is_empty() { " " } else { value.as_str() })
+                        .font(style)
+                        .align(align)
+                        .color(c(ink))
+                        .w((cell_w - 24.).max(1.))
+                        .wrap(),
+                );
+            line = line.child(cell);
+        }
+        grid = grid.child(line);
+    }
+    el().w(width).scroll_x().child(grid)
+}
+
+fn render_readonly_block_body(
+    s: &State,
+    b: &DocBlock,
+    list: ListMetrics,
+    depth: usize,
+    avail_w: f32,
+) -> El {
+    let body_font = s.body_style();
+    let body_line = style_lh(&body_font);
+    let ink = doc_style::ink(s.theme());
+    let muted = s.theme().choose(0xc5c9d0, 0x9297a3);
+    match &b.kind {
+        DocBlockKind::Text => {
+            let el_box = readonly_rich_el(s, &b.text, body_font, avail_w, ink, b.align, "", muted);
+            align_wrap(el_box, avail_w, b.align)
+        }
+        DocBlockKind::Heading { level } => {
+            let (sz, lh, wt) = s.heading_style(*level);
+            readonly_rich_el(
+                s,
+                &b.text,
+                font(sz, wt).lh(lh).tracking(-0.02 * sz),
+                avail_w,
+                ink,
+                b.align,
+                "",
+                muted,
+            )
+        }
+        DocBlockKind::Bullet => {
+            let dot = el();
+            let (dot, size) = match depth % 3 {
+                0 => (dot.size(5.5, 5.5).radius(2.75).fill(c(doc_style::accent(s))), 5.5),
+                1 => (dot.size(5.5, 5.5).radius(2.75).border(1., c(doc_style::accent(s))), 5.5),
+                _ => (dot.size(5., 5.).fill(c(doc_style::accent(s))), 5.),
+            };
+            let marker = el()
+                .size(LIST_MARKER, body_line)
+                .child(dot.absolute(4., (body_line - size) * 0.5));
+            let txt_w = (avail_w - LIST_MARKER).max(1.);
+            let tel = readonly_rich_el(s, &b.text, body_font, txt_w, ink, b.align, "", muted);
+            row().w(avail_w).min_h(body_line).child(marker).child(tel)
+        }
+        DocBlockKind::Ordered { .. } => {
+            let number = ordered_label(list.number, depth);
+            let width = (rune::text::measure(&number, &[], body_font, None).0 + 4.).max(18.) + 6.;
+            let marker = el().size(width, body_line).child(
+                text(number)
+                    .font(body_font)
+                    .color(c(doc_style::accent(s)))
+                    .w(width - 6.)
+                    .h(body_line)
+                    .px(2.),
+            );
+            let txt_w = (avail_w - width).max(1.);
+            let tel = readonly_rich_el(s, &b.text, body_font, txt_w, ink, b.align, "", muted);
+            row().w(avail_w).min_h(body_line).child(marker).child(tel)
+        }
+        DocBlockKind::Todo { done } => {
+            let done = *done;
+            let mut kit = doc_style::kit(s);
+            kit.radius.sm = 3.;
+            kit.c.border_weak = doc_style::checkbox_border(s.theme());
+            kit.c.std_border = c(doc_style::primary(s));
+            kit.c.surface_weak = c(doc_style::primary(s));
+            kit.c.surface_hover = c(doc_style::soft(s));
+            kit.c.std_icon = rune::Color::WHITE;
+            kit.motion.control = rune::Spring::NONE;
+            let box_el = el().size(LIST_MARKER, body_line).child(
+                rune_kit::Checkbox::new(done)
+                    .build(&kit)
+                    .absolute(0., (body_line - 16.) * 0.5)
+                    .size(16., 16.)
+                    .inert()
+                    .a11y_hidden(),
+            );
+            let txt_w = (avail_w - LIST_MARKER).max(1.);
+            let tel = readonly_rich_el(s, &b.text, body_font, txt_w, ink, b.align, "", muted);
+            row().w(avail_w).min_h(body_line).child(box_el).child(tel)
+        }
+        DocBlockKind::Quote => {
+            let inset = 14.;
+            let inner_w = (avail_w - inset).max(1.);
+            let mut inner_col = col().w(inner_w);
+            for c_el in render_readonly_block_list(s, &b.children, 0, inner_w) {
+                inner_col = inner_col.child(c_el);
+            }
+            let bar = doc_style::quote_rule(s.theme());
+            row()
+                .w(avail_w)
+                .py(2.)
+                .gap(11.)
+                .child(el().w(3.).radius(1.5).fill(bar).h_full())
+                .child(inner_col)
+        }
+        DocBlockKind::Callout { emoji, palette } => {
+            let (bg_hex, border_hex) = callout_palette_colors(palette, s.theme());
+            let (pad_x, pad_y, gap) = (17., 17., 12.);
+            let inner_w = (avail_w - 2. * pad_x - 24. - gap).max(1.);
+            let mut inner_col = col().w(inner_w);
+            for c_el in render_readonly_block_list(s, &b.children, 0, inner_w) {
+                inner_col = inner_col.child(c_el);
+            }
+            let emoji_el = el().size(24., 26.).center().child(
+                text(emoji.clone())
+                    .font(font(18., 400.).lh(22.))
+                    .color(c(ink)),
+            );
+            row()
+                .w(avail_w)
+                .px(pad_x)
+                .py(pad_y)
+                .gap(gap)
+                .radius(6.)
+                .fill(c(bg_hex))
+                .border(1., c(border_hex))
+                .child(emoji_el)
+                .child(inner_col)
+        }
+        DocBlockKind::Code { lang, wrap } => render_readonly_code(s, b, lang, *wrap, avail_w),
+        DocBlockKind::Divider => row().w(avail_w).h(22.).center_y().child(
+            el().w_full()
+                .h(1.)
+                .fill(c(doc_style::colors(s.theme()).border)),
+        ),
+        DocBlockKind::Image { src, width, caption } => {
+            render_readonly_image(s, src, *width, caption, avail_w, b.align)
+        }
+        DocBlockKind::Table(table) => render_readonly_table(s, table, avail_w),
+    }
+}
+
+fn render_readonly_block_list(s: &State, list: &[DocBlock], depth: usize, doc_col_w: f32) -> Vec<El> {
+    let mut out = Vec::new();
+    let mut hide_below: Option<u8> = None;
+    let mut metrics = list_metrics(list);
+    let mut previous_bottom: Option<f32> = None;
+
+    for (idx, b) in list.iter().enumerate() {
+        if let Some(lvl) = hide_below {
+            match b.kind {
+                DocBlockKind::Heading { level } if level <= lvl => hide_below = None,
+                _ => continue,
+            }
+        }
+        let (top, bottom) = margins_for(&b.kind);
+        metrics[idx].gap = previous_bottom.map_or(if depth > 0 { 8. } else { 0. }, |prev| prev.max(top));
+        previous_bottom = Some(bottom);
+
+        let indent = ((depth.min(6) as f32) * BLOCK_INDENT).min((doc_col_w - 96.).max(0.));
+        let avail_w = (doc_col_w - indent).max(1.);
+        let body = render_readonly_block_body(s, b, metrics[idx], depth, avail_w);
+        out.push(col().w(doc_col_w).pl(indent).pt(metrics[idx].gap).child(body));
+
+        if let DocBlockKind::Heading { level } = b.kind
+            && b.folded
+        {
+            hide_below = Some(level);
+        } else if !b.kind.is_container() && !b.children.is_empty() {
+            out.extend(render_readonly_block_list(s, &b.children, depth + 1, doc_col_w));
+        }
+    }
+    out
+}
+
+/// Native read-only document renderer for the inactive split pane.
+/// Uses the exact same typography, line heights, block margins, rich-text spans,
+/// formulas, tables, callouts, and column metrics as `render_editor`, so both sides
+/// look identical and clicking to focus never shifts layout or font sizes.
+pub fn render_readonly_document(
+    s: &State,
+    note: &Note,
+    doc: &DocDocument,
+    width: f32,
+    height: f32,
+    scroll_y: std::rc::Rc<std::cell::Cell<f32>>,
+) -> El {
+    let theme = s.theme();
+    let (doc_col_w, left_pad, right_pad) = doc_column_layout(width, doc.page_width, 0., true, false);
+    let headings = doc.headings();
+
+    let title_style = font(30., 600.).lh(46.);
+    let title_placeholder_color = theme.choose(0xbbbfc4, 0x9297a3);
+    let title_el = el()
+        .key("split-doc-title")
+        .w(doc_col_w)
+        .pb(8.)
+        .child(readonly_rich_el(
+            s,
+            &doc.title,
+            title_style,
+            doc_col_w,
+            doc_style::ink(theme),
+            DocAlign::Left,
+            s.tr("请输入标题"),
+            title_placeholder_color,
+        ));
+
+    let mut header = col()
+        .w(doc_col_w)
+        .pt(doc_style::PAGE_TOP_INSET)
+        .child(title_el);
+
+    let subdocs: Vec<&Note> = crate::page_tree::children_of(s, &note.notebook, Some(&note.id));
+    if !subdocs.is_empty() {
+        let mut chips = row().w_full().gap(6.).pt(6.).pb(8.).center_y();
+        for child in subdocs.into_iter().take(6) {
+            chips = chips.child(
+                row()
+                    .h(crate::tokens::control::BTN_SM_H)
+                    .px(crate::tokens::control::BTN_SM_PX)
+                    .gap(crate::tokens::control::BTN_SM_GAP)
+                    .radius(crate::tokens::radius::SM)
+                    .center_y()
+                    .fill(c(doc_style::soft(s)))
+                    .child(crate::notebook_icons::page_icon(
+                        child.format,
+                        crate::tokens::control::BTN_SM_ICON,
+                        doc_style::accent(s),
+                    ))
+                    .child(
+                        label(
+                            &child.title,
+                            crate::tokens::text::SM,
+                            crate::tokens::weight::MEDIUM,
+                            doc_style::accent(s),
+                        )
+                        .truncate(),
+                    ),
+            );
+        }
+        header = header.child(chips);
+    }
+
+    let mut page_col = col()
+        .key("split-doc-column")
+        .w(width)
+        .pl(left_pad)
+        .pr(right_pad)
+        .child(header);
+    for row_el in render_readonly_block_list(s, &doc.blocks, 0, doc_col_w) {
+        page_col = page_col.child(row_el);
+    }
+    page_col = page_col.child(el().h(220.));
+
+    let scroller = el()
+        .key("split-doc-scroll")
+        .size(width, height)
+        .cursor(Cursor::Text)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .on_scroll_offset(move |pos| scroll_y.set(pos.offset[1]))
+        .on_press_tx(|s: &mut State, tx| {
+            // Clicking anywhere in the inactive document immediately activates full native editing in place!
+            s.focus_inactive_split_pane(tx);
+        })
+        .child(page_col)
+        .scroll_bar_styled(crate::ui::editor_scrollbar(theme));
+
+    let mut body = el()
+        .key("split-doc-body")
+        .size(width, height)
+        .clip_rounded(0.)
+        .child(scroller);
+    if !headings.is_empty() {
+        // Mirror the exact same subtle Notion/Feishu right-edge outline ticks on the inactive pane,
+        // aligned with the document title baseline just like the active pane.
+        let max_h = (height - doc_style::PAGE_TOP_INSET - 28.).max(120.);
+        let ticks_count = headings.len().min(14);
+        let ticks_h = ((ticks_count as f32 * 10. - 8.).max(16.) + 20.).min(max_h);
+        let dock_top = doc_style::PAGE_TOP_INSET + 6.;
+        let toggle = crate::doc_mode::outline_ticks_toggle(
+            s,
+            "split-outline-toggle",
+            &headings,
+            None,
+            false,
+            ticks_h,
+        )
+        .absolute((width - 16. - 32.).max(8.), dock_top)
+        .on_press_tx(|s: &mut State, tx| {
+            s.focus_inactive_split_pane(tx);
+            s.editor.active.outline_hover = true;
+            tx.animated();
+        });
+        body = body.child(toggle);
+    }
+    body
 }

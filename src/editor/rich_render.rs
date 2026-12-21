@@ -339,7 +339,6 @@ pub fn block_preview(
     let ink_hex = doc_style::ink(theme);
     let muted_hex = doc_style::muted(theme);
     let accent_hex = doc_style::accent(s);
-    let accent_soft_hex = doc_style::soft(s);
     let copied = s
         .editor
         .active
@@ -374,12 +373,12 @@ pub fn block_preview(
                 .help(s.tr(title))
                 .cursor(Cursor::Pointer)
                 .fill(if active {
-                    c(accent_soft_hex)
+                    c(crate::ui::accent_soft(s))
                 } else {
                     rune::Color::TRANSPARENT
                 })
                 .hover(if active {
-                    c(accent_soft_hex)
+                    c(crate::ui::accent_soft(s))
                 } else {
                     c(ink_hex).alpha(0.06)
                 })
@@ -389,7 +388,11 @@ pub fn block_preview(
                     crate::doc_editor::sync_to_state(s);
                     tx.instant();
                 })
-                .child(ico(icon, crate::tokens::control::ICON_SM).color(c(if active { accent_hex } else { muted_hex }))),
+                .child(ico(icon, crate::tokens::control::ICON_SM).color(c(if active {
+                    crate::ui::accent(s)
+                } else {
+                    muted_hex
+                }))),
         );
     }
 
@@ -400,10 +403,18 @@ pub fn block_preview(
         .gap(crate::tokens::control::BAR_GAP)
         .padding(crate::tokens::control::BAR_PADDING)
         .radius(crate::tokens::radius::MD)
+        .continuous_corners()
         .center_y()
-        .fill(c(colors.raised).alpha(if dark { 0.96 } else { 0.98 }))
-        .border(1., c(colors.border))
-        .shadow(0., 2., c(0x1f2329).alpha(if dark { 0.28 } else { 0.08 }))
+        .fill(c(colors.raised))
+        .border(
+            1.,
+            if dark {
+                c(0xffffff).alpha(0.10)
+            } else {
+                c(0x1f2329).alpha(0.09)
+            },
+        )
+        .shadow(2., 8., c(0x000000).alpha(if dark { 0.22 } else { 0.05 }))
         .opacity(if show_actions { 1. } else { 0. })
         .instant_changes()
         .child(align_group)

@@ -5,7 +5,7 @@ use crate::model::{State, WorkspaceMode};
 use echo_board::{Kind::*, Tool::*, *};
 use rune::{Key, KeyEvent, Phase, TextEdit, Tx};
 pub use transfer::{copy_png, export};
-pub use view::{options, view};
+pub use view::{options, render_readonly_canvas, view};
 const TOOLS: [(Tool, &str, &str, &str); 16] = [
     (Hand, "平移", "Hand", "h"),
     (Select, "选择", "Select", "v"),

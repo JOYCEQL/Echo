@@ -108,14 +108,14 @@ fn button(s: &State, key: &str, title: &str, icon: &'static Icon, on: bool) -> E
         .help(title)
         .focusable(true)
         .fill(if on {
-            c(doc_style::soft(s))
+            c(crate::ui::accent_soft(s))
         } else {
             rune::Color::TRANSPARENT
         })
-        .hover(c(doc_style::soft(s)))
-        .press(c(doc_style::soft(s)))
+        .hover(crate::ui::nav_hover(s))
+        .press(c(crate::ui::accent_soft(s)))
         .child(ico(icon, control::ICON_MD).color(c(if on {
-            doc_style::accent(s)
+            crate::ui::accent(s)
         } else {
             doc_style::ink(s.theme())
         })))
@@ -153,7 +153,7 @@ pub fn toolbar(s: &State, position: [f32; 2]) -> El {
             .role("button")
             .label(s.tr("文本类型"))
             .focusable(true)
-            .hover(c(doc_style::soft(s)))
+            .hover(crate::ui::nav_hover(s))
             .child(label(name, text::BASE, weight::MEDIUM, doc_style::ink(s.theme())))
             .child(ico(&CHEVRON_DOWN, control::ICON_XS).color(c(doc_style::muted(s.theme()))))
             .on_press_tx(move |s: &mut State, tx| open(s, Menu::Type, tx)),
@@ -205,7 +205,7 @@ pub fn toolbar(s: &State, position: [f32; 2]) -> El {
                 .label(s.tr(title))
                 .help(s.tr(title))
                 .focusable(true)
-                .hover(c(doc_style::soft(s)))
+                .hover(crate::ui::nav_hover(s))
                 .child(
                     col()
                         .gap(0.)
@@ -442,7 +442,7 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                                 doc_style::colors(s.theme()).border
                             }),
                         )
-                        .hover(c(doc_style::soft(s)))
+                        .hover(crate::ui::nav_hover(s))
                         .on_press_tx(move |s: &mut State, tx| {
                             color(s, name, background);
                             close(s, tx);
@@ -531,7 +531,7 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                     .border(
                         1.,
                         c(if edit.focused {
-                            doc_style::accent(s)
+                            crate::ui::accent(s)
                         } else {
                             doc_style::colors(s.theme()).border
                         }),
@@ -545,7 +545,7 @@ pub fn popover(s: &State, menu: Menu, position: [f32; 2]) -> El {
                                 c(doc_style::muted(s.theme())),
                             )
                             .color(c(doc_style::ink(s.theme())))
-                            .caret(c(doc_style::accent(s)), c(doc_style::soft(s)))
+                            .caret(c(crate::ui::accent(s)), c(crate::ui::accent_soft(s)))
                             .single_line()
                             .w_full()
                             .h(20.)

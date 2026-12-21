@@ -774,3 +774,56 @@ pub fn view(s: &State, w: f32, h: f32) -> El {
     }
     root
 }
+
+/// Render a lightweight read-only vector whiteboard canvas for split-view comparison,
+/// reusing the exact same vector drawing primitives and theme inks as the main canvas.
+pub fn render_readonly_canvas(s: &State, scene: &Scene, camera: Camera, w: f32, h: f32) -> El {
+    let mut surface = el()
+        .key("split-board-canvas")
+        .absolute(0., 0.)
+        .size(w, h)
+        .clip_rounded(0.);
+    let mut step = 24. * camera.zoom;
+    while step < 17. {
+        step *= 2.;
+    }
+    while step > 36. {
+        step /= 2.;
+    }
+    let [x0, y0] = camera.pan.map(|v| v.rem_euclid(step));
+    let grid = rune::memo(
+        "split-board-grid",
+        ([w, h, step, x0, y0].map(f32::to_bits), s.theme().is_dark()),
+        || {
+            let mut grid = Shape::new();
+            let dot = ink(s, 0).alpha(if s.theme().is_dark() { 0.14 } else { 0.105 });
+            let mut y = y0;
+            while y < h {
+                let mut x = x0;
+                while x < w {
+                    grid = grid.stroke(vec![[x, y], [x + 0.25, y]], 1.4, dot);
+                    x += step;
+                }
+                y += step;
+            }
+            el().absolute(0., 0.).size(w, h).shape(grid).inert()
+        },
+    );
+    surface = surface.child(grid);
+    for (i, item) in scene.items.iter().enumerate() {
+        let [l, t, r, b] = item.extent();
+        let [x, y] = camera.screen([l, t]);
+        let [x2, y2] = camera.screen([r, b]);
+        if x < w + 24. && y < h + 24. && x2 >= -24. && y2 >= -24. {
+            let layer = element(s, item, i, camera.zoom);
+            let [x, y] = if item.angle == 0. {
+                [x, y]
+            } else {
+                let [l, t, _, _] = item.bounds();
+                camera.screen([l, t])
+            };
+            surface = surface.child(layer.absolute(x, y));
+        }
+    }
+    surface
+}

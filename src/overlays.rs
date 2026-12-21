@@ -16,40 +16,26 @@ pub fn transition(distance: f32) -> Transition {
     fade_transition().combined(Transition::offset(0., distance))
 }
 
-/// A single moving surface. Content updates stay immediate, including filtering and typing.
+/// A single moving surface for command palettes and top banners.
+/// Clean solid raised fill, hairline border, and a single restrained shadow—no heavy multi-layer haze.
 pub fn surface(s: &State, content: El, radius: f32) -> El {
     let dark = s.theme().is_dark();
+    let border = if dark {
+        c(0xffffff).alpha(0.10)
+    } else {
+        c(0x1f2329).alpha(0.09)
+    };
     content
         .radius(radius)
         .continuous_corners()
         .fill(c(editor_colors(s.theme()).raised))
-        .border_gradient(
-            0.85,
-            c(theme_ink(s.theme())).alpha(if dark { 0.17 } else { 0.08 }),
-            c(theme_ink(s.theme())).alpha(if dark { 0.09 } else { 0.13 }),
-        )
+        .border(1., border)
         .box_shadow(Shadow {
             x: 0.,
-            y: 1.,
-            blur: 2.,
-            spread: 0.,
-            color: c(0x000000).alpha(if dark { 0.34 } else { 0.055 }),
-            inset: false,
-        })
-        .box_shadow(Shadow {
-            x: 0.,
-            y: 8.,
-            blur: 20.,
-            spread: -3.,
-            color: c(0x000000).alpha(if dark { 0.36 } else { 0.095 }),
-            inset: false,
-        })
-        .box_shadow(Shadow {
-            x: 0.,
-            y: 18.,
-            blur: 40.,
-            spread: -6.,
-            color: c(0x000000).alpha(if dark { 0.42 } else { 0.11 }),
+            y: 4.,
+            blur: 14.,
+            spread: -2.,
+            color: c(0x000000).alpha(if dark { 0.28 } else { 0.07 }),
             inset: false,
         })
         .motion(Spring::NONE)
@@ -57,86 +43,31 @@ pub fn surface(s: &State, content: El, radius: f32) -> El {
         .transition(transition(6.))
 }
 
+/// Unified surface for all lightweight popovers, dropdown menus, inspectors, and floating toolbars.
+/// Uses a crisp hairline border and minimal grounded elevation instead of heavy floating shadows.
 pub fn popover_surface(s: &State, content: El, radius: f32) -> El {
     let dark = s.theme().is_dark();
-    let base = content.radius(radius).continuous_corners();
-    let styled = if dark {
-        base.fill(c(0x28292d).alpha(0.86))
-            .gradient(c(0xffffff).alpha(0.065), c(0x000000).alpha(0.10))
-            .border_gradient(1.0, c(0xffffff).alpha(0.18), c(0xffffff).alpha(0.07))
-            .box_shadow(Shadow {
-                x: 0.,
-                y: 1.,
-                blur: 0.5,
-                spread: 0.,
-                color: c(0xffffff).alpha(0.10),
-                inset: true,
-            })
-            .box_shadow(Shadow {
-                x: 0.,
-                y: 1.,
-                blur: 3.,
-                spread: 0.,
-                color: c(0x000000).alpha(0.45),
-                inset: false,
-            })
-            .box_shadow(Shadow {
-                x: 0.,
-                y: 10.,
-                blur: 24.,
-                spread: -2.,
-                color: c(0x000000).alpha(0.48),
-                inset: false,
-            })
-            .box_shadow(Shadow {
-                x: 0.,
-                y: 24.,
-                blur: 52.,
-                spread: -6.,
-                color: c(0x000000).alpha(0.56),
-                inset: false,
-            })
+    let border = if dark {
+        c(0xffffff).alpha(0.10)
     } else {
-        base.fill(c(0xfdfdfe).alpha(0.88))
-            .gradient(c(0xffffff).alpha(0.55), c(0xf3f5f8).alpha(0.20))
-            .border_gradient(1.0, c(0x14171f).alpha(0.08), c(0x14171f).alpha(0.145))
-            .box_shadow(Shadow {
-                x: 0.,
-                y: 1.,
-                blur: 0.5,
-                spread: 0.,
-                color: c(0xffffff).alpha(0.95),
-                inset: true,
-            })
-            .box_shadow(Shadow {
-                x: 0.,
-                y: 1.,
-                blur: 2.,
-                spread: 0.,
-                color: c(0x0f1218).alpha(0.065),
-                inset: false,
-            })
-            .box_shadow(Shadow {
-                x: 0.,
-                y: 8.,
-                blur: 20.,
-                spread: -3.,
-                color: c(0x0f1218).alpha(0.115),
-                inset: false,
-            })
-            .box_shadow(Shadow {
-                x: 0.,
-                y: 22.,
-                blur: 48.,
-                spread: -6.,
-                color: c(0x0f1218).alpha(0.145),
-                inset: false,
-            })
+        c(0x1f2329).alpha(0.09)
     };
-    styled
+    content
+        .radius(radius)
+        .continuous_corners()
+        .fill(c(editor_colors(s.theme()).raised))
+        .border(1., border)
+        .box_shadow(Shadow {
+            x: 0.,
+            y: 2.,
+            blur: 8.,
+            spread: -1.,
+            color: c(0x000000).alpha(if dark { 0.22 } else { 0.05 }),
+            inset: false,
+        })
         .motion(Spring::NONE)
         .instant_changes()
-        .transition(transition(6.))
+        .transition(transition(4.))
 }
 
 pub fn menu_divider(s: &State) -> El {
@@ -248,11 +179,22 @@ pub const DIALOG_WIDTH: f32 = 460.;
 
 pub fn dialog_surface(s: &State, content: El) -> El {
     let dark = s.theme().is_dark();
-    content.radius(radius::DIALOG).fill(c(editor_colors(s.theme()).raised))
-        .border(1., c(theme_ink(s.theme())).alpha(if dark { 0.13 } else { 0.075 }))
-        .shadow(2., 5., c(0x101014).alpha(0.07))
-        .shadow(14., 42., c(0x101014).alpha(if dark { 0.36 } else { 0.15 }))
-        .motion(Spring::NONE).instant_changes().transition(transition(8.))
+    content
+        .radius(radius::DIALOG)
+        .continuous_corners()
+        .fill(c(editor_colors(s.theme()).raised))
+        .border(1., c(theme_ink(s.theme())).alpha(if dark { 0.12 } else { 0.085 }))
+        .box_shadow(Shadow {
+            x: 0.,
+            y: 6.,
+            blur: 20.,
+            spread: -2.,
+            color: c(0x000000).alpha(if dark { 0.32 } else { 0.09 }),
+            inset: false,
+        })
+        .motion(Spring::NONE)
+        .instant_changes()
+        .transition(transition(6.))
 }
 
 pub fn close_button(s: &State, key: &str, close: fn(&mut State, &mut Tx)) -> El {

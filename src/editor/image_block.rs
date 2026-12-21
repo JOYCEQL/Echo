@@ -68,15 +68,23 @@ fn resize(
 
 fn toolbar(s: &RenderState<'_>, id: u64, align: DocAlign) -> El {
     use crate::tokens::{control, radius};
-    let colors = doc_style::colors(s.theme());
-    let accent = c(doc_style::accent(s));
+    let dark = s.theme().is_dark();
+    let ui_accent = c(crate::ui::accent(s));
     let mut bar = row()
         .padding(control::BAR_PADDING)
         .gap(control::BAR_GAP)
         .radius(radius::MD)
-        .fill(c(colors.raised))
-        .border(1., c(colors.border))
-        .shadow(2., 6., c(0x141414).alpha(0.14));
+        .continuous_corners()
+        .fill(c(doc_style::colors(s.theme()).raised))
+        .border(
+            1.,
+            if dark {
+                c(0xffffff).alpha(0.10)
+            } else {
+                c(0x1f2329).alpha(0.09)
+            },
+        )
+        .shadow(2., 8., c(0x000000).alpha(if dark { 0.22 } else { 0.05 }));
     for (key, title, icon, target) in [
         ("left", "左对齐", &ALIGN_LEFT, DocAlign::Left),
         ("center", "居中对齐", &ALIGN_CENTER, DocAlign::Center),
@@ -93,14 +101,14 @@ fn toolbar(s: &RenderState<'_>, id: u64, align: DocAlign) -> El {
             .label(s.tr(title))
             .help(s.tr(title))
             .checked(active)
-            .hover(c(doc_style::soft(s)))
+            .hover(crate::ui::nav_hover(s))
             .child(ico(icon, control::ICON_SM).color(if active {
-                accent
+                ui_accent
             } else {
                 c(doc_style::ink(s.theme()))
             }));
         if active {
-            button = button.fill(accent.alpha(0.14));
+            button = button.fill(c(crate::ui::accent_soft(s)));
         }
         bar = bar.child(button.on_press_tx(move |s: &mut State, tx| {
             select(s, id, tx);

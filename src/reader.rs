@@ -297,8 +297,8 @@ impl Reader {
             .focusable(true)
             .cursor(Cursor::Pointer)
             .radius(radius::SM)
-            .hover(c(doc_style::soft(s)))
-            .focus_ring(2., 2., c(doc_style::accent(s)))
+            .hover(ui::nav_hover(s))
+            .focus_ring(2., 2., c(ui::accent(s)))
             .child(
                 ico(&CHEVRON_RIGHT, control::ICON_MD)
                     .rotate(angle)
@@ -319,6 +319,7 @@ impl Reader {
         let file = &self.files[self.index];
         let theme = s.theme();
         let ink = doc_style::ink(theme);
+        let chrome_accent = ui::accent(s);
         let accent = doc_style::accent(s);
         let colors = doc_style::colors(theme);
         let muted = doc_style::muted(theme);
@@ -339,19 +340,19 @@ impl Reader {
                     .center_y()
                     .gap(6.)
                     .radius(radius::SM)
-                    .hover(c(doc_style::soft(s)))
-                    .focus_ring(2., 2., c(doc_style::accent(s)))
+                    .hover(ui::nav_hover(s))
+                    .focus_ring(2., 2., c(chrome_accent))
                     .role("button")
                     .label(s.tr("返回笔记"))
                     .help(s.tr("返回笔记 · Esc"))
                     .focusable(true)
                     .cursor(Cursor::Pointer)
-                    .child(ico(&ARROW_LEFT, control::ICON_MD).color(c(accent)))
-                    .child(label(s.tr("返回笔记"), text::BASE, weight::MEDIUM, accent))
+                    .child(ico(&ARROW_LEFT, control::ICON_MD).color(c(ink)))
+                    .child(label(s.tr("返回笔记"), text::BASE, weight::MEDIUM, ink))
                     .on_press_tx(State::close_reader),
             )
             .child(el().size(1., 16.).fill(c(colors.border)).inert())
-            .child(doc_style::file_icon(s))
+            .child(ico(&crate::icons::FILE_TEXT, 15.).color(c(muted)).inert())
             .child(
                 label(&file.name, text::BASE, weight::MEDIUM, ink)
                     .key("reader-filename")
@@ -364,8 +365,8 @@ impl Reader {
                     .px(7.)
                     .radius(radius::XS)
                     .center()
-                    .fill(c(doc_style::soft(s)))
-                    .child(label(s.tr("临时阅读"), text::SM, weight::MEDIUM, accent)),
+                    .fill(c(ui::accent_soft(s)))
+                    .child(label(s.tr("临时阅读"), text::SM, weight::MEDIUM, chrome_accent)),
             )
             .child(el().grow(1.));
         if self.files.len() > 1 {

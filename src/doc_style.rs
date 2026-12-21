@@ -7,7 +7,7 @@ use crate::{
     tokens::{control, radius},
     ui::{self, c},
 };
-use rune::{Color, El, Spring, el};
+use rune::{Color, El, el};
 use rune_kit::syntax::{Syntax, SyntaxTheme};
 
 pub const PAGE_TOP_INSET: f32 = 28.;
@@ -114,31 +114,19 @@ pub fn syntax(theme: Theme) -> SyntaxTheme {
 }
 
 pub fn popover(s: &State, content: El) -> El {
-    let palette = colors(s.theme());
-    let shadow = c(0x1f2329);
-    content
-        .radius(radius::MD)
-        .fill(c(palette.raised))
-        .border(1., c(palette.border).alpha(0.85))
-        .shadow(2., 5., shadow.alpha(0.06))
-        .shadow(
-            6.,
-            18.,
-            Color::BLACK.alpha(if s.theme().is_dark() { 0.30 } else { 0.09 }),
-        )
-        .motion(Spring::NONE)
-        .instant_changes()
-        .transition(crate::overlays::transition(4.))
+    crate::overlays::popover_surface(s, content, radius::MD)
 }
 
 pub fn menu_row(s: &State, item: El, selected: bool) -> El {
+    let ui_accent = ui::accent(s);
+    let ui_soft = ui::accent_soft(s);
     let item = item
-        .hover(c(soft(s)))
-        .press(selection(s))
-        .focus_ring(2., 0., c(accent(s)));
+        .hover(ui::nav_hover(s))
+        .press(c(ui_soft))
+        .focus_ring(2., 0., c(ui_accent));
     if selected {
-        item.fill(c(soft(s)))
-            .child(ico(&CHECK, control::ICON_SM).color(c(accent(s))).inert())
+        item.fill(c(ui_soft))
+            .child(ico(&CHECK, control::ICON_SM).color(c(ui_accent)).inert())
     } else {
         item
     }

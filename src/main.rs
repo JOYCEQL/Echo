@@ -52,6 +52,7 @@ mod reader;
 #[path = "persistence/writer.rs"]
 mod save_writer;
 mod settings;
+mod split;
 mod startup;
 #[path = "persistence/store.rs"]
 mod storage;
@@ -132,8 +133,28 @@ pub(crate) fn key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         return e.mods.cmd;
     }
     if e.is_command('\\') {
-        s.toggle_sidebar();
-        tx.animated();
+        if e.mods.alt {
+            split::toggle_split(s, tx);
+        } else {
+            s.toggle_sidebar();
+            tx.animated();
+        }
+        return true;
+    }
+    if e.mods.alt && e.is_command('o') && s.split.is_some() {
+        s.focus_inactive_split_pane(tx);
+        return true;
+    }
+    let board_has_selection =
+        s.mode == model::WorkspaceMode::Whiteboard && !s.board.selected().is_empty();
+    let nav_back = (!board_has_selection && !e.mods.shift && e.is_command('['))
+        || (e.key == Key::Left && e.mods.alt && (cfg!(target_os = "windows") || e.mods.cmd));
+    let nav_forward = (!board_has_selection && !e.mods.shift && e.is_command(']'))
+        || (e.key == Key::Right && e.mods.alt && (cfg!(target_os = "windows") || e.mods.cmd));
+    if nav_back && s.renaming.is_none() && s.go_back(tx) {
+        return true;
+    }
+    if nav_forward && s.renaming.is_none() && s.go_forward(tx) {
         return true;
     }
     if e.is_command('n') {

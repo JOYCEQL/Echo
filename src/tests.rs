@@ -603,7 +603,7 @@ fn structured_interaction_colours_follow_theme_and_do_not_persist_command_marks(
         let caret = elements.iter().find(|e| e.key.as_deref() == Some("doc-caret")).unwrap();
         assert_eq!(caret.fill, crate::ui::c(crate::doc_style::accent(&rt.state)));
         let selected = elements.iter().find(|e| e.key.as_deref() == Some("slash-item-text")).unwrap();
-        assert_eq!(selected.fill, crate::ui::c(crate::doc_style::soft(&rt.state)));
+        assert_eq!(selected.fill, crate::ui::c(crate::ui::accent_soft(&rt.state)));
         let id = rt.state.editor.active.core.sel.head.block;
         let meta = rt.state.editor.active.text_layout(id).unwrap();
         assert!(meta.spans.iter().any(|span| span.color == Some(crate::ui::c(crate::doc_style::accent(&rt.state)))));
@@ -617,7 +617,7 @@ fn structured_interaction_colours_follow_theme_and_do_not_persist_command_marks(
         rt.frame(0.5);
         assert_ne!(old_accent, crate::doc_style::accent(&rt.state));
         assert_eq!(rt.elements().iter().find(|e| e.key.as_deref() == Some("slash-item-text")).unwrap().fill,
-            crate::ui::c(crate::doc_style::soft(&rt.state)));
+            crate::ui::c(crate::ui::accent_soft(&rt.state)));
         assert!(rt.state.editor.active.text_layout(id).unwrap().spans.iter()
             .any(|sp| sp.color == Some(crate::ui::c(crate::doc_style::accent(&rt.state)))));
         assert_eq!(before, rt.state.editor.active.core.doc, "appearance must not rewrite document content");
@@ -1015,24 +1015,24 @@ fn structured_outline_pins_on_the_left_and_floats_in_narrow_windows() {
     let (_f, mut rt) = layout_test_runtime(doc, (1280., 943.));
     tap(&mut rt, "doc-outline-toggle");
     rt.frame(0.02);
-    for (size, pinned) in [((1440., 943.), true), ((1000., 736.), false)] {
+    for (size, wide) in [((1440., 943.), true), ((1000., 736.), false)] {
         rt.update(|s, _| s.pane_widths.documents = Some(420.));
         rt.set_viewport(size, 1.);
         for _ in 0..30 { rt.frame(0.02); }
         let outline = rect(&rt, "doc-outline-pane");
-        let text = rect(&rt, &format!("doc-text-{id}"));
+        let _text = rect(&rt, &format!("doc-text-{id}"));
         let pane = rect(&rt, "document-pane");
-        assert!((outline[0] - pane[0] - 14.).abs() < 1.);
+        // Right-edge Notion/Feishu-style outline sits cleanly on the far right inside the pane.
+        assert!(
+            ((pane[0] + pane[2]) - (outline[0] + outline[2]) - 6.).abs() < 2.,
+            "outline docks cleanly along the right edge beside the scrollbar"
+        );
         let viewport = rect(&rt, &rt.state.scroll_key());
         assert_eq!(viewport[0] + viewport[2], pane[0] + pane[2], "scrollbar stays at the outer edge");
         let column = rect(&rt, "doc-page-column");
-        if pinned {
-            assert!(outline[0] + outline[2] <= text[0]);
-        } else {
-            assert_eq!(column[2], viewport[2], "floating outline preserves the writing column");
-        }
+        assert_eq!(column[2], viewport[2], "right-edge outline preserves the centered writing column");
         assert!(outline[0] + outline[2] <= size.0);
-        assert!(rt.find("outline-item-0").is_some(), "active outline remains visible in narrow layouts");
+        assert!(rt.find("outline-item-0").is_some(), "active outline remains visible in both layouts (wide={wide})");
         let more = rect(&rt, "doc-more");
         assert!(rect(&rt, "outline-item-0")[1] >= more[1] + more[3], "outline stays below document actions");
     }
@@ -1866,9 +1866,10 @@ fn document_mode_supports_multi_level_tree_full_page_editor_outline_and_slash() 
     rt.frame(0.02);
     assert!(rt.find("outline-item-0").is_some());
     let after = rt.state.editor.active.text_layout(body_id).unwrap().rect;
-    assert!(after[2] < before[2], "Outline reserves its own column");
+    assert_eq!(after[2], before[2], "Right-edge outline does not squeeze the writing column");
     let outline = rect(&rt, "doc-outline-pane");
-    assert!(outline[0] + outline[2] <= after[0], "Pinned outline sits left of text");
+    let pane = rect(&rt, "document-pane");
+    assert!(outline[0] >= pane[0] + pane[2] * 0.5, "Outline sits along the right edge");
 
     // Create a child document and a grandchild document in the multi-level tree
     tap(&mut rt, "doc-more");
@@ -4105,7 +4106,7 @@ fn document_blue_is_shared_with_temporary_reading_and_stays_out_of_boards() {
         state.sidebar_material.mode = mode;
         let mut rt = runtime(state, (1280., 943.));
         let accent = c(doc_style::accent(&rt.state));
-        let soft = c(doc_style::soft(&rt.state));
+        let chrome_soft = c(crate::ui::accent_soft(&rt.state));
         let create = fill(&rt, "editor-new-page");
         assert!(accent.b > accent.g && accent.g > accent.r);
         assert_eq!(create.a, 0.);
@@ -4118,7 +4119,7 @@ fn document_blue_is_shared_with_temporary_reading_and_stays_out_of_boards() {
         let rule = fill(&rt, "doc-toolbar-rule");
         rt.drop_files(vec![source.clone()], Some((600., 320.)));
         rt.frame(0.2);
-        assert_eq!(fill(&rt, "reader-mode"), soft);
+        assert_eq!(fill(&rt, "reader-mode"), chrome_soft);
         assert_eq!(fill(&rt, "doc-toolbar-rule"), rule);
         press(&mut rt, Key::Escape);
         rt.frame(0.5);

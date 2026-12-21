@@ -184,6 +184,8 @@ pub struct State {
     pub(crate) page_index: std::cell::RefCell<crate::page_tree::PageIndex>,
     pub just_dragged_nav: bool,
     pub window_waker: Option<rune::Waker>,
+    pub nav_history: crate::split::NavHistory,
+    pub split: Option<crate::split::SplitPane>,
 }
 impl Drop for State {
     fn drop(&mut self) {
@@ -363,6 +365,8 @@ impl State {
             page_index: Default::default(),
             just_dragged_nav: false,
             window_waker: None,
+            nav_history: Default::default(),
+            split: None,
         };
         state.ensure_selected_note();
         state.rebuild_editors();
@@ -1364,6 +1368,8 @@ impl State {
             format: crate::doc_core::NoteFormat::Document,
             doc: Some(doc),
         };
+        let prev = self.current.clone();
+        self.nav_history.record(&prev, &id);
         self.current = id.clone();
         self.nav_focus = Some(format!("note:{id}"));
         self.book = book;
@@ -1628,6 +1634,8 @@ impl State {
     }
 
     fn activate_saved_note(&mut self, id: &str) {
+        let prev = self.current.clone();
+        self.nav_history.record(&prev, id);
         let existing = self.notes.iter().find(|n| n.id == id).expect("saved note exists");
         self.current = id.into();
         self.book = existing.notebook.clone();
@@ -1707,6 +1715,8 @@ impl State {
             format: crate::doc_core::NoteFormat::Whiteboard,
             doc: None,
         };
+        let prev = self.current.clone();
+        self.nav_history.record(&prev, &note.id);
         self.current = note.id.clone();
         self.book = book;
         self.notes.insert(0, note);
@@ -1717,6 +1727,111 @@ impl State {
         self.begin_rename(RenameTarget::Note(self.current.clone()));
         self.current.clone()
     }
+    pub fn go_back(&mut self, tx: &mut rune::Tx) -> bool {
+        let current = self.current.clone();
+        let Some(target) = self.nav_history.pop_back(&self.notes, &current) else {
+            return false;
+        };
+        self.nav_history.set_navigating(true);
+        let ok = self.select_note(&target);
+        self.nav_history.set_navigating(false);
+        if ok {
+            self.reveal_page_in_tree(&target, tx);
+            tx.animated();
+        }
+        ok
+    }
+
+    pub fn go_forward(&mut self, tx: &mut rune::Tx) -> bool {
+        let current = self.current.clone();
+        let Some(target) = self.nav_history.pop_forward(&self.notes, &current) else {
+            return false;
+        };
+        self.nav_history.set_navigating(true);
+        let ok = self.select_note(&target);
+        self.nav_history.set_navigating(false);
+        if ok {
+            self.reveal_page_in_tree(&target, tx);
+            tx.animated();
+        }
+        ok
+    }
+
+    pub fn open_in_split(&mut self, id: &str) {
+        if !self.notes.iter().any(|n| n.id == id && n.notebook != "回收站") {
+            return;
+        }
+        if let Some(sp) = &mut self.split {
+            sp.set_other_note(id.to_owned());
+        } else {
+            self.split = Some(crate::split::SplitPane::new(id.to_owned()));
+        }
+    }
+
+    /// Transfer full editing focus to the inactive split pane in place without moving
+    /// either pane's position on screen, preserving scroll and whiteboard camera state.
+    pub fn focus_inactive_split_pane(&mut self, tx: &mut rune::Tx) {
+        let Some(sp) = self.split.as_ref() else {
+            return;
+        };
+        let target_id = sp.other_note_id.clone();
+        let target_scroll_y = sp.scroll_y.get();
+        let target_board_cam = (sp.board_fitted, sp.board_pan, sp.board_zoom);
+        let prev_id = self.current.clone();
+        let prev_scroll_y = self.scroll_pos.get().offset[1];
+        let prev_board_cam = (self.mode == WorkspaceMode::Whiteboard)
+            .then(|| self.note().and_then(|n| n.board.as_ref()).map(|sc| self.board.camera(sc)))
+            .flatten();
+
+        // Save pending edits on the outgoing active pane first.
+        self.finish_edit();
+        if self.document_save_failed {
+            return;
+        }
+
+        // Flip active side BEFORE selecting target so layout stays fixed in place.
+        if let Some(sp) = &mut self.split {
+            sp.active = sp.active.opposite();
+            sp.other_note_id = prev_id.clone();
+            sp.scroll_y.set(prev_scroll_y);
+            if let Some(cam) = prev_board_cam {
+                sp.board_pan = cam.pan;
+                sp.board_zoom = cam.zoom;
+                sp.board_fitted = true;
+            } else {
+                sp.board_fitted = false;
+            }
+            sp.board_drag = None;
+        }
+
+        self.nav_history.set_navigating(true);
+        let ok = if target_id == prev_id {
+            true
+        } else {
+            self.select_note(&target_id)
+        };
+        self.nav_history.set_navigating(false);
+        if !ok {
+            return;
+        }
+
+        if self.mode == WorkspaceMode::Document {
+            self.pending_scroll = Some([0., target_scroll_y]);
+            self.editor.active.focused = true;
+            self.editor.active.reset_caret_blink(self.clock);
+        } else if target_board_cam.0
+            && let Some(note) = self.notes.iter_mut().find(|n| n.id == target_id)
+            && let Some(scene) = note.board.as_mut()
+        {
+            scene.pan = target_board_cam.1;
+            scene.zoom = target_board_cam.2;
+        }
+        tx.scroll_to_y("split-doc-scroll", prev_scroll_y);
+        self.reveal_page_in_tree(&target_id, tx);
+        tx.blur();
+        tx.instant();
+    }
+
     pub fn trash_note(&mut self) {
         if self.note().is_some_and(|n| n.notebook == "回收站") {
             let id = self.current.clone();
