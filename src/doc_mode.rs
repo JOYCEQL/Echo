@@ -148,8 +148,7 @@ fn editor_pane(s: &State, width: f32, height: f32) -> El {
                     .motion(hover_spring)
                     .focus_ring(2., 2., c(crate::ui::accent(s)))
                     .child(
-                        ico(&CHEVRONS_LEFT, 14.)
-                            .rotate(std::f32::consts::PI)
+                        ico(&CHEVRONS_RIGHT, 14.)
                             .color(c(if open { theme_ink(s.theme()) } else { doc_style::subtle(s.theme()) }))
                             .opacity(if open { 0.70 } else { 0.50 }),
                     )

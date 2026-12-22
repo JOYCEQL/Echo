@@ -3326,25 +3326,37 @@ fn legacy_material_keeps_mode_and_texture_preferences_without_changing_spaces() 
     assert_eq!(restored.book_order, order);
 }
 
+#[test]
+fn restored_document_outline_can_draw_before_the_gpu() {
+    let library = tempfile::tempdir().unwrap();
+    let mut state = State::from_root(library.path().to_owned());
+    state.toggle_document_outline();
+    drop(state);
+    assert_cpu_first_frame(State::from_root(library.path().to_owned()), true);
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 fn windows_welcome_frame_with_saved_grain_can_draw_before_the_gpu() {
     let library = tempfile::tempdir().unwrap();
-    let root = library.path().to_owned();
+    let mut state = State::from_root(library.path().to_owned());
+    state.sidebar_material.grain = 65;
+    assert_cpu_first_frame(state, false);
+}
+
+fn assert_cpu_first_frame(state: State, outline_open: bool) {
     let size = (1280., 943.);
     let spec = rune::AppSpec::new("Echo", size, State::new, crate::ui::view);
     let mut rt = rune::App::new(spec)
-        .init(move || {
-            let mut state = State::from_root(root);
-            state.sidebar_material.grain = 65;
-            state
-        })
+        .init(move || state)
         .chrome(crate::platform::chrome())
         .window_options(crate::platform::window_options())
         .titlebar(rune::Titlebar::new(crate::ui::CHROME_HEIGHT))
         .headless_runtime(size, Env::new(false, 1.));
     rt.set_font_smoothing(crate::platform::FONT_SMOOTHING);
     rt.frame(0.);
+    assert!(rt.find("nav-back").is_some());
+    assert_eq!(rt.find("doc-outline-pane").is_some(), outline_open);
     assert!(!rt.instances.is_empty());
     let needs_gpu = rune::render::cpu_boot::Scene::new(
         &rt.instances, &rt.text.atlas, &rt.images, (1280, 943), rt.clear_color(),

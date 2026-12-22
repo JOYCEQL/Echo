@@ -77,10 +77,10 @@ pub static HEADING_3: Icon = Icon { name: "echo-heading-3", view: 24., body: inc
 pub static TERMINAL: Icon = Icon { name: "echo-square-terminal", view: 24., body: include_str!("../assets/lucide/square-terminal.svg") };
 #[allow(dead_code)]
 pub static LAYOUT_GRID: Icon = Icon { name: "echo-panels-top-left", view: 24., body: include_str!("../assets/lucide/panels-top-left.svg") };
-#[allow(dead_code)]
+pub static CHEVRON_LEFT: Icon = Icon { name: "echo-chevron-left", view: 24., body: include_str!("../assets/lucide/chevron-left.svg") };
 pub static CHEVRON_RIGHT: Icon = Icon { name: "echo-chevron-right", view: 24., body: include_str!("../assets/lucide/chevron-right.svg") };
-#[allow(dead_code)]
 pub static CHEVRONS_LEFT: Icon = Icon { name: "echo-chevrons-left", view: 24., body: include_str!("../assets/lucide/chevrons-left.svg") };
+pub static CHEVRONS_RIGHT: Icon = Icon { name: "echo-chevrons-right", view: 24., body: include_str!("../assets/lucide/chevrons-right.svg") };
 #[allow(dead_code)]
 pub static FILE_TEXT: Icon = Icon { name: "echo-file-text", view: 24., body: include_str!("../assets/lucide/file-text.svg") };
 #[allow(dead_code)]

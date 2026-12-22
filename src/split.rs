@@ -5,7 +5,7 @@
 use crate::{
     doc_core::NoteFormat,
     doc_style,
-    icons::{CHEVRON_DOWN, CHEVRON_RIGHT, COLUMNS_2, ico},
+    icons::{CHEVRON_DOWN, CHEVRON_LEFT, CHEVRON_RIGHT, COLUMNS_2, ico},
     model::{Note, State},
     tokens::{control, radius, text, weight},
     ui::{self, c, label},
@@ -264,10 +264,8 @@ pub fn nav_buttons(s: &State) -> El {
     };
 
     let make = |key: &'static str, title: &'static str, enabled: bool, back: bool| {
-        let mut icon_el = ico(&CHEVRON_RIGHT, 14.).color(c(active_ink));
-        if back {
-            icon_el = icon_el.rotate(std::f32::consts::PI);
-        }
+        // Rotating an icon creates a GPU-only layer on the Windows startup frame.
+        let arrow = if back { &CHEVRON_LEFT } else { &CHEVRON_RIGHT };
         let mut btn = el()
             .key(key)
             .size(control::ICON_BTN_SM, control::ICON_BTN_SM)
@@ -278,7 +276,7 @@ pub fn nav_buttons(s: &State) -> El {
             .help(s.tr(title))
             .opacity(if enabled { 1. } else { 0.34 })
             .keeps_text_selection()
-            .child(icon_el);
+            .child(ico(arrow, 14.).color(c(active_ink)));
         if enabled {
             btn = btn
                 .cursor(Cursor::Pointer)
